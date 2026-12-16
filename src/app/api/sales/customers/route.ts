@@ -1,0 +1,164 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { prisma } from '@/lib/prisma';
+import { requireAuth } from '@/lib/auth';
+import { recordAudit } from '@/lib/audit';
+import { handleApiError } from '@/lib/api-utils';
+
+export async function GET(req: NextRequest) {
+  try {
+    const ctx = await requireAuth();
+    const customerId = req.nextUrl.searchParams.get('id');
+
+    if (customerId) {
+      const [customer, documents, payments] = await Promise.all([
+        prisma.customer.findFirst({
+          where: { id: customerId, companyId: ctx.company.id },
+        }),
+        prisma.salesDocument.findMany({
+          where: {
+            companyId: ctx.company.id,
+            customerId,
+            docType: { in: ['TAX_INVOICE', 'CREDIT_NOTE', 'QUOTATION', 'SALES_ORDER', 'PROFORMA', 'DELIVERY_NOTE'] },
+          },
+          orderBy: { docDate: 'desc' },
+        }),
+        prisma.customerPayment.findMany({
+          where: { companyId: ctx.company.id, customerId },
+          include: { allocations: true },
+          orderBy: { paymentDate: 'desc' },
+        }),
+      ]);
+      if (!customer) {
+        return NextResponse.json({ error: 'Customer not found.' }, { status: 404 });
+      }
+      return NextResponse.json({
+        customer: {
+          ...customer,
+          creditLimit: Number(customer.creditLimit),
+          currentBalanceBase: Number(customer.currentBalanceBase),
+        },
+        documents: documents.map((d) => ({
+          ...d,
+          totalForeign: Number(d.totalForeign),
+          amountPaidForeign: Number(d.amountPaidForeign),
+          balanceForeign: Number(d.balanceForeign),
+          totalBase: Number(d.totalBase),
+        })),
+        payments: payments.map((p) => ({
+          ...p,
+          amountForeign: Number(p.amountForeign),
+          amountBase: Number(p.amountBase),
+        })),
+      });
+    }
+
+    const customers = await prisma.customer.findMany({
+      where: { companyId: ctx.company.id },
+      orderBy: { code: 'asc' },
+    });
+
+    return NextResponse.json({
+      customers: customers.map((c) => ({
+        ...c,
+        creditLimit: Number(c.creditLimit),
+        currentBalanceBase: Number(c.currentBalanceBase),
+      })),
+    });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+const customerSchema = z.object({
+  code: z.string().min(2),
+  name: z.string().min(2),
+  contactName: z.string().optional().nullable(),
+  email: z.string().optional().nullable(),
+  phone: z.string().optional().nullable(),
+  mobile: z.string().optional().nullable(),
+  billingAddress: z.string().optional().nullable(),
+  physicalAddress: z.string().optional().nullable(),
+  taxNumber: z.string().optional().nullable(),
+  vatNumber: z.string().optional().nullable(),
+  categoryName: z.string().optional().nullable(),
+  currencyCode: z.string().default('USD'),
+  creditLimit: z.number().min(0).default(0),
+  paymentTermsDays: z.number().int().min(0).default(30),
+  salespersonCode: z.string().optional().nullable(),
+});
+
+export async function POST(req: NextRequest) {
+  try {
+    const ctx = await requireAuth('canCreateInvoice');
+    const body = customerSchema.parse(await req.json());
+
+    const customer = await prisma.customer.create({
+      data: {
+        companyId: ctx.company.id,
+        code: body.code.toUpperCase().trim(),
+        name: body.name.trim(),
+        contactName: body.contactName ?? null,
+        email: body.email ?? null,
+        phone: body.phone ?? null,
+        mobile: body.mobile ?? null,
+        billingAddress: body.billingAddress ?? null,
+        physicalAddress: body.physicalAddress ?? null,
+        taxNumber: body.taxNumber ?? null,
+        vatNumber: body.vatNumber ?? null,
+        categoryName: body.categoryName ?? null,
+        currencyCode: body.currencyCode,
+        creditLimit: body.creditLimit,
+        paymentTermsDays: body.paymentTermsDays,
+        salespersonCode: body.salespersonCode ?? null,
+      },
+    });
+
+    await recordAudit({
+      companyId: ctx.company.id,
+      userId: ctx.user.id,
+      userName: ctx.user.name,
+      action: 'CREATE_CUSTOMER',
+      entityType: 'Customer',
+      entityId: customer.id,
+      reference: customer.code,
+      details: { name: customer.name },
+    });
+
+    return NextResponse.json({ customer }, { status: 201 });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const ctx = await requireAuth('canEditInvoice');
+    const body = (await req.json()) as { id: string } & Partial<z.infer<typeof customerSchema>> & {
+      isActive?: boolean;
+    };
+    const updated = await prisma.customer.update({
+      where: { id: body.id, companyId: ctx.company.id },
+      data: {
+        name: body.name,
+        contactName: body.contactName,
+        email: body.email,
+        phone: body.phone,
+        mobile: body.mobile,
+        billingAddress: body.billingAddress,
+        physicalAddress: body.physicalAddress,
+        taxNumber: body.taxNumber,
+        vatNumber: body.vatNumber,
+        categoryName: body.categoryName,
+        currencyCode: body.currencyCode,
+        creditLimit: body.creditLimit,
+        paymentTermsDays: body.paymentTermsDays,
+        salespersonCode: body.salespersonCode,
+        isActive: body.isActive,
+      },
+    });
+    return NextResponse.json({ customer: updated });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}

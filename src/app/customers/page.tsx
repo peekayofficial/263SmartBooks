@@ -1,0 +1,379 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import { Plus, FileText, Upload, Download } from 'lucide-react';
+import { AppShell } from '@/components/AppShell';
+import { useApp } from '@/components/AppContext';
+import { formatMoney } from '@/lib/money';
+import { exportTableToPdf } from '@/lib/export-utils';
+
+interface Customer {
+  id: string;
+  code: string;
+  name: string;
+  contactName: string | null;
+  email: string | null;
+  phone: string | null;
+  billingAddress: string | null;
+  taxNumber: string | null;
+  vatNumber: string | null;
+  currencyCode: string;
+  creditLimit: number;
+  paymentTermsDays: number;
+  currentBalanceBase: number;
+  isActive: boolean;
+}
+
+interface StatementData {
+  customer: Customer;
+  documents: {
+    id: string;
+    docNumber: string;
+    docType: string;
+    docDate: string;
+    totalForeign: number;
+    balanceForeign: number;
+    currencyCode: string;
+    status: string;
+  }[];
+  payments: {
+    id: string;
+    receiptNumber: string;
+    paymentDate: string;
+    paymentMethod: string;
+    amountForeign: number;
+    currencyCode: string;
+  }[];
+}
+
+export default function CustomersPage() {
+  const { session, notify } = useApp();
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [showForm, setShowForm] = useState(false);
+  const [statement, setStatement] = useState<StatementData | null>(null);
+  const [form, setForm] = useState({
+    code: '',
+    name: '',
+    contactName: '',
+    email: '',
+    phone: '',
+    billingAddress: '',
+    taxNumber: '',
+    vatNumber: '',
+    currencyCode: 'USD',
+    creditLimit: 5000,
+    paymentTermsDays: 30,
+  });
+
+  const loadCustomers = useCallback(async () => {
+    const res = await fetch('/api/sales/customers', { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      setCustomers(data.customers ?? []);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadCustomers();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadCustomers]);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await fetch('/api/sales/customers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(form),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      notify(data.error ?? 'Failed to add customer', 'error');
+      return;
+    }
+    notify(`Customer ${data.customer.code} created.`);
+    setShowForm(false);
+    setForm({ ...form, code: '', name: '', email: '', phone: '' });
+    await loadCustomers();
+  };
+
+  const viewStatement = async (id: string) => {
+    const res = await fetch(`/api/sales/customers?id=${id}`, { cache: 'no-store' });
+    if (res.ok) {
+      setStatement(await res.json());
+    }
+  };
+
+  const handleCsvImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const [headerLine, ...lines] = text.split(/\r?\n/).filter(Boolean);
+    const headers = headerLine.split(',').map((h) => h.trim());
+    const rows = lines.map((line) => {
+      const cols = line.split(',');
+      const obj: Record<string, string> = {};
+      headers.forEach((h, i) => {
+        obj[h] = (cols[i] ?? '').trim();
+      });
+      return obj;
+    });
+    const res = await fetch('/api/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: 'CUSTOMERS', rows }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      notify(`Imported ${data.imported} customers.`);
+      await loadCustomers();
+    } else {
+      notify(data.error ?? 'Import failed', 'error');
+    }
+  };
+
+  const baseCurr = session?.company.baseCurrencyCode ?? 'USD';
+
+  return (
+    <AppShell
+      title="Customers & Statements"
+      subtitle="Debtors master file, credit limits, TIN/VAT details, and customer statements"
+      actions={
+        <div className="flex items-center gap-2">
+          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer">
+            <Upload className="h-3.5 w-3.5" />
+            Import CSV
+            <input type="file" accept=".csv" onChange={handleCsvImport} className="hidden" />
+          </label>
+          <button
+            type="button"
+            onClick={() => setShowForm((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New Customer
+          </button>
+        </div>
+      }
+    >
+      {showForm && (
+        <form
+          onSubmit={handleCreate}
+          className="mb-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs"
+        >
+          <input
+            required
+            placeholder="Code (e.g. CUST-004)"
+            value={form.code}
+            onChange={(e) => setForm({ ...form, code: e.target.value })}
+            className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+          />
+          <input
+            required
+            placeholder="Customer Name"
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+            className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+          />
+          <input
+            placeholder="Contact Person"
+            value={form.contactName}
+            onChange={(e) => setForm({ ...form, contactName: e.target.value })}
+            className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+          />
+          <input
+            placeholder="Email"
+            value={form.email}
+            onChange={(e) => setForm({ ...form, email: e.target.value })}
+            className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+          />
+          <input
+            placeholder="Phone"
+            value={form.phone}
+            onChange={(e) => setForm({ ...form, phone: e.target.value })}
+            className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+          />
+          <input
+            placeholder="TIN / Tax Number"
+            value={form.taxNumber}
+            onChange={(e) => setForm({ ...form, taxNumber: e.target.value })}
+            className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+          />
+          <input
+            type="number"
+            placeholder="Credit Limit"
+            value={form.creditLimit}
+            onChange={(e) => setForm({ ...form, creditLimit: Number(e.target.value) })}
+            className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+          />
+          <button
+            type="submit"
+            className="px-4 py-2 rounded bg-slate-900 text-white dark:bg-blue-600 font-semibold"
+          >
+            Save Customer
+          </button>
+        </form>
+      )}
+
+      {statement && (
+        <div className="mb-6 bg-white dark:bg-slate-900 border-2 border-blue-600/30 rounded-lg p-5">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-sm font-bold">
+                Customer Statement: {statement.customer.name} ({statement.customer.code})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Outstanding Balance: {formatMoney(statement.customer.currentBalanceBase, baseCurr)} • Credit Limit:{' '}
+                {formatMoney(statement.customer.creditLimit, baseCurr)}
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const rows = [
+                    ...statement.documents.map((d) => ({
+                      date: new Date(d.docDate).toISOString().slice(0, 10),
+                      ref: d.docNumber,
+                      type: d.docType,
+                      amount: d.totalForeign,
+                      balance: d.balanceForeign,
+                    })),
+                    ...statement.payments.map((p) => ({
+                      date: new Date(p.paymentDate).toISOString().slice(0, 10),
+                      ref: p.receiptNumber,
+                      type: `RECEIPT (${p.paymentMethod})`,
+                      amount: -p.amountForeign,
+                      balance: 0,
+                    })),
+                  ];
+                  exportTableToPdf(
+                    `Statement - ${statement.customer.name}`,
+                    `Outstanding: ${formatMoney(statement.customer.currentBalanceBase, baseCurr)}`,
+                    [
+                      { key: 'date', label: 'Date' },
+                      { key: 'ref', label: 'Reference' },
+                      { key: 'type', label: 'Type' },
+                      { key: 'amount', label: 'Amount', align: 'right' },
+                      { key: 'balance', label: 'Doc Balance', align: 'right' },
+                    ],
+                    rows,
+                    session?.company.name ?? '263smartbooks'
+                  );
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+              >
+                <Download className="h-3.5 w-3.5" />
+                PDF Statement
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatement(null)}
+                className="text-xs text-slate-500 px-2"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+            <div>
+              <h3 className="font-bold mb-2">Invoices, Quotes & Credit Notes</h3>
+              <table className="w-full border border-slate-200 dark:border-slate-800">
+                <thead className="bg-slate-50 dark:bg-slate-800/60">
+                  <tr>
+                    <th className="p-2 text-left">Doc #</th>
+                    <th className="p-2 text-left">Date</th>
+                    <th className="p-2 text-right">Total</th>
+                    <th className="p-2 text-right">Balance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {statement.documents.map((d) => (
+                    <tr key={d.id} className="border-t border-slate-100 dark:border-slate-800">
+                      <td className="p-2 font-mono-num font-semibold">{d.docNumber}</td>
+                      <td className="p-2 font-mono-num">{new Date(d.docDate).toISOString().slice(0, 10)}</td>
+                      <td className="p-2 text-right font-mono-num">{formatMoney(d.totalForeign, d.currencyCode)}</td>
+                      <td className="p-2 text-right font-mono-num">{formatMoney(d.balanceForeign, d.currencyCode)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div>
+              <h3 className="font-bold mb-2">Receipts & Payments</h3>
+              <table className="w-full border border-slate-200 dark:border-slate-800">
+                <thead className="bg-slate-50 dark:bg-slate-800/60">
+                  <tr>
+                    <th className="p-2 text-left">Receipt #</th>
+                    <th className="p-2 text-left">Date</th>
+                    <th className="p-2 text-left">Method</th>
+                    <th className="p-2 text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {statement.payments.map((p) => (
+                    <tr key={p.id} className="border-t border-slate-100 dark:border-slate-800">
+                      <td className="p-2 font-mono-num font-semibold">{p.receiptNumber}</td>
+                      <td className="p-2 font-mono-num">{new Date(p.paymentDate).toISOString().slice(0, 10)}</td>
+                      <td className="p-2">{p.paymentMethod}</td>
+                      <td className="p-2 text-right font-mono-num text-emerald-600">
+                        {formatMoney(p.amountForeign, p.currencyCode)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 text-left">
+              <tr>
+                <th className="p-3 font-semibold">Code</th>
+                <th className="p-3 font-semibold">Customer Name</th>
+                <th className="p-3 font-semibold">Contact</th>
+                <th className="p-3 font-semibold">TIN / VAT</th>
+                <th className="p-3 font-semibold text-right">Credit Limit</th>
+                <th className="p-3 font-semibold text-right">Balance ({baseCurr})</th>
+                <th className="p-3 font-semibold text-right">Statement</th>
+              </tr>
+            </thead>
+            <tbody>
+              {customers.map((c) => (
+                <tr key={c.id} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
+                  <td className="p-3 font-mono-num font-bold">{c.code}</td>
+                  <td className="p-3 font-semibold">{c.name}</td>
+                  <td className="p-3 text-slate-500">{c.phone ?? c.email ?? '-'}</td>
+                  <td className="p-3 font-mono-num text-slate-500">{c.taxNumber ?? '-'}</td>
+                  <td className="p-3 text-right font-mono-num">{formatMoney(c.creditLimit, baseCurr)}</td>
+                  <td className="p-3 text-right font-mono-num font-bold">
+                    {formatMoney(c.currentBalanceBase, baseCurr)}
+                  </td>
+                  <td className="p-3 text-right">
+                    <button
+                      type="button"
+                      onClick={() => void viewStatement(c.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold"
+                    >
+                      <FileText className="h-3 w-3" />
+                      Statement
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </AppShell>
+  );
+}

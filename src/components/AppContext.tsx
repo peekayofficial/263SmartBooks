@@ -1,0 +1,182 @@
+'use client';
+
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import type { PermissionSet } from '@/lib/permissions';
+
+export interface AppSessionData {
+  authenticated: boolean;
+  user: {
+    id: string;
+    email: string;
+    name: string;
+    salesCode: string | null;
+  };
+  company: {
+    id: string;
+    name: string;
+    slug: string;
+    tradingName: string | null;
+    baseCurrencyCode: string;
+    allowNegativeStock: boolean;
+    vatEnabled: boolean;
+    defaultTaxRate: number;
+    taxNumber: string | null;
+    vatNumber: string | null;
+    address1: string | null;
+    city: string | null;
+    country: string;
+    phone: string | null;
+    email: string | null;
+    logoUrl: string | null;
+    zimraIntegrationMode: string;
+    fiscalYearStartMonth: number;
+    invoiceTemplateJson: {
+      accentColor?: string;
+      footerNote?: string;
+      bankDetailsText?: string;
+      showBankDetails?: boolean;
+    } | null;
+  };
+  role: string;
+  permissions: PermissionSet;
+  branches: { id: string; code: string; name: string; isDefault: boolean }[];
+  warehouses: { id: string; code: string; name: string; branchId: string | null; isDefault: boolean }[];
+  currencies: {
+    id: string;
+    code: string;
+    name: string;
+    symbol: string;
+    isBase: boolean;
+    unitsPerBase: number;
+    rateToBase: number;
+  }[];
+  taxCodes: { id: string; code: string; name: string; rate: number; vatType: string; isDefault: boolean }[];
+  bankAccounts: {
+    id: string;
+    bankName: string;
+    accountName: string;
+    accountNumber: string;
+    currencyCode: string;
+    currentBalance: number;
+    isDefault: boolean;
+  }[];
+  companies: { id: string; name: string; baseCurrencyCode: string; role: string }[];
+}
+
+interface ToastMessage {
+  id: number;
+  type: 'success' | 'error' | 'info';
+  text: string;
+}
+
+interface AppContextValue {
+  session: AppSessionData | null;
+  loading: boolean;
+  darkMode: boolean;
+  toggleDarkMode: () => void;
+  refreshSession: () => Promise<void>;
+  notify: (text: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+const AppContext = createContext<AppContextValue | undefined>(undefined);
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [session, setSession] = useState<AppSessionData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [darkMode, setDarkMode] = useState(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  useEffect(() => {
+    const saved = typeof window !== 'undefined' ? localStorage.getItem('sb263_theme') : null;
+    if (saved === 'dark') {
+      document.documentElement.classList.add('dark');
+      Promise.resolve().then(() => setDarkMode(true));
+    }
+  }, []);
+
+  const toggleDarkMode = useCallback(() => {
+    setDarkMode((prev) => {
+      const next = !prev;
+      if (next) {
+        document.documentElement.classList.add('dark');
+        localStorage.setItem('sb263_theme', 'dark');
+      } else {
+        document.documentElement.classList.remove('dark');
+        localStorage.setItem('sb263_theme', 'light');
+      }
+      return next;
+    });
+  }, []);
+
+  const refreshSession = useCallback(async () => {
+    try {
+      const res = await fetch('/api/auth/me', { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as AppSessionData;
+        setSession(data);
+      } else {
+        setSession(null);
+      }
+    } catch {
+      setSession(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/me', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: AppSessionData | null) => {
+        if (active) setSession(data);
+      })
+      .catch(() => {
+        if (active) setSession(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const notify = useCallback((text: string, type: 'success' | 'error' | 'info' = 'success') => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, type, text }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
+
+  return (
+    <AppContext.Provider
+      value={{ session, loading, darkMode, toggleDarkMode, refreshSession, notify }}
+    >
+      {children}
+      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm no-print">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            className={`px-4 py-3 rounded-lg border text-sm font-medium shadow-lg transition-all ${
+              t.type === 'error'
+                ? 'bg-red-600 text-white border-red-700'
+                : t.type === 'info'
+                ? 'bg-slate-800 text-white border-slate-700'
+                : 'bg-emerald-600 text-white border-emerald-700'
+            }`}
+          >
+            {t.text}
+          </div>
+        ))}
+      </div>
+    </AppContext.Provider>
+  );
+}
+
+export function useApp() {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  return ctx;
+}
