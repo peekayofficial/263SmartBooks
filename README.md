@@ -38,3 +38,19 @@ npm run dev
 Demo login (`http://localhost:3000/login`):
 - Email: `admin@263smartbooks.co.zw`
 - Password: `Password123!`
+
+## Deploying to Vercel
+
+1. Import `peekayofficial/263SmartBooks` in Vercel (Framework: **Next.js**).
+2. Provision a cloud PostgreSQL database (e.g. **Neon** or **Supabase** via the Vercel Marketplace).
+3. Add the following Environment Variables in Vercel Project Settings:
+   - `DATABASE_URL` — PostgreSQL connection string (with `?sslmode=require`)
+   - `AUTH_SECRET` — A random 32+ character secret key
+   - `COOKIE_SECURE` — `true`
+4. Deploy! `vercel.json` and `package.json` automatically run `prisma generate && next build`.
+5. Initialize your cloud database tables and seed data once:
+   ```bash
+   npx prisma db push
+   npm run db:seed
+   ```
+
