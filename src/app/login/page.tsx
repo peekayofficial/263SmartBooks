@@ -51,31 +51,19 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#f4f6f9] dark:bg-[#0b1120] p-4">
       <div className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-        <div
-          className="h-1.5 w-full"
-          style={{
-            background: 'linear-gradient(90deg, #00AEEF 0%, #EC008C 65%, #FFF200 100%)',
-          }}
-        />
+        <div className="bg-[#0f172a] px-7 py-5 flex items-center gap-3 border-b border-slate-800">
+          <div className="h-10 w-10 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center font-bold text-white text-sm tracking-tight shadow-sm shrink-0">
+            263
+          </div>
+          <div>
+            <h1 className="text-base font-bold tracking-tight text-white leading-none">
+              263smartbooks
+            </h1>
+            <p className="text-[11px] text-slate-400 mt-1">Partner &amp; POS Suite</p>
+          </div>
+        </div>
 
         <div className="p-7 space-y-5">
-          <div className="flex items-center gap-3">
-            <div className="h-11 w-11 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-1.5 flex items-center justify-center shrink-0">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/printcircuit-logo.png"
-                alt="263smartbooks logo"
-                className="max-w-full max-h-full object-contain"
-              />
-            </div>
-            <div>
-              <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-                263smartbooks
-              </h1>
-              <p className="text-xs text-slate-500">Business Accounting &amp; POS</p>
-            </div>
-          </div>
-
           {error && (
             <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
               {error}
@@ -92,7 +80,7 @@ export default function LoginPage() {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-[#EC008C]"
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
@@ -105,14 +93,14 @@ export default function LoginPage() {
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-[#EC008C]"
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
             <button
               type="submit"
               disabled={submitting}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#0f172a] hover:bg-slate-800 dark:bg-[#EC008C] dark:hover:bg-[#d4007d] text-white text-sm font-semibold transition-colors disabled:opacity-60"
+              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-sm font-semibold transition-all disabled:opacity-60"
             >
               {submitting ? 'Signing in...' : 'Sign In'}
               <ArrowRight className="h-4 w-4" />
@@ -126,7 +114,9 @@ export default function LoginPage() {
               className="w-full flex items-center justify-between text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 py-1"
             >
               <span>Switch Demo Role</span>
-              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showDemo ? 'rotate-180' : ''}`} />
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform ${showDemo ? 'rotate-180' : ''}`}
+              />
             </button>
             {showDemo && (
               <div className="grid grid-cols-3 gap-1.5 mt-2">
@@ -140,7 +130,7 @@ export default function LoginPage() {
                     }}
                     className={`text-left p-2 rounded-lg border text-[11px] transition-colors ${
                       email === acc.email
-                        ? 'border-[#EC008C] bg-pink-50/60 dark:bg-pink-950/30'
+                        ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/30'
                         : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
                     }`}
                   >

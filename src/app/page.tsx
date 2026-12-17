@@ -103,7 +103,6 @@ export default function DashboardPage() {
   }, [session, period, fromDate, toDate]);
 
   const baseCurr = session?.company.baseCurrencyCode ?? 'USD';
-  const accentColor = session?.company.invoiceTemplateJson?.accentColor || '#EC008C';
   const kpis = data?.kpis;
   const maxChartVal = Math.max(
     1,
@@ -117,8 +116,7 @@ export default function DashboardPage() {
       actions={
         <Link
           href="/sales"
-          style={{ backgroundColor: accentColor }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white hover:opacity-90 transition-opacity"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:from-blue-700 hover:to-indigo-700 transition-all"
         >
           <Plus className="h-3.5 w-3.5" />
           New Quote / Invoice
@@ -144,7 +142,7 @@ export default function DashboardPage() {
               onClick={() => setPeriod(btn.id)}
               className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
                 period === btn.id
-                  ? 'bg-[#0f172a] text-white dark:bg-[#EC008C]'
+                  ? 'bg-[#0f172a] text-white dark:bg-blue-600'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
@@ -181,7 +179,7 @@ export default function DashboardPage() {
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span>Total Sales</span>
-            <TrendingUp className="h-4 w-4 text-[#EC008C]" />
+            <TrendingUp className="h-4 w-4 text-blue-600" />
           </div>
           <div className="text-2xl font-bold font-mono-num mt-2">
             {formatMoney(kpis?.totalSales ?? 0, baseCurr)}
@@ -194,7 +192,7 @@ export default function DashboardPage() {
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span>Net Profit</span>
-            <Wallet className="h-4 w-4 text-[#00AEEF]" />
+            <Wallet className="h-4 w-4 text-indigo-600" />
           </div>
           <div className="text-2xl font-bold font-mono-num mt-2">
             {formatMoney(kpis?.netProfit ?? 0, baseCurr)}
@@ -220,7 +218,7 @@ export default function DashboardPage() {
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span>Inventory Valuation</span>
-            <Package className="h-4 w-4 text-slate-600 dark:text-slate-300" />
+            <Package className="h-4 w-4 text-slate-700 dark:text-slate-300" />
           </div>
           <div className="text-2xl font-bold font-mono-num mt-2">
             {formatMoney(kpis?.inventoryValuation ?? 0, baseCurr)}
@@ -235,7 +233,7 @@ export default function DashboardPage() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
         <Link
           href="/customers"
-          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 hover:border-[#00AEEF] transition-colors flex items-center justify-between"
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 hover:border-blue-500 transition-colors flex items-center justify-between"
         >
           <div>
             <div className="text-[11px] text-slate-500">Customer Balances</div>
@@ -243,12 +241,12 @@ export default function DashboardPage() {
               {formatMoney(kpis?.outstandingReceivables ?? 0, baseCurr)}
             </div>
           </div>
-          <Users className="h-4 w-4 text-[#00AEEF]" />
+          <Users className="h-4 w-4 text-blue-600" />
         </Link>
 
         <Link
           href="/suppliers"
-          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 hover:border-[#EC008C] transition-colors flex items-center justify-between"
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 hover:border-indigo-500 transition-colors flex items-center justify-between"
         >
           <div>
             <div className="text-[11px] text-slate-500">Supplier Balances</div>
@@ -256,7 +254,7 @@ export default function DashboardPage() {
               {formatMoney(kpis?.outstandingPayables ?? 0, baseCurr)}
             </div>
           </div>
-          <Truck className="h-4 w-4 text-[#EC008C]" />
+          <Truck className="h-4 w-4 text-indigo-600" />
         </Link>
 
         <Link
@@ -292,11 +290,11 @@ export default function DashboardPage() {
             <h2 className="text-sm font-bold">Monthly Revenue vs Expenses (2026)</h2>
             <div className="flex items-center gap-4 text-xs">
               <span className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm bg-[#00AEEF]" />
+                <span className="h-2.5 w-2.5 rounded-sm bg-blue-600" />
                 Revenue
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm bg-[#EC008C]" />
+                <span className="h-2.5 w-2.5 rounded-sm bg-slate-400 dark:bg-indigo-400" />
                 Expenses
               </span>
             </div>
@@ -312,12 +310,12 @@ export default function DashboardPage() {
                     <div
                       title={`${m.month} Revenue: ${formatMoney(m.revenue, baseCurr)}`}
                       style={{ height: `${m.revenue > 0 ? revH : 3}%` }}
-                      className="w-3 sm:w-3.5 rounded-t bg-[#00AEEF]"
+                      className="w-3 sm:w-3.5 rounded-t bg-blue-600"
                     />
                     <div
                       title={`${m.month} Expenses: ${formatMoney(m.expenses, baseCurr)}`}
                       style={{ height: `${m.expenses > 0 ? expH : 3}%` }}
-                      className="w-3 sm:w-3.5 rounded-t bg-[#EC008C]"
+                      className="w-3 sm:w-3.5 rounded-t bg-slate-400 dark:bg-indigo-400"
                     />
                   </div>
                   <div className="text-[11px] text-slate-500 mt-2">{m.month}</div>
@@ -331,7 +329,7 @@ export default function DashboardPage() {
           <div>
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-sm font-bold">Bank Accounts</h2>
-              <Link href="/accounting/banking" className="text-xs text-[#EC008C] hover:underline inline-flex items-center gap-0.5">
+              <Link href="/accounting/banking" className="text-xs text-blue-600 hover:underline inline-flex items-center gap-0.5">
                 View <ArrowUpRight className="h-3 w-3" />
               </Link>
             </div>
@@ -366,7 +364,7 @@ export default function DashboardPage() {
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-sm font-bold">Recent Transactions</h2>
-          <Link href="/accounting" className="text-xs text-[#00AEEF] hover:underline">
+          <Link href="/accounting" className="text-xs text-blue-600 hover:underline">
             General Ledger
           </Link>
         </div>
