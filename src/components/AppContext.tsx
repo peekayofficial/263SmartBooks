@@ -27,11 +27,14 @@ export interface AppSessionData {
     country: string;
     phone: string | null;
     email: string | null;
+    website: string | null;
     logoUrl: string | null;
     zimraIntegrationMode: string;
     fiscalYearStartMonth: number;
     invoiceTemplateJson: {
       accentColor?: string;
+      secondaryColor?: string;
+      headerStyle?: string;
       footerNote?: string;
       bankDetailsText?: string;
       showBankDetails?: boolean;

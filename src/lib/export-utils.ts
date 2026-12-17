@@ -74,7 +74,7 @@ export function exportTableToPdf(
     head: [columns.map((c) => c.label)],
     body: rows.map((r) => columns.map((c) => String(r[c.key] ?? ''))),
     styles: { fontSize: 8, cellPadding: 2.5 },
-    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
+    headStyles: { fillColor: [236, 0, 140], textColor: 255 },
     columnStyles: Object.fromEntries(
       columns.map((c, idx) => [idx, { halign: c.align === 'right' ? 'right' : 'left' }])
     ),
@@ -123,126 +123,239 @@ export interface PrintableSalesDoc {
 
 export interface PrintableCompany {
   name: string;
+  tradingName?: string | null;
   address1?: string | null;
   city?: string | null;
   country?: string;
   phone?: string | null;
   email?: string | null;
+  website?: string | null;
+  logoUrl?: string | null;
   taxNumber?: string | null;
   vatNumber?: string | null;
   invoiceTemplateJson?: {
     accentColor?: string;
+    secondaryColor?: string;
+    headerStyle?: string;
     footerNote?: string;
     bankDetailsText?: string;
     showBankDetails?: boolean;
   } | null;
 }
 
-export function generateSalesDocumentPdf(doc: PrintableSalesDoc, company: PrintableCompany) {
-  const pdf = new jsPDF();
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return [236, 0, 140];
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if ([r, g, b].some(Number.isNaN)) return [236, 0, 140];
+  return [r, g, b];
+}
+
+async function loadImageDataUrl(src: string): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  if (src.startsWith('data:image/')) return src;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || 120;
+        canvas.height = img.naturalHeight || 120;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(null);
+        ctx.drawImage(img, 0, 0);
+        resolve(canvas.toDataURL('image/png'));
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+export async function generateSalesDocumentPdf(doc: PrintableSalesDoc, company: PrintableCompany) {
+  const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
   const tpl = company.invoiceTemplateJson ?? {};
-
-  // Header band
-  pdf.setFillColor(15, 23, 42);
-  pdf.rect(0, 0, 210, 32, 'F');
-  pdf.setTextColor(255, 255, 255);
-  pdf.setFontSize(16);
-  pdf.text(company.name, 14, 14);
-  pdf.setFontSize(9);
-  pdf.text(
-    [company.address1, company.city, company.country].filter(Boolean).join(', '),
-    14,
-    20
-  );
-  pdf.text(
-    `TIN: ${company.taxNumber ?? '-'}  |  VAT: ${company.vatNumber ?? '-'}  |  Tel: ${company.phone ?? '-'}`,
-    14,
-    26
-  );
-
-  // Document Title
+  const accentRgb = hexToRgb(tpl.accentColor || '#EC008C');
+  const secondaryRgb = hexToRgb(tpl.secondaryColor || '#D8E4F0');
+  const brandTitle = company.tradingName || company.name;
   const titleMap: Record<string, string> = {
-    TAX_INVOICE: 'TAX INVOICE',
-    QUOTATION: 'QUOTATION',
-    PROFORMA: 'PROFORMA INVOICE',
-    SALES_ORDER: 'SALES ORDER',
-    CREDIT_NOTE: 'TAX CREDIT NOTE',
-    DELIVERY_NOTE: 'DELIVERY NOTE',
+    TAX_INVOICE: 'Tax Invoice',
+    QUOTATION: 'Quotation',
+    PROFORMA: 'Proforma Invoice',
+    SALES_ORDER: 'Sales Order',
+    CREDIT_NOTE: 'Credit Note',
+    DELIVERY_NOTE: 'Delivery Note',
   };
-  pdf.setTextColor(15, 23, 42);
-  pdf.setFontSize(15);
-  pdf.text(titleMap[doc.docType] ?? doc.docType, 14, 44);
+  const docLabel = titleMap[doc.docType] ?? doc.docType;
 
-  pdf.setFontSize(9);
-  pdf.setTextColor(71, 85, 105);
-  pdf.text(`Document #: ${doc.docNumber}`, 140, 40);
-  pdf.text(`Date: ${new Date(doc.docDate).toLocaleDateString()}`, 140, 45);
-  if (doc.dueDate) pdf.text(`Due Date: ${new Date(doc.dueDate).toLocaleDateString()}`, 140, 50);
-  pdf.text(`Currency: ${doc.currencyCode} (${doc.pricingMode})`, 140, 55);
+  // Grey top gradient-style header band
+  pdf.setFillColor(220, 224, 230);
+  pdf.rect(0, 0, 210, 34, 'F');
+  pdf.setDrawColor(30, 41, 59);
+  pdf.setLineWidth(0.6);
+  pdf.line(0, 34, 210, 34);
 
-  // Bill To
-  pdf.setTextColor(15, 23, 42);
+  const logoSrc = company.logoUrl || '/printcircuit-logo.png';
+  const logoDataUrl = await loadImageDataUrl(logoSrc);
+  if (logoDataUrl) {
+    try {
+      pdf.addImage(logoDataUrl, 'PNG', 18, 7, 18, 18);
+    } catch {
+      // ignore unsupported image encoding
+    }
+  }
+
+  pdf.setTextColor(0, 0, 0);
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(20);
+  pdf.text(`${brandTitle} ${docLabel}`, 112, 16, { align: 'center' });
+
   pdf.setFontSize(9.5);
-  pdf.text('BILL TO:', 14, 54);
-  pdf.setFontSize(10);
-  pdf.text(`${doc.customer.name} (${doc.customer.code})`, 14, 60);
-  pdf.setFontSize(8.5);
-  pdf.setTextColor(71, 85, 105);
-  if (doc.customer.billingAddress) pdf.text(doc.customer.billingAddress, 14, 65);
+  const addressLine = [company.address1, company.city].filter(Boolean).join(', ');
+  if (addressLine) pdf.text(addressLine, 112, 23, { align: 'center' });
+  const contactParts = [company.email, company.phone].filter(Boolean).join(' | ');
+  if (contactParts) pdf.text(contactParts, 112, 28, { align: 'center' });
+
+  // Metadata 2-column block
+  pdf.setFontSize(9.5);
+  pdf.setFont('helvetica', 'bold');
+  pdf.text('Client Name:', 20, 46);
+  pdf.text('Client Email:', 20, 53);
+  pdf.text(`${docLabel} Number:`, 20, 60);
+  pdf.text('Prepared By:', 115, 46);
+  pdf.text('Date Prepared:', 115, 53);
+
+  pdf.setFont('helvetica', 'normal');
+  pdf.text(doc.customer.name, 44, 46);
+  pdf.text(doc.customer.email ?? '-', 44, 53);
+  pdf.text(doc.docNumber, 52, 60);
+  pdf.text(brandTitle, 140, 46);
   pdf.text(
-    `Customer TIN: ${doc.customer.taxNumber ?? '-'}  |  VAT: ${doc.customer.vatNumber ?? '-'}`,
-    14,
-    70
+    new Date(doc.docDate).toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    }),
+    142,
+    53
   );
+
+  // Discount calculation
+  const grossBeforeDisc = doc.lines.reduce((sum, l) => {
+    const f = 1 - (l.discountPct || 0) / 100;
+    return sum + (f > 0 ? l.lineSubtotalForeign / f : l.lineSubtotalForeign);
+  }, 0);
+  const discountAmt = Math.max(0, Number((grossBeforeDisc - doc.subtotalForeign).toFixed(2)));
+
+  const bodyRows: unknown[][] = doc.lines.map((l) => [
+    l.description,
+    String(l.qty),
+    formatMoney(l.unitPriceForeign, doc.currencyCode),
+    l.unit,
+    formatMoney(l.lineSubtotalForeign, doc.currencyCode),
+  ]);
+  while (bodyRows.length < 4) {
+    bodyRows.push([' ', ' ', ' ', ' ', ' ']);
+  }
+
+  bodyRows.push([
+    { content: 'Sub Total', colSpan: 4, styles: { fillColor: secondaryRgb, fontStyle: 'bold', textColor: [0, 0, 0] } },
+    { content: formatMoney(doc.subtotalForeign, doc.currencyCode), styles: { fillColor: secondaryRgb, fontStyle: 'bold', halign: 'center', textColor: [0, 0, 0] } },
+  ]);
+  bodyRows.push([
+    { content: 'Sales Tax', colSpan: 4, styles: { fontStyle: 'bold', textColor: [0, 0, 0] } },
+    { content: doc.taxForeign > 0 ? formatMoney(doc.taxForeign, doc.currencyCode) : '', styles: { halign: 'center' } },
+  ]);
+  bodyRows.push([
+    { content: 'Discount', colSpan: 4, styles: { fontStyle: 'bold', textColor: [0, 0, 0] } },
+    { content: discountAmt > 0 ? formatMoney(discountAmt, doc.currencyCode) : '', styles: { halign: 'center' } },
+  ]);
+  bodyRows.push([
+    { content: 'Grand Total', colSpan: 4, styles: { fillColor: accentRgb, fontStyle: 'bold', textColor: [255, 255, 255] } },
+    { content: formatMoney(doc.totalForeign, doc.currencyCode), styles: { fillColor: accentRgb, fontStyle: 'bold', halign: 'center', textColor: [255, 255, 255] } },
+  ]);
 
   autoTable(pdf, {
-    startY: 78,
-    head: [['Code', 'Description', 'Qty', 'Unit Price', 'Disc %', 'VAT %', 'Line Total']],
-    body: doc.lines.map((l) => [
-      l.itemCode,
-      l.description,
-      `${l.qty} ${l.unit}`,
-      formatMoney(l.unitPriceForeign, doc.currencyCode),
-      `${l.discountPct}%`,
-      `${l.taxRate}%`,
-      formatMoney(l.lineTotalForeign, doc.currencyCode),
-    ]),
-    headStyles: { fillColor: [15, 23, 42], textColor: 255, fontSize: 8.5 },
-    styles: { fontSize: 8.5, cellPadding: 2.5 },
+    startY: 70,
+    margin: { left: 20, right: 20 },
+    head: [
+      [
+        {
+          content: 'Pricing',
+          colSpan: 5,
+          styles: {
+            fillColor: accentRgb,
+            textColor: [255, 255, 255],
+            halign: 'center',
+            fontSize: 12,
+            fontStyle: 'bold',
+          },
+        },
+      ],
+      [
+        { content: 'Name', styles: { fillColor: secondaryRgb, textColor: [0, 0, 0], halign: 'center' } },
+        { content: 'Quantity', styles: { fillColor: secondaryRgb, textColor: [0, 0, 0], halign: 'center' } },
+        { content: 'Price', styles: { fillColor: secondaryRgb, textColor: [0, 0, 0], halign: 'center' } },
+        { content: 'Unit', styles: { fillColor: secondaryRgb, textColor: [0, 0, 0], halign: 'center' } },
+        { content: 'Total', styles: { fillColor: secondaryRgb, textColor: [0, 0, 0], halign: 'center' } },
+      ],
+    ],
+    body: bodyRows as never,
+    theme: 'grid',
+    styles: {
+      fontSize: 9,
+      cellPadding: 2.8,
+      lineColor: [0, 0, 0],
+      lineWidth: 0.25,
+      textColor: [15, 23, 42],
+    },
     columnStyles: {
-      2: { halign: 'right' },
-      3: { halign: 'right' },
-      4: { halign: 'right' },
-      5: { halign: 'right' },
-      6: { halign: 'right' },
+      0: { cellWidth: 78 },
+      1: { cellWidth: 20, halign: 'center' },
+      2: { cellWidth: 26, halign: 'center' },
+      3: { cellWidth: 18, halign: 'center' },
+      4: { cellWidth: 28, halign: 'center' },
     },
   });
 
-  const finalY = (pdf as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
+  const finalY = (pdf as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 12;
 
+  // Terms & Conditions
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(12);
+  pdf.setTextColor(0, 0, 0);
+  pdf.text('Terms & Conditions', 105, finalY, { align: 'center' });
+  pdf.setDrawColor(148, 163, 184);
+  pdf.setLineWidth(0.5);
+  pdf.line(20, finalY + 3, 190, finalY + 3);
+
+  const termsSource =
+    doc.terms ||
+    doc.notes ||
+    tpl.footerNote ||
+    'A 50% partial payment is required upon the delivery of the billing statement.\nThis quote is valid for 30 days from the date of acceptance.';
+  const bullets = termsSource
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^[•\-*]\s*/, '').trim())
+    .filter(Boolean);
+
+  pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(9.5);
-  pdf.setTextColor(15, 23, 42);
-  pdf.text(`Subtotal (Excl): ${formatMoney(doc.subtotalForeign, doc.currencyCode)}`, 135, finalY);
-  pdf.text(`VAT Amount: ${formatMoney(doc.taxForeign, doc.currencyCode)}`, 135, finalY + 6);
-  pdf.setFontSize(11);
-  pdf.text(`Total: ${formatMoney(doc.totalForeign, doc.currencyCode)}`, 135, finalY + 13);
-  if (doc.docType === 'TAX_INVOICE') {
-    pdf.setFontSize(9);
-    pdf.text(`Paid: ${formatMoney(doc.amountPaidForeign, doc.currencyCode)}`, 135, finalY + 20);
-    pdf.text(`Balance Due: ${formatMoney(doc.balanceForeign, doc.currencyCode)}`, 135, finalY + 26);
+  let y = finalY + 11;
+  for (const b of bullets) {
+    pdf.text(`•  ${b}`, 24, y, { maxWidth: 162 });
+    y += 6;
   }
 
-  if (tpl.showBankDetails && tpl.bankDetailsText) {
-    pdf.setFontSize(8.5);
-    pdf.setTextColor(71, 85, 105);
-    pdf.text('Banking Details:', 14, finalY);
-    pdf.text(tpl.bankDetailsText, 14, finalY + 5);
-  }
-  if (doc.notes || tpl.footerNote) {
-    pdf.setFontSize(8);
-    pdf.setTextColor(100, 116, 139);
-    pdf.text(doc.notes ?? tpl.footerNote ?? '', 14, finalY + 22, { maxWidth: 115 });
-  }
+  // Bottom website footer
+  pdf.setFontSize(9.5);
+  pdf.setTextColor(30, 41, 59);
+  pdf.text(company.website || 'www.printcircuit.co.zw', 105, 285, { align: 'center' });
 
   pdf.save(`${doc.docNumber}.pdf`);
 }
@@ -278,6 +391,7 @@ export function generatePayslipPdf(
   company: PrintableCompany
 ) {
   const pdf = new jsPDF();
+  const accentRgb = hexToRgb(company.invoiceTemplateJson?.accentColor || '#EC008C');
   pdf.setFillColor(15, 23, 42);
   pdf.rect(0, 0, 210, 26, 'F');
   pdf.setTextColor(255, 255, 255);
@@ -312,7 +426,7 @@ export function generatePayslipPdf(
       ['Commission', formatMoney(slip.commission), 'Loans / Other', formatMoney(slip.loanDeduction + slip.otherDeduction)],
       ['GROSS PAY', formatMoney(slip.grossPay), 'TOTAL DEDUCTIONS', formatMoney(slip.totalDeductions)],
     ],
-    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
+    headStyles: { fillColor: accentRgb, textColor: 255 },
     columnStyles: { 1: { halign: 'right' }, 3: { halign: 'right' } },
   });
 

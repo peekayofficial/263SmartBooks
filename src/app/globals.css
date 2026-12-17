@@ -3,14 +3,16 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg-canvas: #f8fafc;
+  --bg-canvas: #f4f6f9;
   --bg-surface: #ffffff;
-  --bg-muted: #f1f5f9;
+  --bg-muted: #eef2f6;
   --text-primary: #0f172a;
   --text-secondary: #475569;
   --border-line: #e2e8f0;
-  --accent-navy: #0f172a;
-  --accent-blue: #1d4ed8;
+  --brand-magenta: #ec008c;
+  --brand-cyan: #00aeef;
+  --brand-navy: #0f172a;
+  --brand-tint: #d8e4f0;
 }
 
 .dark {
@@ -20,8 +22,9 @@
   --text-primary: #f8fafc;
   --text-secondary: #94a3b8;
   --border-line: #1f2937;
-  --accent-navy: #1e293b;
-  --accent-blue: #3b82f6;
+  --brand-magenta: #ec008c;
+  --brand-cyan: #00aeef;
+  --brand-navy: #0f172a;
 }
 
 body {
@@ -35,6 +38,11 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+@page {
+  size: A4;
+  margin: 10mm;
+}
+
 @media print {
   .no-print {
     display: none !important;
@@ -42,5 +50,14 @@ body {
   body {
     background: #ffffff !important;
     color: #000000 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .a4-print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
   }
 }

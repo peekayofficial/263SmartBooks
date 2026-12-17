@@ -2,14 +2,14 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Lock, Building2, ArrowRight } from 'lucide-react';
+import { ArrowRight, ChevronDown } from 'lucide-react';
 import { useApp } from '@/components/AppContext';
 
 const DEMO_ACCOUNTS = [
-  { label: 'System Admin', email: 'admin@263smartbooks.co.zw', role: 'Full Access' },
+  { label: 'Admin', email: 'admin@263smartbooks.co.zw', role: 'Full Access' },
   { label: 'Accountant', email: 'accountant@263smartbooks.co.zw', role: 'GL & Tax' },
-  { label: 'Sales Manager', email: 'sales@263smartbooks.co.zw', role: 'Invoicing' },
-  { label: 'Cashier (POS)', email: 'cashier@263smartbooks.co.zw', role: 'POS Till' },
+  { label: 'Sales', email: 'sales@263smartbooks.co.zw', role: 'Invoicing' },
+  { label: 'Cashier', email: 'cashier@263smartbooks.co.zw', role: 'POS Till' },
   { label: 'Storekeeper', email: 'storekeeper@263smartbooks.co.zw', role: 'Inventory' },
   { label: 'HR / Payroll', email: 'hr@263smartbooks.co.zw', role: 'Payroll' },
 ];
@@ -19,6 +19,7 @@ export default function LoginPage() {
   const { refreshSession, notify } = useApp();
   const [email, setEmail] = useState('admin@263smartbooks.co.zw');
   const [password, setPassword] = useState('Password123!');
+  const [showDemo, setShowDemo] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,7 +39,7 @@ export default function LoginPage() {
         return;
       }
       await refreshSession();
-      notify(`Opened company as ${data.user.name}`);
+      notify(`Signed in as ${data.user.name}`);
       router.push('/');
     } catch {
       setError('Unable to reach server.');
@@ -48,32 +49,30 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#f1f4f8] dark:bg-[#0b1120] p-4">
-      <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-lg overflow-hidden">
-        {/* Crisp Navy Window Title Header */}
-        <div className="bg-[#0f172a] text-white px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-blue-600 flex items-center justify-center font-bold text-xs">
-              263
+    <div className="min-h-screen flex items-center justify-center bg-[#f4f6f9] dark:bg-[#0b1120] p-4">
+      <div className="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+        <div
+          className="h-1.5 w-full"
+          style={{
+            background: 'linear-gradient(90deg, #00AEEF 0%, #EC008C 65%, #FFF200 100%)',
+          }}
+        />
+
+        <div className="p-7 space-y-5">
+          <div className="flex items-center gap-3">
+            <div className="h-11 w-11 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-1.5 flex items-center justify-center shrink-0">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/printcircuit-logo.png"
+                alt="263smartbooks logo"
+                className="max-w-full max-h-full object-contain"
+              />
             </div>
             <div>
-              <div className="text-sm font-bold tracking-tight">263smartbooks</div>
-              <div className="text-[11px] text-slate-400">Open Company & Authenticate</div>
-            </div>
-          </div>
-          <Lock className="h-4 w-4 text-slate-400" />
-        </div>
-
-        <div className="p-6 space-y-5">
-          <div className="flex items-center gap-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-            <Building2 className="h-5 w-5 text-blue-600 shrink-0" />
-            <div className="min-w-0">
-              <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
-                Selected Company
-              </div>
-              <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                Zambezi Hardware & Electrical (Pvt) Ltd (USD)
-              </div>
+              <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+                263smartbooks
+              </h1>
+              <p className="text-xs text-slate-500">Business Accounting &amp; POS</p>
             </div>
           </div>
 
@@ -83,22 +82,22 @@ export default function LoginPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-3.5">
+          <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Operator Email
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                Email
               </label>
               <input
                 type="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-[#EC008C]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Password
               </label>
               <input
@@ -106,44 +105,51 @@ export default function LoginPage() {
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-[#EC008C]"
               />
             </div>
 
             <button
               type="submit"
               disabled={submitting}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#0f172a] hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-sm font-semibold transition-colors disabled:opacity-60"
+              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#0f172a] hover:bg-slate-800 dark:bg-[#EC008C] dark:hover:bg-[#d4007d] text-white text-sm font-semibold transition-colors disabled:opacity-60"
             >
-              {submitting ? 'Opening Company...' : 'OK — Open Workspace'}
+              {submitting ? 'Signing in...' : 'Sign In'}
               <ArrowRight className="h-4 w-4" />
             </button>
           </form>
 
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-              Quick Operator Switch (Password: Password123!)
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {DEMO_ACCOUNTS.map((acc) => (
-                <button
-                  key={acc.email}
-                  type="button"
-                  onClick={() => {
-                    setEmail(acc.email);
-                    setPassword('Password123!');
-                  }}
-                  className={`text-left p-2 rounded border text-[11px] transition-colors ${
-                    email === acc.email
-                      ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40'
-                      : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <div className="font-semibold truncate">{acc.label}</div>
-                  <div className="text-[10px] text-slate-500 truncate">{acc.role}</div>
-                </button>
-              ))}
-            </div>
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setShowDemo((v) => !v)}
+              className="w-full flex items-center justify-between text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 py-1"
+            >
+              <span>Switch Demo Role</span>
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showDemo ? 'rotate-180' : ''}`} />
+            </button>
+            {showDemo && (
+              <div className="grid grid-cols-3 gap-1.5 mt-2">
+                {DEMO_ACCOUNTS.map((acc) => (
+                  <button
+                    key={acc.email}
+                    type="button"
+                    onClick={() => {
+                      setEmail(acc.email);
+                      setPassword('Password123!');
+                    }}
+                    className={`text-left p-2 rounded-lg border text-[11px] transition-colors ${
+                      email === acc.email
+                        ? 'border-[#EC008C] bg-pink-50/60 dark:bg-pink-950/30'
+                        : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <div className="font-semibold truncate">{acc.label}</div>
+                    <div className="text-[10px] text-slate-500 truncate">{acc.role}</div>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>

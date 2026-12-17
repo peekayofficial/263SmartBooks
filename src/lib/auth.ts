@@ -42,6 +42,7 @@ export interface AuthContext {
     country: string;
     phone: string | null;
     email: string | null;
+    website: string | null;
     logoUrl: string | null;
     zimraIntegrationMode: string;
     fiscalYearStartMonth: number;
@@ -150,6 +151,7 @@ export async function getAuthContext(): Promise<AuthContext | null> {
       country: membership.company.country,
       phone: membership.company.phone,
       email: membership.company.email,
+      website: membership.company.website,
       logoUrl: membership.company.logoUrl,
       zimraIntegrationMode: membership.company.zimraIntegrationMode,
       fiscalYearStartMonth: membership.company.fiscalYearStartMonth,
