@@ -11,6 +11,8 @@ import {
   X,
   ChevronDown,
   Eye,
+  Search,
+  EyeOff,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
@@ -102,9 +104,14 @@ export default function SalesPage() {
   const { session, notify } = useApp();
   const [tab, setTab] = useState('ALL');
   const [docs, setDocs] = useState<SalesDoc[]>([]);
+  const [hasQueried, setHasQueried] = useState(false);
+  const [queryLoading, setQueryLoading] = useState(false);
+  const [queryFrom, setQueryFrom] = useState('2026-12-01');
+  const [queryTo, setQueryTo] = useState('2026-12-31');
+  const [querySearch, setQuerySearch] = useState('');
   const [customers, setCustomers] = useState<CustomerOption[]>([]);
   const [products, setProducts] = useState<ProductOption[]>([]);
-  const [showBuilder, setShowBuilder] = useState(false);
+  const [showBuilder, setShowBuilder] = useState(true);
   const [showMoreOptions, setShowMoreOptions] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<SalesDoc | null>(null);
 
@@ -140,13 +147,11 @@ export default function SalesPage() {
     }[]
   >([]);
 
-  const loadData = useCallback(async () => {
-    const [dRes, cRes, pRes] = await Promise.all([
-      fetch(`/api/sales/documents${tab !== 'ALL' ? `?docType=${tab}` : ''}`, { cache: 'no-store' }),
+  const loadLookups = useCallback(async () => {
+    const [cRes, pRes] = await Promise.all([
       fetch('/api/sales/customers', { cache: 'no-store' }),
       fetch('/api/inventory/products', { cache: 'no-store' }),
     ]);
-    if (dRes.ok) setDocs((await dRes.json()).documents ?? []);
     if (cRes.ok) {
       const custs = ((await cRes.json()).customers ?? []) as CustomerOption[];
       setCustomers(custs);
@@ -156,13 +161,49 @@ export default function SalesPage() {
       const prods = ((await pRes.json()).products ?? []) as ProductOption[];
       setProducts(prods);
     }
-  }, [tab]);
+  }, []);
+
+  const runDocumentQuery = useCallback(
+    async (overrideTab?: string) => {
+      const activeType = overrideTab ?? tab;
+      setQueryLoading(true);
+      try {
+        const res = await fetch(
+          `/api/sales/documents${activeType !== 'ALL' ? `?docType=${activeType}` : ''}`,
+          { cache: 'no-store' }
+        );
+        if (res.ok) {
+          const allDocs = ((await res.json()).documents ?? []) as SalesDoc[];
+          const searchLower = querySearch.trim().toLowerCase();
+          const filtered = allDocs.filter((d) => {
+            const iso = new Date(d.docDate).toISOString().slice(0, 10);
+            if (queryFrom && iso < queryFrom) return false;
+            if (queryTo && iso > queryTo) return false;
+            if (
+              searchLower &&
+              !d.docNumber.toLowerCase().includes(searchLower) &&
+              !d.customer.name.toLowerCase().includes(searchLower) &&
+              !d.customer.code.toLowerCase().includes(searchLower)
+            ) {
+              return false;
+            }
+            return true;
+          });
+          setDocs(filtered);
+          setHasQueried(true);
+        }
+      } finally {
+        setQueryLoading(false);
+      }
+    },
+    [tab, queryFrom, queryTo, querySearch]
+  );
 
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
       if (!active) return;
-      void loadData();
+      void loadLookups();
       if (session) {
         if (!branchId && session.branches[0]) setBranchId(session.branches[0].id);
         if (!warehouseId && session.warehouses[0]) setWarehouseId(session.warehouses[0].id);
@@ -172,7 +213,7 @@ export default function SalesPage() {
     return () => {
       active = false;
     };
-  }, [loadData, session, branchId, warehouseId, payBankId]);
+  }, [loadLookups, session, branchId, warehouseId, payBankId]);
 
   const openNewDoc = (type: string) => {
     setDocType(type);
@@ -315,9 +356,8 @@ export default function SalesPage() {
         return;
       }
       notify(`${data.document.docNumber} saved.`);
-      setShowBuilder(false);
       setPreviewDoc(data.document);
-      await loadData();
+      if (hasQueried) await runDocumentQuery();
     } finally {
       setSubmitting(false);
     }
@@ -335,30 +375,71 @@ export default function SalesPage() {
       return;
     }
     notify(`Converted to ${data.document.docNumber}.`);
-    await loadData();
+    setPreviewDoc(data.document);
+    if (hasQueried) await runDocumentQuery();
   };
 
   const accentColor = session?.company.invoiceTemplateJson?.accentColor || '#EC008C';
 
+  // Pastel Partner color-coding per document type
+  const docTheme =
+    docType === 'TAX_INVOICE'
+      ? {
+          headerBg: 'bg-[#0f768a] text-white',
+          surfaceBg: 'bg-[#e6f4f7] dark:bg-cyan-950/25 border-[#7fb9c4] dark:border-cyan-800',
+          badge: 'Tax Invoice (Teal)',
+        }
+      : docType === 'CREDIT_NOTE'
+      ? {
+          headerBg: 'bg-[#92400e] text-white',
+          surfaceBg: 'bg-[#f7e6c4] dark:bg-amber-950/25 border-[#d4a857] dark:border-amber-800',
+          badge: 'Credit Note (Amber)',
+        }
+      : docType === 'SALES_ORDER' || docType === 'DELIVERY_NOTE'
+      ? {
+          headerBg: 'bg-[#1e3a8a] text-white',
+          surfaceBg: 'bg-[#eef2ff] dark:bg-indigo-950/25 border-[#a5b4fc] dark:border-indigo-800',
+          badge: docType === 'SALES_ORDER' ? 'Sales Order' : 'Delivery Note',
+        }
+      : {
+          headerBg: 'bg-[#334155] text-white',
+          surfaceBg: 'bg-[#f1f5f9] dark:bg-slate-900 border-slate-300 dark:border-slate-700',
+          badge: docType === 'PROFORMA' ? 'Proforma Invoice' : 'Quotation',
+        };
+
   return (
     <AppShell
-      title="Quotes & Invoices"
-      subtitle="Simple sales document entry with branded A4 printout"
+      title="Process Customer"
+      subtitle="Color-coded customer document entry • Past documents hidden until queried"
       actions={
-        <div className="flex items-center gap-2 no-print">
+        <div className="flex flex-wrap items-center gap-1.5 no-print">
           <button
             type="button"
             onClick={() => openNewDoc('QUOTATION')}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
           >
             + Quote
           </button>
           <button
             type="button"
-            onClick={() => openNewDoc('TAX_INVOICE')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:from-blue-700 hover:to-indigo-700"
+            onClick={() => openNewDoc('PROFORMA')}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
           >
-            <Plus className="h-3.5 w-3.5" /> New Invoice
+            + Proforma
+          </button>
+          <button
+            type="button"
+            onClick={() => openNewDoc('TAX_INVOICE')}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#0f768a] text-white hover:bg-[#0c6070]"
+          >
+            <Plus className="h-3.5 w-3.5" /> Tax Invoice
+          </button>
+          <button
+            type="button"
+            onClick={() => openNewDoc('CREDIT_NOTE')}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#b45309] text-white hover:bg-[#92400e]"
+          >
+            + Credit Note
           </button>
         </div>
       }
@@ -404,17 +485,23 @@ export default function SalesPage() {
         </div>
       )}
 
-      {/* Simple Document Editor (Hidden until + Quote / + New Invoice is clicked) */}
-      {showBuilder && (
-        <div className="mb-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden no-print">
-          <div className="px-5 py-3 bg-[#0f172a] text-white flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider">
-              New {docType.replace(/_/g, ' ')}
-            </span>
+      {/* Process Customer Window (Color-coded by Document Type) */}
+      {showBuilder ? (
+        <div className={`mb-6 border rounded-xl shadow-sm overflow-hidden no-print ${docTheme.surfaceBg}`}>
+          <div className={`px-5 py-2.5 flex items-center justify-between ${docTheme.headerBg}`}>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider">
+                Process Customer — {docType.replace(/_/g, ' ')}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-white/15 text-[10px] font-semibold">
+                {docTheme.badge}
+              </span>
+            </div>
             <button
               type="button"
               onClick={() => setShowBuilder(false)}
-              className="p-1 rounded hover:bg-white/10"
+              className="p-1 rounded hover:bg-white/15"
+              title="Minimize Process Customer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -781,116 +868,211 @@ export default function SalesPage() {
             </div>
           </form>
         </div>
+      ) : (
+        <div className="mb-5 no-print">
+          <button
+            type="button"
+            onClick={() => setShowBuilder(true)}
+            className="px-3.5 py-2 rounded-lg bg-[#0f172a] text-white text-xs font-semibold"
+          >
+            Open Process Customer Window
+          </button>
+        </div>
       )}
 
-      {/* Clean Tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 mb-4 no-print">
-        {DOC_TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-              tab === t.id
-                ? 'bg-[#0f172a] text-white dark:bg-blue-600'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      {/* Query Customer Documents Panel (Figures hidden until queried) */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm no-print">
+        <div className="px-5 py-3 bg-[#0f172a] text-white flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Search className="h-3.5 w-3.5 text-blue-400" />
+            <span className="text-xs font-bold uppercase tracking-wider">
+              Query Customer Documents
+            </span>
+          </div>
+          {hasQueried && (
+            <button
+              type="button"
+              onClick={() => {
+                setHasQueried(false);
+                setDocs([]);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-[11px] font-semibold"
+            >
+              <EyeOff className="h-3 w-3" /> Hide Figures
+            </button>
+          )}
+        </div>
 
-      {/* Documents List */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden no-print">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 text-left">
-              <tr>
-                <th className="p-3.5 font-semibold">Doc #</th>
-                <th className="p-3.5 font-semibold">Type</th>
-                <th className="p-3.5 font-semibold">Date</th>
-                <th className="p-3.5 font-semibold">Customer</th>
-                <th className="p-3.5 font-semibold">Status</th>
-                <th className="p-3.5 font-semibold text-right">Total</th>
-                <th className="p-3.5 font-semibold text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {docs.map((doc) => (
-                <tr
-                  key={doc.id}
-                  className="border-b last:border-b-0 border-slate-100 dark:border-slate-800 hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
-                >
-                  <td className="p-3.5 font-mono-num font-bold">{doc.docNumber}</td>
-                  <td className="p-3.5 text-slate-600 dark:text-slate-300">
-                    {doc.docType.replace(/_/g, ' ')}
-                  </td>
-                  <td className="p-3.5 font-mono-num text-slate-500">
-                    {new Date(doc.docDate).toISOString().slice(0, 10)}
-                  </td>
-                  <td className="p-3.5 font-medium">{doc.customer.name}</td>
-                  <td className="p-3.5">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                        doc.status === 'PAID'
-                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                          : doc.status === 'POSTED' || doc.status === 'PARTIALLY_PAID'
-                          ? 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300'
-                          : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                      }`}
-                    >
-                      {doc.status}
-                    </span>
-                  </td>
-                  <td className="p-3.5 text-right font-mono-num font-bold">
-                    {formatMoney(doc.totalForeign, doc.currencyCode)}
-                  </td>
-                  <td className="p-3.5 text-right">
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setPreviewDoc(doc)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void runDocumentQuery();
+          }}
+          className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 space-y-3"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            {DOC_TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                  tab === t.id
+                    ? 'bg-[#0f172a] text-white dark:bg-blue-600'
+                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs items-end">
+            <div>
+              <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Date Start
+              </label>
+              <input
+                type="date"
+                value={queryFrom}
+                onChange={(e) => setQueryFrom(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-num"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Date End
+              </label>
+              <input
+                type="date"
+                value={queryTo}
+                onChange={(e) => setQueryTo(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-num"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Customer / Doc #
+              </label>
+              <input
+                value={querySearch}
+                onChange={(e) => setQuerySearch(e.target.value)}
+                placeholder="Search customer or INV..."
+                className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={queryLoading}
+              className="px-4 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-semibold hover:from-blue-700 hover:to-indigo-700 disabled:opacity-60"
+            >
+              {queryLoading ? 'Querying...' : 'OK — Run Query'}
+            </button>
+          </div>
+        </form>
+
+        {!hasQueried ? (
+          <div className="p-8 text-center text-xs text-slate-500">
+            Sales document history and monetary totals are hidden for privacy. Set your filter above and click{' '}
+            <span className="font-semibold text-slate-700 dark:text-slate-200">OK — Run Query</span> to view matching documents.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 text-left">
+                <tr>
+                  <th className="p-3.5 font-semibold">Doc #</th>
+                  <th className="p-3.5 font-semibold">Type</th>
+                  <th className="p-3.5 font-semibold">Date</th>
+                  <th className="p-3.5 font-semibold">Customer</th>
+                  <th className="p-3.5 font-semibold">Status</th>
+                  <th className="p-3.5 font-semibold text-right">Total</th>
+                  <th className="p-3.5 font-semibold text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {docs.map((doc) => (
+                  <tr
+                    key={doc.id}
+                    className="border-b last:border-b-0 border-slate-100 dark:border-slate-800 hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                  >
+                    <td className="p-3.5 font-mono-num font-bold">{doc.docNumber}</td>
+                    <td className="p-3.5 text-slate-600 dark:text-slate-300">
+                      {doc.docType.replace(/_/g, ' ')}
+                    </td>
+                    <td className="p-3.5 font-mono-num text-slate-500">
+                      {new Date(doc.docDate).toISOString().slice(0, 10)}
+                    </td>
+                    <td className="p-3.5 font-medium">{doc.customer.name}</td>
+                    <td className="p-3.5">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                          doc.status === 'PAID'
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                            : doc.status === 'POSTED' || doc.status === 'PARTIALLY_PAID'
+                            ? 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300'
+                            : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
                       >
-                        <Eye className="h-3 w-3 text-blue-600" /> A4 View
-                      </button>
-                      {(doc.docType === 'QUOTATION' ||
-                        doc.docType === 'PROFORMA' ||
-                        doc.docType === 'SALES_ORDER') &&
-                        doc.status !== 'CONVERTED' && (
-                          <button
-                            type="button"
-                            onClick={() => void handleConvert(doc.id, 'TAX_INVOICE')}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-semibold"
-                          >
-                            <ArrowRightCircle className="h-3 w-3" /> Invoice
-                          </button>
-                        )}
-                      {doc.docType === 'TAX_INVOICE' && session?.permissions.canProcessCreditNotes && (
+                        {doc.status}
+                      </span>
+                    </td>
+                    <td className="p-3.5 text-right font-mono-num font-bold">
+                      {formatMoney(doc.totalForeign, doc.currencyCode)}
+                    </td>
+                    <td className="p-3.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => openCreditNoteForInvoice(doc)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-amber-300 text-amber-700 dark:text-amber-300 text-[11px] font-semibold"
+                          onClick={() => setPreviewDoc(doc)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
                         >
-                          <RotateCcw className="h-3 w-3" /> Credit
+                          <Eye className="h-3 w-3 text-blue-600" /> A4 View
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => session && void generateSalesDocumentPdf(doc, session.company)}
-                        className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700"
-                        title="Download A4 PDF"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                        {(doc.docType === 'QUOTATION' ||
+                          doc.docType === 'PROFORMA' ||
+                          doc.docType === 'SALES_ORDER') &&
+                          doc.status !== 'CONVERTED' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleConvert(doc.id, 'TAX_INVOICE')}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-semibold"
+                            >
+                              <ArrowRightCircle className="h-3 w-3" /> Invoice
+                            </button>
+                          )}
+                        {doc.docType === 'TAX_INVOICE' && session?.permissions.canProcessCreditNotes && (
+                          <button
+                            type="button"
+                            onClick={() => openCreditNoteForInvoice(doc)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-amber-300 text-amber-700 dark:text-amber-300 text-[11px] font-semibold"
+                          >
+                            <RotateCcw className="h-3 w-3" /> Credit
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => session && void generateSalesDocumentPdf(doc, session.company)}
+                          className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700"
+                          title="Download A4 PDF"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {docs.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="p-8 text-center text-slate-500">
+                      No matching documents for this query.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </AppShell>
   );

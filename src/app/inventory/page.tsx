@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import Link from 'next/link';
 import { Plus, Upload, Download, AlertTriangle, ArrowLeftRight } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 import { exportToExcel, exportTableToPdf } from '@/lib/export-utils';
@@ -44,6 +45,8 @@ export default function InventoryPage() {
   const { session, notify } = useApp();
   const [products, setProducts] = useState<ProductRow[]>([]);
   const [categories, setCategories] = useState<{ id: string; name: string }[]>([]);
+  const [hasQueried, setHasQueried] = useState(false);
+  const [queryLoading, setQueryLoading] = useState(false);
   const [query, setQuery] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({
@@ -65,25 +68,21 @@ export default function InventoryPage() {
   });
 
   const loadProducts = useCallback(async () => {
-    const res = await fetch(`/api/inventory/products?q=${encodeURIComponent(query)}`, {
-      cache: 'no-store',
-    });
-    if (res.ok) {
-      const d = await res.json();
-      setProducts(d.products ?? []);
-      setCategories(d.categories ?? []);
+    setQueryLoading(true);
+    try {
+      const res = await fetch(`/api/inventory/products?q=${encodeURIComponent(query)}`, {
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const d = await res.json();
+        setProducts(d.products ?? []);
+        setCategories(d.categories ?? []);
+        setHasQueried(true);
+      }
+    } finally {
+      setQueryLoading(false);
     }
   }, [query]);
-
-  useEffect(() => {
-    let active = true;
-    Promise.resolve().then(() => {
-      if (active) void loadProducts();
-    });
-    return () => {
-      active = false;
-    };
-  }, [loadProducts]);
 
   const handleImagePick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -153,7 +152,11 @@ export default function InventoryPage() {
   return (
     <AppShell
       title="Inventory Items & Valuation"
-      subtitle={`Multi-warehouse stock control, FIFO & Weighted Average costing • Total Valuation: ${formatMoney(totalValuation, baseCurr)}`}
+      subtitle={
+        hasQueried
+          ? `Multi-warehouse stock control, FIFO & Weighted Average costing • Total Valuation: ${formatMoney(totalValuation, baseCurr)}`
+          : 'Multi-warehouse stock control, FIFO & Weighted Average costing • Stock valuations hidden until queried'
+      }
       actions={
         <div className="flex items-center gap-2">
           <Link
@@ -275,125 +278,140 @@ export default function InventoryPage() {
         </form>
       )}
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <QueryPanel
+        title="Query Inventory Stock & Valuation"
+        hasQueried={hasQueried}
+        loading={queryLoading}
+        onQuery={() => void loadProducts()}
+        onHide={() => {
+          setHasQueried(false);
+          setProducts([]);
+        }}
+        emptyMessage="Stock quantities, buying/selling prices, and inventory valuation are hidden until queried."
+      >
         <input
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Filter by item code, barcode or description..."
-          className="w-full sm:w-80 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs"
+          className="flex-1 min-w-[220px] px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
         />
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              exportToExcel(
-                'inventory-valuation',
-                'Valuation',
-                [
-                  { key: 'code', label: 'Code' },
-                  { key: 'name', label: 'Item' },
-                  { key: 'costingMethod', label: 'Costing' },
-                  { key: 'totalOnHand', label: 'On Hand', align: 'right' },
-                  { key: 'buyingPrice', label: 'Buy Price', align: 'right' },
-                  { key: 'sellingPrice', label: 'Sell Price', align: 'right' },
-                  { key: 'totalValuation', label: 'Valuation', align: 'right' },
-                ],
-                products as unknown as Record<string, string | number>[]
-              )
-            }
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
-          >
-            <Download className="h-3.5 w-3.5" /> Excel Valuation
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              exportTableToPdf(
-                'Inventory Valuation Report',
-                `Total Valuation: ${formatMoney(totalValuation, baseCurr)}`,
-                [
-                  { key: 'code', label: 'Code' },
-                  { key: 'name', label: 'Description' },
-                  { key: 'costingMethod', label: 'Costing' },
-                  { key: 'totalOnHand', label: 'On Hand', align: 'right' },
-                  { key: 'totalValuation', label: 'Valuation', align: 'right' },
-                ],
-                products as unknown as Record<string, string | number>[],
-                session?.company.name ?? '263smartbooks'
-              )
-            }
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
-          >
-            <Download className="h-3.5 w-3.5" /> PDF
-          </button>
-        </div>
-      </div>
+      </QueryPanel>
 
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 text-left">
-              <tr>
-                <th className="p-3 font-semibold">Code / Barcode</th>
-                <th className="p-3 font-semibold">Description</th>
-                <th className="p-3 font-semibold">Category</th>
-                <th className="p-3 font-semibold">Costing</th>
-                <th className="p-3 font-semibold text-right">Buy</th>
-                <th className="p-3 font-semibold text-right">Retail / Wholesale</th>
-                <th className="p-3 font-semibold text-right">On Hand (By WH)</th>
-                <th className="p-3 font-semibold text-right">Valuation</th>
-              </tr>
-            </thead>
-            <tbody>
-              {products.map((p) => (
-                <tr key={p.id} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
-                  <td className="p-3">
-                    <div className="font-mono-num font-bold">{p.code}</div>
-                    <div className="text-[10px] font-mono-num text-slate-400">{p.barcode ?? '—'}</div>
-                  </td>
-                  <td className="p-3">
-                    <div className="font-semibold flex items-center gap-1.5">
-                      {p.name}
-                      {p.isLowStock && (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300 text-[10px]">
-                          <AlertTriangle className="h-2.5 w-2.5" /> Low
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="p-3 text-slate-500">{p.category?.name ?? 'General'}</td>
-                  <td className="p-3">
-                    <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold">
-                      {p.costingMethod === 'FIFO' ? 'FIFO' : 'WAC'}
-                    </span>
-                  </td>
-                  <td className="p-3 text-right font-mono-num">{formatMoney(p.buyingPrice, baseCurr)}</td>
-                  <td className="p-3 text-right font-mono-num">
-                    <div>{formatMoney(p.sellingPrice, baseCurr)}</div>
-                    <div className="text-[10px] text-slate-400">W: {formatMoney(p.wholesalePrice, baseCurr)}</div>
-                  </td>
-                  <td className="p-3 text-right">
-                    {p.isService ? (
-                      <span className="text-slate-400">Service</span>
-                    ) : (
-                      <div>
-                        <span className="font-mono-num font-bold">{p.totalOnHand} {p.unit}</span>
-                        <div className="text-[10px] text-slate-400 font-mono-num">
-                          {p.stockLevels.map((l) => `${l.warehouse.code}:${l.onHand}`).join(' | ')}
+      {hasQueried && (
+        <>
+          <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                exportToExcel(
+                  'inventory-valuation',
+                  'Valuation',
+                  [
+                    { key: 'code', label: 'Code' },
+                    { key: 'name', label: 'Item' },
+                    { key: 'costingMethod', label: 'Costing' },
+                    { key: 'totalOnHand', label: 'On Hand', align: 'right' },
+                    { key: 'buyingPrice', label: 'Buy Price', align: 'right' },
+                    { key: 'sellingPrice', label: 'Sell Price', align: 'right' },
+                    { key: 'totalValuation', label: 'Valuation', align: 'right' },
+                  ],
+                  products as unknown as Record<string, string | number>[]
+                )
+              }
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
+            >
+              <Download className="h-3.5 w-3.5" /> Excel Valuation
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                exportTableToPdf(
+                  'Inventory Valuation Report',
+                  `Total Valuation: ${formatMoney(totalValuation, baseCurr)}`,
+                  [
+                    { key: 'code', label: 'Code' },
+                    { key: 'name', label: 'Description' },
+                    { key: 'costingMethod', label: 'Costing' },
+                    { key: 'totalOnHand', label: 'On Hand', align: 'right' },
+                    { key: 'totalValuation', label: 'Valuation', align: 'right' },
+                  ],
+                  products as unknown as Record<string, string | number>[],
+                  session?.company.name ?? '263smartbooks'
+                )
+              }
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
+            >
+              <Download className="h-3.5 w-3.5" /> PDF
+            </button>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 text-left">
+                  <tr>
+                    <th className="p-3 font-semibold">Code / Barcode</th>
+                    <th className="p-3 font-semibold">Description</th>
+                    <th className="p-3 font-semibold">Category</th>
+                    <th className="p-3 font-semibold">Costing</th>
+                    <th className="p-3 font-semibold text-right">Buy</th>
+                    <th className="p-3 font-semibold text-right">Retail / Wholesale</th>
+                    <th className="p-3 font-semibold text-right">On Hand (By WH)</th>
+                    <th className="p-3 font-semibold text-right">Valuation</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {products.map((p) => (
+                    <tr key={p.id} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
+                      <td className="p-3">
+                        <div className="font-mono-num font-bold">{p.code}</div>
+                        <div className="text-[10px] font-mono-num text-slate-400">{p.barcode ?? '—'}</div>
+                      </td>
+                      <td className="p-3">
+                        <div className="font-semibold flex items-center gap-1.5">
+                          {p.name}
+                          {p.isLowStock && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300 text-[10px]">
+                              <AlertTriangle className="h-2.5 w-2.5" /> Low
+                            </span>
+                          )}
                         </div>
-                      </div>
-                    )}
-                  </td>
-                  <td className="p-3 text-right font-mono-num font-bold">
-                    {formatMoney(p.totalValuation, baseCurr)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                      </td>
+                      <td className="p-3 text-slate-500">{p.category?.name ?? 'General'}</td>
+                      <td className="p-3">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold">
+                          {p.costingMethod === 'FIFO' ? 'FIFO' : 'WAC'}
+                        </span>
+                      </td>
+                      <td className="p-3 text-right font-mono-num">{formatMoney(p.buyingPrice, baseCurr)}</td>
+                      <td className="p-3 text-right font-mono-num">
+                        <div>{formatMoney(p.sellingPrice, baseCurr)}</div>
+                        <div className="text-[10px] text-slate-400">W: {formatMoney(p.wholesalePrice, baseCurr)}</div>
+                      </td>
+                      <td className="p-3 text-right">
+                        {p.isService ? (
+                          <span className="text-slate-400">Service</span>
+                        ) : (
+                          <div>
+                            <span className="font-mono-num font-bold">{p.totalOnHand} {p.unit}</span>
+                            <div className="text-[10px] text-slate-400 font-mono-num">
+                              {p.stockLevels.map((l) => `${l.warehouse.code}:${l.onHand}`).join(' | ')}
+                            </div>
+                          </div>
+                        )}
+                      </td>
+                      <td className="p-3 text-right font-mono-num font-bold">
+                        {formatMoney(p.totalValuation, baseCurr)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
     </AppShell>
   );
 }

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, RotateCcw, Lock, Unlock } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 
@@ -53,6 +54,9 @@ export default function AccountingPage() {
   const [accounts, setAccounts] = useState<AccountRow[]>([]);
   const [journals, setJournals] = useState<JournalRow[]>([]);
   const [periods, setPeriods] = useState<PeriodRow[]>([]);
+  const [hasQueried, setHasQueried] = useState(false);
+  const [queryLoading, setQueryLoading] = useState(false);
+  const [search, setSearch] = useState('');
   const [showAccForm, setShowAccForm] = useState(false);
   const [showJnlForm, setShowJnlForm] = useState(false);
 
@@ -65,12 +69,8 @@ export default function AccountingPage() {
     { accountId: '', description: '', debitForeign: 0, creditForeign: 0 },
   ]);
 
-  const loadData = useCallback(async () => {
-    const [aRes, jRes, pRes] = await Promise.all([
-      fetch('/api/accounting/accounts', { cache: 'no-store' }),
-      fetch('/api/accounting/journals', { cache: 'no-store' }),
-      fetch('/api/accounting/periods', { cache: 'no-store' }),
-    ]);
+  const loadAccountOptions = useCallback(async () => {
+    const aRes = await fetch('/api/accounting/accounts', { cache: 'no-store' });
     if (aRes.ok) {
       const a = await aRes.json();
       setAccounts(a.accounts ?? []);
@@ -80,19 +80,42 @@ export default function AccountingPage() {
         );
       }
     }
-    if (jRes.ok) setJournals((await jRes.json()).entries ?? []);
-    if (pRes.ok) setPeriods((await pRes.json()).periods ?? []);
+  }, []);
+
+  const loadData = useCallback(async () => {
+    setQueryLoading(true);
+    try {
+      const [aRes, jRes, pRes] = await Promise.all([
+        fetch('/api/accounting/accounts', { cache: 'no-store' }),
+        fetch('/api/accounting/journals', { cache: 'no-store' }),
+        fetch('/api/accounting/periods', { cache: 'no-store' }),
+      ]);
+      if (aRes.ok) {
+        const a = await aRes.json();
+        setAccounts(a.accounts ?? []);
+        if (a.accounts?.length >= 2) {
+          setJnlLines((prev) =>
+            prev.map((l, idx) => (l.accountId ? l : { ...l, accountId: a.accounts[idx]?.id ?? a.accounts[0].id }))
+          );
+        }
+      }
+      if (jRes.ok) setJournals((await jRes.json()).entries ?? []);
+      if (pRes.ok) setPeriods((await pRes.json()).periods ?? []);
+      setHasQueried(true);
+    } finally {
+      setQueryLoading(false);
+    }
   }, []);
 
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
-      if (active) void loadData();
+      if (active) void loadAccountOptions();
     });
     return () => {
       active = false;
     };
-  }, [loadData]);
+  }, [loadAccountOptions]);
 
   const totalDr = jnlLines.reduce((s, l) => s + (l.debitForeign || 0), 0);
   const totalCr = jnlLines.reduce((s, l) => s + (l.creditForeign || 0), 0);
@@ -275,7 +298,12 @@ export default function AccountingPage() {
                       }
                       className="w-full px-2 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
                     >
-                      {accounts.map((a) => (
+                      {accounts
+                .filter((a) => {
+                  const q = search.trim().toLowerCase();
+                  return !q || a.code.toLowerCase().includes(q) || a.name.toLowerCase().includes(q);
+                })
+                .map((a) => (
                         <option key={a.id} value={a.id}>
                           {a.code} — {a.name}
                         </option>
@@ -360,7 +388,28 @@ export default function AccountingPage() {
         </form>
       )}
 
-      {tab === 'coa' && (
+      <QueryPanel
+        title="Query General Ledger, Chart of Accounts & Fiscal Periods"
+        hasQueried={hasQueried}
+        loading={queryLoading}
+        onQuery={() => void loadData()}
+        onHide={() => {
+          setHasQueried(false);
+          setJournals([]);
+          setPeriods([]);
+        }}
+        emptyMessage="Account balances and General Ledger journal entries are hidden until queried."
+      >
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Filter by account code, name, or journal description..."
+          className="flex-1 min-w-[220px] px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+        />
+      </QueryPanel>
+
+      {hasQueried && tab === 'coa' && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
           <table className="w-full text-xs">
             <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
@@ -375,7 +424,12 @@ export default function AccountingPage() {
               </tr>
             </thead>
             <tbody>
-              {accounts.map((a) => (
+              {accounts
+                .filter((a) => {
+                  const q = search.trim().toLowerCase();
+                  return !q || a.code.toLowerCase().includes(q) || a.name.toLowerCase().includes(q);
+                })
+                .map((a) => (
                 <tr key={a.id} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
                   <td className="p-3 font-mono-num font-bold">{a.code}</td>
                   <td className="p-3 font-semibold">{a.name}</td>
@@ -395,9 +449,14 @@ export default function AccountingPage() {
         </div>
       )}
 
-      {tab === 'journals' && (
+      {hasQueried && tab === 'journals' && (
         <div className="space-y-3">
-          {journals.map((j) => (
+          {journals
+            .filter((j) => {
+              const q = search.trim().toLowerCase();
+              return !q || j.entryNumber.toLowerCase().includes(q) || j.description.toLowerCase().includes(q);
+            })
+            .map((j) => (
             <div key={j.id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100 dark:border-slate-800">
                 <div className="flex items-center gap-2">
@@ -443,7 +502,7 @@ export default function AccountingPage() {
         </div>
       )}
 
-      {tab === 'periods' && (
+      {hasQueried && tab === 'periods' && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
           <table className="w-full text-xs">
             <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">

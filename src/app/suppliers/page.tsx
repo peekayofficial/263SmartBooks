@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, CreditCard, FileText } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 
@@ -21,7 +22,11 @@ interface Supplier {
 export default function SuppliersPage() {
   const { session, notify } = useApp();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [supplierOptions, setSupplierOptions] = useState<{ id: string; code: string; name: string }[]>([]);
   const [payments, setPayments] = useState<{ id: string; paymentNumber: string; paymentDate: string; paymentMethod: string; amountForeign: number; currencyCode: string; supplier: { name: string } }[]>([]);
+  const [hasQueried, setHasQueried] = useState(false);
+  const [queryLoading, setQueryLoading] = useState(false);
+  const [search, setSearch] = useState('');
   const [showSupplierForm, setShowSupplierForm] = useState(false);
   const [showPayForm, setShowPayForm] = useState(false);
   const [statement, setStatement] = useState<{ supplier: Supplier; documents: { id: string; docNumber: string; docType: string; docDate: string; totalForeign: number; balanceForeign: number; currencyCode: string }[] } | null>(null);
@@ -30,19 +35,41 @@ export default function SuppliersPage() {
   const [payForm, setPayForm] = useState({ supplierId: '', paymentDate: '2026-12-16', paymentMethod: 'BANK_TRANSFER', bankAccountId: '', currencyCode: 'USD', amountForeign: '' });
 
   const loadData = useCallback(async () => {
-    const [sRes, pRes] = await Promise.all([
-      fetch('/api/purchasing/suppliers', { cache: 'no-store' }),
-      fetch('/api/purchasing/payments', { cache: 'no-store' }),
-    ]);
-    if (sRes.ok) setSuppliers((await sRes.json()).suppliers ?? []);
-    if (pRes.ok) setPayments((await pRes.json()).payments ?? []);
-  }, []);
+    setQueryLoading(true);
+    try {
+      const [sRes, pRes] = await Promise.all([
+        fetch('/api/purchasing/suppliers', { cache: 'no-store' }),
+        fetch('/api/purchasing/payments', { cache: 'no-store' }),
+      ]);
+      if (sRes.ok) {
+        const all = ((await sRes.json()).suppliers ?? []) as Supplier[];
+        setSupplierOptions(all.map((s) => ({ id: s.id, code: s.code, name: s.name })));
+        const q = search.trim().toLowerCase();
+        setSuppliers(
+          q ? all.filter((s) => s.code.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)) : all
+        );
+      }
+      if (pRes.ok) setPayments((await pRes.json()).payments ?? []);
+      setHasQueried(true);
+    } finally {
+      setQueryLoading(false);
+    }
+  }, [search]);
+
+  const loadSupplierDropdown = useCallback(async () => {
+    if (supplierOptions.length > 0) return;
+    const sRes = await fetch('/api/purchasing/suppliers', { cache: 'no-store' });
+    if (sRes.ok) {
+      const all = ((await sRes.json()).suppliers ?? []) as Supplier[];
+      setSupplierOptions(all.map((s) => ({ id: s.id, code: s.code, name: s.name })));
+      if (all[0]) setPayForm((p) => ({ ...p, supplierId: p.supplierId || all[0].id }));
+    }
+  }, [supplierOptions.length]);
 
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
       if (!active) return;
-      void loadData();
       if (session?.bankAccounts[0] && !payForm.bankAccountId) {
         setPayForm((p) => ({ ...p, bankAccountId: session.bankAccounts[0].id }));
       }
@@ -50,7 +77,7 @@ export default function SuppliersPage() {
     return () => {
       active = false;
     };
-  }, [loadData, session, payForm.bankAccountId]);
+  }, [session, payForm.bankAccountId]);
 
   const handleAddSupplier = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -97,7 +124,8 @@ export default function SuppliersPage() {
           <button
             type="button"
             onClick={() => {
-              setPayForm((p) => ({ ...p, supplierId: suppliers[0]?.id ?? '' }));
+              void loadSupplierDropdown();
+              setPayForm((p) => ({ ...p, supplierId: p.supplierId || supplierOptions[0]?.id || '' }));
               setShowPayForm((v) => !v);
             }}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
@@ -128,8 +156,8 @@ export default function SuppliersPage() {
       {showPayForm && (
         <form onSubmit={handlePaySupplier} className="mb-5 bg-white dark:bg-slate-900 border-2 border-blue-600/30 rounded-lg p-4 grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
           <select value={payForm.supplierId} onChange={(e) => setPayForm({ ...payForm, supplierId: e.target.value })} className="px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-            {suppliers.map((s) => (
-              <option key={s.id} value={s.id}>{s.name} ({formatMoney(s.currentBalanceBase, baseCurr)})</option>
+            {supplierOptions.map((s) => (
+              <option key={s.id} value={s.id}>{s.name} ({s.code})</option>
             ))}
           </select>
           <input type="date" value={payForm.paymentDate} onChange={(e) => setPayForm({ ...payForm, paymentDate: e.target.value })} className="px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
@@ -168,58 +196,82 @@ export default function SuppliersPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-          <table className="w-full text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
-              <tr>
-                <th className="p-3">Code</th>
-                <th className="p-3">Supplier</th>
-                <th className="p-3">Contact</th>
-                <th className="p-3 text-right">Balance Owed</th>
-                <th className="p-3 text-right">Statement</th>
-              </tr>
-            </thead>
-            <tbody>
-              {suppliers.map((s) => (
-                <tr key={s.id} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
-                  <td className="p-3 font-mono-num font-bold">{s.code}</td>
-                  <td className="p-3 font-semibold">{s.name}</td>
-                  <td className="p-3 text-slate-500">{s.phone ?? s.email ?? '-'}</td>
-                  <td className="p-3 text-right font-mono-num font-bold">{formatMoney(s.currentBalanceBase, baseCurr)}</td>
-                  <td className="p-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => fetch(`/api/purchasing/suppliers?id=${s.id}`).then((r) => r.json()).then(setStatement)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700"
-                    >
-                      <FileText className="h-3 w-3" /> View
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      <QueryPanel
+        title="Query Supplier Balances & Payment History"
+        hasQueried={hasQueried}
+        loading={queryLoading}
+        onQuery={() => void loadData()}
+        onHide={() => {
+          setHasQueried(false);
+          setSuppliers([]);
+          setPayments([]);
+          setStatement(null);
+        }}
+        emptyMessage="Supplier balances, statements, and recent payments are hidden until queried."
+      >
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Filter supplier by code or name..."
+          className="flex-1 min-w-[200px] px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+        />
+      </QueryPanel>
 
-        <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4">
-          <h3 className="text-sm font-bold mb-3">Recent Supplier Payments</h3>
-          <table className="w-full text-xs">
-            <thead className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
-              <tr><th className="py-2">Pay #</th><th className="py-2">Supplier</th><th className="py-2 text-right">Amount</th></tr>
-            </thead>
-            <tbody>
-              {payments.map((p) => (
-                <tr key={p.id} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
-                  <td className="py-2 font-mono-num font-bold">{p.paymentNumber}</td>
-                  <td className="py-2">{p.supplier.name}</td>
-                  <td className="py-2 text-right font-mono-num font-semibold">{formatMoney(p.amountForeign, p.currencyCode)}</td>
+      {hasQueried && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
+                <tr>
+                  <th className="p-3">Code</th>
+                  <th className="p-3">Supplier</th>
+                  <th className="p-3">Contact</th>
+                  <th className="p-3 text-right">Balance Owed</th>
+                  <th className="p-3 text-right">Statement</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {suppliers.map((s) => (
+                  <tr key={s.id} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
+                    <td className="p-3 font-mono-num font-bold">{s.code}</td>
+                    <td className="p-3 font-semibold">{s.name}</td>
+                    <td className="p-3 text-slate-500">{s.phone ?? s.email ?? '-'}</td>
+                    <td className="p-3 text-right font-mono-num font-bold">{formatMoney(s.currentBalanceBase, baseCurr)}</td>
+                    <td className="p-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => fetch(`/api/purchasing/suppliers?id=${s.id}`).then((r) => r.json()).then(setStatement)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700"
+                      >
+                        <FileText className="h-3 w-3" /> View
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4">
+            <h3 className="text-sm font-bold mb-3">Recent Supplier Payments</h3>
+            <table className="w-full text-xs">
+              <thead className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
+                <tr><th className="py-2">Pay #</th><th className="py-2">Supplier</th><th className="py-2 text-right">Amount</th></tr>
+              </thead>
+              <tbody>
+                {payments.map((p) => (
+                  <tr key={p.id} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
+                    <td className="py-2 font-mono-num font-bold">{p.paymentNumber}</td>
+                    <td className="py-2">{p.supplier.name}</td>
+                    <td className="py-2 text-right font-mono-num font-semibold">{formatMoney(p.amountForeign, p.currencyCode)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
     </AppShell>
   );
 }

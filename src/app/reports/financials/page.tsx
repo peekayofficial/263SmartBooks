@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { Download, Printer, ShieldAlert } from 'lucide-react';
+import React, { useCallback, useState } from 'react';
+import { Download, EyeOff, Printer, Search, ShieldAlert } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
@@ -56,21 +56,17 @@ export default function FinancialStatementsPage() {
   const [from, setFrom] = useState('2026-01-01');
   const [to, setTo] = useState('2026-12-31');
   const [data, setData] = useState<FinData | null>(null);
+  const [querying, setQuerying] = useState(false);
 
   const loadReports = useCallback(async () => {
-    const res = await fetch(`/api/reports/financials?from=${from}&to=${to}`, { cache: 'no-store' });
-    if (res.ok) setData(await res.json());
+    setQuerying(true);
+    try {
+      const res = await fetch(`/api/reports/financials?from=${from}&to=${to}`, { cache: 'no-store' });
+      if (res.ok) setData(await res.json());
+    } finally {
+      setQuerying(false);
+    }
   }, [from, to]);
-
-  useEffect(() => {
-    let active = true;
-    Promise.resolve().then(() => {
-      if (active) void loadReports();
-    });
-    return () => {
-      active = false;
-    };
-  }, [loadReports]);
 
   const baseCurr = session?.company.baseCurrencyCode ?? 'USD';
 
@@ -134,38 +130,78 @@ export default function FinancialStatementsPage() {
         )
       }
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-        <div className="flex flex-wrap gap-1.5">
-          {(
-            [
-              { id: 'tb', label: 'Trial Balance' },
-              { id: 'pnl', label: 'Income Statement (P&L)' },
-              { id: 'bs', label: 'Balance Sheet' },
-              { id: 'cf', label: 'Cash Flow Statement' },
-              { id: 'vat', label: 'VAT Report & Tax Summary' },
-            ] as const
-          ).map((t) => (
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void loadReports();
+        }}
+        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden mb-5 no-print"
+      >
+        <div className="px-4 py-2.5 bg-[#0f172a] text-white flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Search className="h-3.5 w-3.5 text-blue-400" />
+            <span className="text-xs font-bold uppercase tracking-wider">
+              Query Financial Statements &amp; VAT Return
+            </span>
+          </div>
+          {data && (
             <button
-              key={t.id}
               type="button"
-              onClick={() => setTab(t.id)}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold ${
-                tab === t.id
-                  ? 'bg-slate-900 text-white dark:bg-blue-600'
-                  : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800'
-              }`}
+              onClick={() => setData(null)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-[11px] font-semibold"
             >
-              {t.label}
+              <EyeOff className="h-3 w-3" /> Clear / Hide Figures
             </button>
-          ))}
+          )}
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
-          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900" />
-          <span>to</span>
-          <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900" />
+        <div className="p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { id: 'tb', label: 'Trial Balance' },
+                { id: 'pnl', label: 'Income Statement (P&L)' },
+                { id: 'bs', label: 'Balance Sheet' },
+                { id: 'cf', label: 'Cash Flow Statement' },
+                { id: 'vat', label: 'VAT Report & Tax Summary' },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold ${
+                  tab === t.id
+                    ? 'bg-[#0f172a] text-white dark:bg-blue-600'
+                    : 'bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-num" />
+            <span>to</span>
+            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-num" />
+            <button
+              type="submit"
+              disabled={querying}
+              className="px-4 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-semibold hover:from-blue-700 hover:to-indigo-700 disabled:opacity-60"
+            >
+              {querying ? 'Running...' : 'OK — Run Query'}
+            </button>
+          </div>
         </div>
-      </div>
+      </form>
+
+      {!data && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center text-xs text-slate-500">
+          Trial Balance, P&amp;L, Balance Sheet, Cash Flow, and VAT figures are hidden until queried. Select a statement &amp; date range above and click{' '}
+          <span className="font-semibold text-slate-700 dark:text-slate-200">OK — Run Query</span>.
+        </div>
+      )}
 
       {data && tab === 'tb' && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">

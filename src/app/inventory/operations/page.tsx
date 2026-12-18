@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ArrowLeftRight, ClipboardCheck } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 
@@ -25,6 +26,9 @@ export default function InventoryOperationsPage() {
   const { session, notify } = useApp();
   const [products, setProducts] = useState<{ id: string; code: string; name: string; isService: boolean }[]>([]);
   const [movements, setMovements] = useState<MovementRow[]>([]);
+  const [hasQueried, setHasQueried] = useState(false);
+  const [queryLoading, setQueryLoading] = useState(false);
+  const [search, setSearch] = useState('');
   const [opType, setOpType] = useState<'ADJUSTMENT' | 'TRANSFER' | 'STOCK_TAKE' | 'WRITE_OFF'>('TRANSFER');
   const [opDate, setOpDate] = useState('2026-12-16');
   const [fromWarehouseId, setFromWarehouseId] = useState('');
@@ -34,28 +38,46 @@ export default function InventoryOperationsPage() {
   const [reason, setReason] = useState('');
   const [isDamaged, setIsDamaged] = useState(false);
 
-  const loadData = useCallback(async () => {
-    const [pRes, oRes] = await Promise.all([
-      fetch('/api/inventory/products', { cache: 'no-store' }),
-      fetch('/api/inventory/operations', { cache: 'no-store' }),
-    ]);
+  const loadProducts = useCallback(async () => {
+    const pRes = await fetch('/api/inventory/products', { cache: 'no-store' });
     if (pRes.ok) {
       const p = await pRes.json();
       const nonServices = (p.products ?? []).filter((x: { isService: boolean }) => !x.isService);
       setProducts(nonServices);
       if (!productId && nonServices[0]) setProductId(nonServices[0].id);
     }
-    if (oRes.ok) {
-      const o = await oRes.json();
-      setMovements(o.movements ?? []);
-    }
   }, [productId]);
+
+  const loadData = useCallback(async () => {
+    setQueryLoading(true);
+    try {
+      const oRes = await fetch('/api/inventory/operations', { cache: 'no-store' });
+      if (oRes.ok) {
+        const o = await oRes.json();
+        const all = (o.movements ?? []) as MovementRow[];
+        const q = search.trim().toLowerCase();
+        setMovements(
+          q
+            ? all.filter(
+                (m) =>
+                  m.referenceNumber.toLowerCase().includes(q) ||
+                  m.product.code.toLowerCase().includes(q) ||
+                  m.product.name.toLowerCase().includes(q)
+              )
+            : all
+        );
+        setHasQueried(true);
+      }
+    } finally {
+      setQueryLoading(false);
+    }
+  }, [search]);
 
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
       if (!active) return;
-      void loadData();
+      void loadProducts();
       if (session?.warehouses) {
         if (!fromWarehouseId && session.warehouses[0]) setFromWarehouseId(session.warehouses[0].id);
         if (!toWarehouseId && session.warehouses[1]) setToWarehouseId(session.warehouses[1].id);
@@ -64,7 +86,7 @@ export default function InventoryOperationsPage() {
     return () => {
       active = false;
     };
-  }, [loadData, session, fromWarehouseId, toWarehouseId]);
+  }, [loadProducts, session, fromWarehouseId, toWarehouseId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -236,11 +258,32 @@ export default function InventoryOperationsPage() {
         </div>
       </form>
 
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-        <div className="p-4 border-b border-slate-200 dark:border-slate-800 font-bold text-sm">
-          Stock Movement Audit Trail
-        </div>
-        <div className="overflow-x-auto">
+      <QueryPanel
+        title="Query Stock Movement Audit Trail"
+        hasQueried={hasQueried}
+        loading={queryLoading}
+        onQuery={() => void loadData()}
+        onHide={() => {
+          setHasQueried(false);
+          setMovements([]);
+        }}
+        emptyMessage="Historical stock movements, unit costs, and quantities are hidden until queried."
+      >
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Filter by ref # or item..."
+          className="flex-1 min-w-[200px] px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+        />
+      </QueryPanel>
+
+      {hasQueried && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+          <div className="p-4 border-b border-slate-200 dark:border-slate-800 font-bold text-sm">
+            Stock Movement Audit Trail
+          </div>
+          <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 text-left">
               <tr>
@@ -287,6 +330,7 @@ export default function InventoryOperationsPage() {
           </table>
         </div>
       </div>
+      )}
     </AppShell>
   );
 }

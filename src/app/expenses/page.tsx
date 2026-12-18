@@ -3,12 +3,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 
 export default function ExpensesPage() {
   const { session, notify } = useApp();
   const [expenses, setExpenses] = useState<{ id: string; expenseNumber: string; expenseDate: string; payee: string; description: string; currencyCode: string; totalAmount: number; baseTotal: number; glAccount: { code: string; name: string } }[]>([]);
+  const [hasQueried, setHasQueried] = useState(false);
+  const [queryLoading, setQueryLoading] = useState(false);
+  const [search, setSearch] = useState('');
   const [expenseAccounts, setExpenseAccounts] = useState<{ id: string; code: string; name: string }[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({
@@ -23,12 +27,8 @@ export default function ExpensesPage() {
     paymentMethod: 'BANK_TRANSFER',
   });
 
-  const loadData = useCallback(async () => {
-    const [eRes, aRes] = await Promise.all([
-      fetch('/api/expenses', { cache: 'no-store' }),
-      fetch('/api/accounting/accounts', { cache: 'no-store' }),
-    ]);
-    if (eRes.ok) setExpenses((await eRes.json()).expenses ?? []);
+  const loadAccounts = useCallback(async () => {
+    const aRes = await fetch('/api/accounting/accounts', { cache: 'no-store' });
     if (aRes.ok) {
       const accs = (await aRes.json()).accounts ?? [];
       const exp = accs.filter((a: { type: string }) => a.type === 'EXPENSE');
@@ -37,11 +37,35 @@ export default function ExpensesPage() {
     }
   }, [form.accountId]);
 
+  const loadData = useCallback(async () => {
+    setQueryLoading(true);
+    try {
+      const eRes = await fetch('/api/expenses', { cache: 'no-store' });
+      if (eRes.ok) {
+        const all = (await eRes.json()).expenses ?? [];
+        const q = search.trim().toLowerCase();
+        setExpenses(
+          q
+            ? all.filter(
+                (e: { expenseNumber: string; payee: string; description: string }) =>
+                  e.expenseNumber.toLowerCase().includes(q) ||
+                  e.payee.toLowerCase().includes(q) ||
+                  e.description.toLowerCase().includes(q)
+              )
+            : all
+        );
+        setHasQueried(true);
+      }
+    } finally {
+      setQueryLoading(false);
+    }
+  }, [search]);
+
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
       if (!active) return;
-      void loadData();
+      void loadAccounts();
       if (session?.bankAccounts[0] && !form.bankAccountId) {
         setForm((f) => ({ ...f, bankAccountId: session.bankAccounts[0].id }));
       }
@@ -49,7 +73,7 @@ export default function ExpensesPage() {
     return () => {
       active = false;
     };
-  }, [loadData, session, form.bankAccountId]);
+  }, [loadAccounts, session, form.bankAccountId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -111,32 +135,54 @@ export default function ExpensesPage() {
         </form>
       )}
 
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-        <table className="w-full text-xs">
-          <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
-            <tr>
-              <th className="p-3">Exp #</th>
-              <th className="p-3">Date</th>
-              <th className="p-3">GL Account</th>
-              <th className="p-3">Payee</th>
-              <th className="p-3">Description</th>
-              <th className="p-3 text-right">Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {expenses.map((e) => (
-              <tr key={e.id} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
-                <td className="p-3 font-mono-num font-bold">{e.expenseNumber}</td>
-                <td className="p-3 font-mono-num text-slate-500">{new Date(e.expenseDate).toISOString().slice(0, 10)}</td>
-                <td className="p-3 font-mono-num">{e.glAccount.code} — {e.glAccount.name}</td>
-                <td className="p-3 font-semibold">{e.payee}</td>
-                <td className="p-3">{e.description}</td>
-                <td className="p-3 text-right font-mono-num font-bold">{formatMoney(e.totalAmount, e.currencyCode)}</td>
+      <QueryPanel
+        title="Query Recorded Expenses"
+        hasQueried={hasQueried}
+        loading={queryLoading}
+        onQuery={() => void loadData()}
+        onHide={() => {
+          setHasQueried(false);
+          setExpenses([]);
+        }}
+        emptyMessage="Recorded operating expenses and amounts are hidden until queried."
+      >
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Filter by expense #, payee or description..."
+          className="flex-1 min-w-[200px] px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+        />
+      </QueryPanel>
+
+      {hasQueried && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
+              <tr>
+                <th className="p-3">Exp #</th>
+                <th className="p-3">Date</th>
+                <th className="p-3">GL Account</th>
+                <th className="p-3">Payee</th>
+                <th className="p-3">Description</th>
+                <th className="p-3 text-right">Total</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {expenses.map((e) => (
+                <tr key={e.id} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
+                  <td className="p-3 font-mono-num font-bold">{e.expenseNumber}</td>
+                  <td className="p-3 font-mono-num text-slate-500">{new Date(e.expenseDate).toISOString().slice(0, 10)}</td>
+                  <td className="p-3 font-mono-num">{e.glAccount.code} — {e.glAccount.name}</td>
+                  <td className="p-3 font-semibold">{e.payee}</td>
+                  <td className="p-3">{e.description}</td>
+                  <td className="p-3 text-right font-mono-num font-bold">{formatMoney(e.totalAmount, e.currencyCode)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </AppShell>
   );
 }

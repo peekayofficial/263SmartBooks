@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Play, Download, Plus, Settings2 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 import { generatePayslipPdf } from '@/lib/export-utils';
@@ -70,6 +71,9 @@ export default function PayrollPage() {
   const [tab, setTab] = useState<'runs' | 'employees' | 'loans-leave' | 'statutory'>('runs');
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [runs, setRuns] = useState<PayrollRun[]>([]);
+  const [hasQueried, setHasQueried] = useState(false);
+  const [queryLoading, setQueryLoading] = useState(false);
+  const [search, setSearch] = useState('');
   const [loans, setLoans] = useState<{ id: string; loanNumber: string; principalAmount: number; monthlyDeduction: number; balanceRemaining: number; status: string; employee: { firstName: string; lastName: string } }[]>([]);
   const [leaves, setLeaves] = useState<{ id: string; leaveType: string; startDate: string; endDate: string; days: number; status: string; employee: { firstName: string; lastName: string } }[]>([]);
 
@@ -89,35 +93,31 @@ export default function PayrollPage() {
   const [leaveForm, setLeaveForm] = useState({ employeeId: '', leaveType: 'ANNUAL', startDate: '2026-12-20', endDate: '2026-12-24', days: '4', reason: '' });
 
   const loadPayroll = useCallback(async () => {
-    const res = await fetch('/api/payroll', { cache: 'no-store' });
-    if (!res.ok) return;
-    const d = await res.json();
-    setEmployees(d.employees ?? []);
-    setRuns(d.runs ?? []);
-    setLoans(d.loans ?? []);
-    setLeaves(d.leaveRequests ?? []);
-    if (d.employees?.[0]) {
-      setLoanForm((f) => (f.employeeId ? f : { ...f, employeeId: d.employees[0].id }));
-      setLeaveForm((f) => (f.employeeId ? f : { ...f, employeeId: d.employees[0].id }));
-    }
-    if (d.statutoryConfig) {
-      setNssaEmpRate(String(d.statutoryConfig.nssaEmployeeRate));
-      setNssaEmprRate(String(d.statutoryConfig.nssaEmployerRate));
-      setNssaCeiling(String(d.statutoryConfig.nssaMonthlyCeilingBase));
-      setAidsRate(String(d.statutoryConfig.aidsLevyRate));
-      setTaxBands(d.statutoryConfig.taxBandsJson ?? []);
+    setQueryLoading(true);
+    try {
+      const res = await fetch('/api/payroll', { cache: 'no-store' });
+      if (!res.ok) return;
+      const d = await res.json();
+      setEmployees(d.employees ?? []);
+      setRuns(d.runs ?? []);
+      setLoans(d.loans ?? []);
+      setLeaves(d.leaveRequests ?? []);
+      if (d.employees?.[0]) {
+        setLoanForm((f) => (f.employeeId ? f : { ...f, employeeId: d.employees[0].id }));
+        setLeaveForm((f) => (f.employeeId ? f : { ...f, employeeId: d.employees[0].id }));
+      }
+      if (d.statutoryConfig) {
+        setNssaEmpRate(String(d.statutoryConfig.nssaEmployeeRate));
+        setNssaEmprRate(String(d.statutoryConfig.nssaEmployerRate));
+        setNssaCeiling(String(d.statutoryConfig.nssaMonthlyCeilingBase));
+        setAidsRate(String(d.statutoryConfig.aidsLevyRate));
+        setTaxBands(d.statutoryConfig.taxBandsJson ?? []);
+      }
+      setHasQueried(true);
+    } finally {
+      setQueryLoading(false);
     }
   }, []);
-
-  useEffect(() => {
-    let active = true;
-    Promise.resolve().then(() => {
-      if (active) void loadPayroll();
-    });
-    return () => {
-      active = false;
-    };
-  }, [loadPayroll]);
 
   const handleRunPayroll = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -195,7 +195,32 @@ export default function PayrollPage() {
       title="Payroll & Zimbabwe Statutory Engine"
       subtitle="Employee records, PAYE, 3% AIDS Levy, NSSA, loans, leave management, GL journals & PDF payslips"
     >
-      <div className="flex flex-wrap gap-2 mb-5">
+      <QueryPanel
+        title="Query Payroll Runs, Payslips & Employee Salaries"
+        hasQueried={hasQueried}
+        loading={queryLoading}
+        onQuery={() => void loadPayroll()}
+        onHide={() => {
+          setHasQueried(false);
+          setEmployees([]);
+          setRuns([]);
+          setLoans([]);
+          setLeaves([]);
+        }}
+        emptyMessage="Employee salaries, payroll totals, payslips, and loan balances are hidden for confidentiality until queried."
+      >
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Filter by employee name, # or run #..."
+          className="flex-1 min-w-[220px] px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+        />
+      </QueryPanel>
+
+      {hasQueried && (
+        <>
+          <div className="flex flex-wrap gap-2 mb-5">
         {(
           [
             { id: 'runs', label: 'Payroll Runs & Payslips' },
@@ -332,7 +357,16 @@ export default function PayrollPage() {
                 <tr><th className="p-3">Emp #</th><th className="p-3">Name</th><th className="p-3">Department / Title</th><th className="p-3">Frequency</th><th className="p-3 text-right">Basic</th><th className="p-3 text-right">Allowances</th><th className="p-3 text-right">Annual Leave</th></tr>
               </thead>
               <tbody>
-                {employees.map((e) => (
+                {employees
+                  .filter((e) => {
+                    const q = search.trim().toLowerCase();
+                    return (
+                      !q ||
+                      e.employeeNumber.toLowerCase().includes(q) ||
+                      `${e.firstName} ${e.lastName}`.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((e) => (
                   <tr key={e.id} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
                     <td className="p-3 font-mono-num font-bold">{e.employeeNumber}</td>
                     <td className="p-3 font-semibold">{e.firstName} {e.lastName}</td>
@@ -375,7 +409,16 @@ export default function PayrollPage() {
               className="grid grid-cols-2 gap-2"
             >
               <select value={loanForm.employeeId} onChange={(e) => setLoanForm({ ...loanForm, employeeId: e.target.value })} className="col-span-2 px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-                {employees.map((e) => (
+                {employees
+                  .filter((e) => {
+                    const q = search.trim().toLowerCase();
+                    return (
+                      !q ||
+                      e.employeeNumber.toLowerCase().includes(q) ||
+                      `${e.firstName} ${e.lastName}`.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((e) => (
                   <option key={e.id} value={e.id}>{e.firstName} {e.lastName}</option>
                 ))}
               </select>
@@ -422,7 +465,16 @@ export default function PayrollPage() {
               className="grid grid-cols-2 gap-2"
             >
               <select value={leaveForm.employeeId} onChange={(e) => setLeaveForm({ ...leaveForm, employeeId: e.target.value })} className="px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-                {employees.map((e) => (
+                {employees
+                  .filter((e) => {
+                    const q = search.trim().toLowerCase();
+                    return (
+                      !q ||
+                      e.employeeNumber.toLowerCase().includes(q) ||
+                      `${e.firstName} ${e.lastName}`.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((e) => (
                   <option key={e.id} value={e.id}>{e.firstName} {e.lastName}</option>
                 ))}
               </select>
@@ -524,6 +576,8 @@ export default function PayrollPage() {
             Save Statutory Configuration
           </button>
         </form>
+      )}
+      </>
       )}
     </AppShell>
   );

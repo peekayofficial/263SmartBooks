@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Plus } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 
@@ -11,30 +12,38 @@ export default function BankingPage() {
   const [bankAccounts, setBankAccounts] = useState<{ id: string; bankName: string; accountName: string; accountNumber: string; currencyCode: string; currentBalance: number }[]>([]);
   const [statementLines, setStatementLines] = useState<{ id: string; txDate: string; description: string; reference: string | null; amount: number; isReconciled: boolean }[]>([]);
   const [cashbookLines, setCashbookLines] = useState<{ id: string; debitBase: number; creditBase: number; account: { code: string; name: string }; journalEntry: { id: string; entryNumber: string; entryDate: string; description: string } }[]>([]);
+  const [hasQueried, setHasQueried] = useState(false);
+  const [queryLoading, setQueryLoading] = useState(false);
   const [stmtForm, setStmtForm] = useState({ bankAccountId: '', txDate: '2026-12-16', description: '', reference: '', amount: '' });
 
   const loadData = useCallback(async () => {
-    const res = await fetch('/api/accounting/banking', { cache: 'no-store' });
-    if (res.ok) {
-      const d = await res.json();
-      setBankAccounts(d.bankAccounts ?? []);
-      setStatementLines(d.statementLines ?? []);
-      setCashbookLines(d.cashbookLines ?? []);
-      if (d.bankAccounts?.[0] && !stmtForm.bankAccountId) {
-        setStmtForm((f) => ({ ...f, bankAccountId: d.bankAccounts[0].id }));
+    setQueryLoading(true);
+    try {
+      const res = await fetch('/api/accounting/banking', { cache: 'no-store' });
+      if (res.ok) {
+        const d = await res.json();
+        setBankAccounts(d.bankAccounts ?? []);
+        setStatementLines(d.statementLines ?? []);
+        setCashbookLines(d.cashbookLines ?? []);
+        setHasQueried(true);
       }
+    } finally {
+      setQueryLoading(false);
     }
-  }, [stmtForm.bankAccountId]);
+  }, []);
 
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
-      if (active) void loadData();
+      if (!active) return;
+      if (session?.bankAccounts[0] && !stmtForm.bankAccountId) {
+        setStmtForm((f) => ({ ...f, bankAccountId: session.bankAccounts[0].id }));
+      }
     });
     return () => {
       active = false;
     };
-  }, [loadData]);
+  }, [session, stmtForm.bankAccountId]);
 
   const handleAddStatement = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -73,21 +82,9 @@ export default function BankingPage() {
       title="Cashbook & Bank Reconciliation"
       subtitle="Multi-currency bank accounts, cashbook ledger & statement reconciliation"
     >
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-        {bankAccounts.map((b) => (
-          <div key={b.id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4">
-            <div className="text-xs text-slate-500">{b.bankName} • {b.accountNumber}</div>
-            <div className="font-bold text-sm mt-0.5">{b.accountName}</div>
-            <div className="text-lg font-bold font-mono-num text-emerald-600 mt-2">
-              {formatMoney(b.currentBalance, b.currencyCode)}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <form onSubmit={handleAddStatement} className="mb-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
+      <form onSubmit={handleAddStatement} className="mb-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
         <select value={stmtForm.bankAccountId} onChange={(e) => setStmtForm({ ...stmtForm, bankAccountId: e.target.value })} className="px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-          {bankAccounts.map((b) => (
+          {(session?.bankAccounts ?? []).map((b) => (
             <option key={b.id} value={b.id}>{b.bankName} ({b.currencyCode})</option>
           ))}
         </select>
@@ -99,7 +96,35 @@ export default function BankingPage() {
         </button>
       </form>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <QueryPanel
+        title="Query Bank Balances, Statements & Cashbook"
+        hasQueried={hasQueried}
+        loading={queryLoading}
+        onQuery={() => void loadData()}
+        onHide={() => {
+          setHasQueried(false);
+          setBankAccounts([]);
+          setStatementLines([]);
+          setCashbookLines([]);
+        }}
+        emptyMessage="Bank balances, statement lines, and cashbook figures are hidden until queried."
+      />
+
+      {hasQueried && (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+            {bankAccounts.map((b) => (
+              <div key={b.id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4">
+                <div className="text-xs text-slate-500">{b.bankName} • {b.accountNumber}</div>
+                <div className="font-bold text-sm mt-0.5">{b.accountName}</div>
+                <div className="text-lg font-bold font-mono-num text-emerald-600 mt-2">
+                  {formatMoney(b.currentBalance, b.currencyCode)}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4">
           <h3 className="text-sm font-bold mb-3">Bank Statement Lines</h3>
           <table className="w-full text-xs">
@@ -152,6 +177,8 @@ export default function BankingPage() {
           </table>
         </div>
       </div>
+      </>
+      )}
     </AppShell>
   );
 }

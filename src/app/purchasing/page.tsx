@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, ArrowRightCircle, Trash2 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
 import { calculateDocumentLine, formatMoney } from '@/lib/money';
 
@@ -22,6 +23,9 @@ interface PurchaseDoc {
 export default function PurchasingPage() {
   const { session, notify } = useApp();
   const [docs, setDocs] = useState<PurchaseDoc[]>([]);
+  const [hasQueried, setHasQueried] = useState(false);
+  const [queryLoading, setQueryLoading] = useState(false);
+  const [search, setSearch] = useState('');
   const [suppliers, setSuppliers] = useState<{ id: string; code: string; name: string }[]>([]);
   const [products, setProducts] = useState<{ id: string; code: string; name: string; unit: string; buyingPrice: number }[]>([]);
   const [tab, setTab] = useState('ALL');
@@ -38,22 +42,46 @@ export default function PurchasingPage() {
     { productId: string; itemCode: string; description: string; unit: string; qtyOrdered: number; unitCostForeign: number; taxRate: number }[]
   >([]);
 
-  const loadData = useCallback(async () => {
-    const [dRes, sRes, pRes] = await Promise.all([
-      fetch(`/api/purchasing/documents${tab !== 'ALL' ? `?docType=${tab}` : ''}`, { cache: 'no-store' }),
+  const loadLookups = useCallback(async () => {
+    const [sRes, pRes] = await Promise.all([
       fetch('/api/purchasing/suppliers', { cache: 'no-store' }),
       fetch('/api/inventory/products', { cache: 'no-store' }),
     ]);
-    if (dRes.ok) setDocs((await dRes.json()).documents ?? []);
     if (sRes.ok) setSuppliers((await sRes.json()).suppliers ?? []);
     if (pRes.ok) setProducts((await pRes.json()).products ?? []);
-  }, [tab]);
+  }, []);
+
+  const loadData = useCallback(async () => {
+    setQueryLoading(true);
+    try {
+      const dRes = await fetch(
+        `/api/purchasing/documents${tab !== 'ALL' ? `?docType=${tab}` : ''}`,
+        { cache: 'no-store' }
+      );
+      if (dRes.ok) {
+        const all = ((await dRes.json()).documents ?? []) as PurchaseDoc[];
+        const q = search.trim().toLowerCase();
+        setDocs(
+          q
+            ? all.filter(
+                (d) =>
+                  d.docNumber.toLowerCase().includes(q) ||
+                  d.supplier.name.toLowerCase().includes(q)
+              )
+            : all
+        );
+        setHasQueried(true);
+      }
+    } finally {
+      setQueryLoading(false);
+    }
+  }, [tab, search]);
 
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
       if (!active) return;
-      void loadData();
+      void loadLookups();
       if (session) {
         if (!branchId && session.branches[0]) setBranchId(session.branches[0].id);
         if (!warehouseId && session.warehouses[0]) setWarehouseId(session.warehouses[0].id);
@@ -62,7 +90,7 @@ export default function PurchasingPage() {
     return () => {
       active = false;
     };
-  }, [loadData, session, branchId, warehouseId]);
+  }, [loadLookups, session, branchId, warehouseId]);
 
   const openNew = () => {
     setSupplierId(suppliers[0]?.id ?? '');
@@ -382,8 +410,29 @@ export default function PurchasingPage() {
         </form>
       )}
 
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-        <table className="w-full text-xs">
+      <QueryPanel
+        title="Query Purchase Orders, GRNs & Supplier Invoices"
+        hasQueried={hasQueried}
+        loading={queryLoading}
+        onQuery={() => void loadData()}
+        onHide={() => {
+          setHasQueried(false);
+          setDocs([]);
+        }}
+        emptyMessage="Purchasing documents and balances owed are hidden until queried."
+      >
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Filter by Doc # or supplier..."
+          className="flex-1 min-w-[200px] px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+        />
+      </QueryPanel>
+
+      {hasQueried && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+          <table className="w-full text-xs">
           <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 text-left">
             <tr>
               <th className="p-3">Doc #</th>
@@ -443,6 +492,7 @@ export default function PurchasingPage() {
           </tbody>
         </table>
       </div>
+      )}
     </AppShell>
   );
 }

@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Plus, FileText, Upload, Download } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 import { exportTableToPdf } from '@/lib/export-utils';
@@ -49,6 +50,9 @@ interface StatementData {
 export default function CustomersPage() {
   const { session, notify } = useApp();
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [hasQueried, setHasQueried] = useState(false);
+  const [queryLoading, setQueryLoading] = useState(false);
+  const [search, setSearch] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [statement, setStatement] = useState<StatementData | null>(null);
   const [form, setForm] = useState({
@@ -66,22 +70,30 @@ export default function CustomersPage() {
   });
 
   const loadCustomers = useCallback(async () => {
-    const res = await fetch('/api/sales/customers', { cache: 'no-store' });
-    if (res.ok) {
-      const data = await res.json();
-      setCustomers(data.customers ?? []);
+    setQueryLoading(true);
+    try {
+      const res = await fetch('/api/sales/customers', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        const all = (data.customers ?? []) as Customer[];
+        const q = search.trim().toLowerCase();
+        setCustomers(
+          q
+            ? all.filter(
+                (c) =>
+                  c.code.toLowerCase().includes(q) ||
+                  c.name.toLowerCase().includes(q) ||
+                  (c.email ?? '').toLowerCase().includes(q) ||
+                  (c.phone ?? '').toLowerCase().includes(q)
+              )
+            : all
+        );
+        setHasQueried(true);
+      }
+    } finally {
+      setQueryLoading(false);
     }
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    Promise.resolve().then(() => {
-      if (active) void loadCustomers();
-    });
-    return () => {
-      active = false;
-    };
-  }, [loadCustomers]);
+  }, [search]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -333,47 +345,77 @@ export default function CustomersPage() {
         </div>
       )}
 
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 text-left">
-              <tr>
-                <th className="p-3 font-semibold">Code</th>
-                <th className="p-3 font-semibold">Customer Name</th>
-                <th className="p-3 font-semibold">Contact</th>
-                <th className="p-3 font-semibold">TIN / VAT</th>
-                <th className="p-3 font-semibold text-right">Credit Limit</th>
-                <th className="p-3 font-semibold text-right">Balance ({baseCurr})</th>
-                <th className="p-3 font-semibold text-right">Statement</th>
-              </tr>
-            </thead>
-            <tbody>
-              {customers.map((c) => (
-                <tr key={c.id} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
-                  <td className="p-3 font-mono-num font-bold">{c.code}</td>
-                  <td className="p-3 font-semibold">{c.name}</td>
-                  <td className="p-3 text-slate-500">{c.phone ?? c.email ?? '-'}</td>
-                  <td className="p-3 font-mono-num text-slate-500">{c.taxNumber ?? '-'}</td>
-                  <td className="p-3 text-right font-mono-num">{formatMoney(c.creditLimit, baseCurr)}</td>
-                  <td className="p-3 text-right font-mono-num font-bold">
-                    {formatMoney(c.currentBalanceBase, baseCurr)}
-                  </td>
-                  <td className="p-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => void viewStatement(c.id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold"
-                    >
-                      <FileText className="h-3 w-3" />
-                      Statement
-                    </button>
-                  </td>
+      <QueryPanel
+        title="Query Customer Accounts & Balances"
+        hasQueried={hasQueried}
+        loading={queryLoading}
+        onQuery={() => void loadCustomers()}
+        onHide={() => {
+          setHasQueried(false);
+          setCustomers([]);
+          setStatement(null);
+        }}
+        emptyMessage="Customer balances, credit limits, and statements are hidden until queried. Search or click OK — Run Query above."
+      >
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Filter by code, customer name, phone or email..."
+          className="flex-1 min-w-[220px] px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+        />
+      </QueryPanel>
+
+      {hasQueried && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 text-left">
+                <tr>
+                  <th className="p-3 font-semibold">Code</th>
+                  <th className="p-3 font-semibold">Customer Name</th>
+                  <th className="p-3 font-semibold">Contact</th>
+                  <th className="p-3 font-semibold">TIN / VAT</th>
+                  <th className="p-3 font-semibold text-right">Credit Limit</th>
+                  <th className="p-3 font-semibold text-right">Balance ({baseCurr})</th>
+                  <th className="p-3 font-semibold text-right">Statement</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {customers.map((c) => (
+                  <tr key={c.id} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
+                    <td className="p-3 font-mono-num font-bold">{c.code}</td>
+                    <td className="p-3 font-semibold">{c.name}</td>
+                    <td className="p-3 text-slate-500">{c.phone ?? c.email ?? '-'}</td>
+                    <td className="p-3 font-mono-num text-slate-500">{c.taxNumber ?? '-'}</td>
+                    <td className="p-3 text-right font-mono-num">{formatMoney(c.creditLimit, baseCurr)}</td>
+                    <td className="p-3 text-right font-mono-num font-bold">
+                      {formatMoney(c.currentBalanceBase, baseCurr)}
+                    </td>
+                    <td className="p-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => void viewStatement(c.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold"
+                      >
+                        <FileText className="h-3 w-3" />
+                        Statement
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {customers.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="p-6 text-center text-slate-500">
+                      No matching customers found.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
     </AppShell>
   );
 }

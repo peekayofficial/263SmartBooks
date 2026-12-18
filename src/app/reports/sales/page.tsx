@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { Download, Printer } from 'lucide-react';
+import React, { useCallback, useState } from 'react';
+import { Download, EyeOff, Printer, Search } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
@@ -38,26 +38,23 @@ export default function SalesReportsPage() {
     comparison: { netSalesBase: number; cogsBase: number; grossProfitBase: number; txCount: number } | null;
   } | null>(null);
 
-  const loadReport = useCallback(async () => {
-    const qs = new URLSearchParams({ report, from, to, q });
-    if (branchId) qs.set('branchId', branchId);
-    if (enableCompare) {
-      qs.set('compareFrom', compareFrom);
-      qs.set('compareTo', compareTo);
-    }
-    const res = await fetch(`/api/reports/sales?${qs.toString()}`, { cache: 'no-store' });
-    if (res.ok) setData(await res.json());
-  }, [report, from, to, q, branchId, enableCompare, compareFrom, compareTo]);
+  const [querying, setQuerying] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    Promise.resolve().then(() => {
-      if (active) void loadReport();
-    });
-    return () => {
-      active = false;
-    };
-  }, [loadReport]);
+  const loadReport = useCallback(async () => {
+    setQuerying(true);
+    try {
+      const qs = new URLSearchParams({ report, from, to, q });
+      if (branchId) qs.set('branchId', branchId);
+      if (enableCompare) {
+        qs.set('compareFrom', compareFrom);
+        qs.set('compareTo', compareTo);
+      }
+      const res = await fetch(`/api/reports/sales?${qs.toString()}`, { cache: 'no-store' });
+      if (res.ok) setData(await res.json());
+    } finally {
+      setQuerying(false);
+    }
+  }, [report, from, to, q, branchId, enableCompare, compareFrom, compareTo]);
 
   const baseCurr = session?.company.baseCurrencyCode ?? 'USD';
   const activeLabel = SALES_REPORTS.find((r) => r.id === report)?.label ?? 'Sales Report';
@@ -109,47 +106,91 @@ export default function SalesReportsPage() {
         )
       }
     >
-      {/* 10 Report Selector Pills */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-4">
-        {SALES_REPORTS.map((r) => (
-          <button
-            key={r.id}
-            type="button"
-            onClick={() => setReport(r.id)}
-            className={`text-left px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
-              report === r.id
-                ? 'bg-slate-900 text-white dark:bg-blue-600'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            {r.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Filters & Period Comparison */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 mb-5 flex flex-wrap items-center gap-3 text-xs">
-        <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-        <span>to</span>
-        <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-        <select value={branchId} onChange={(e) => setBranchId(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-          <option value="">All Branches</option>
-          {session?.branches.map((b) => (
-            <option key={b.id} value={b.id}>{b.name}</option>
-          ))}
-        </select>
-        <input placeholder="Search report rows..." value={q} onChange={(e) => setQ(e.target.value)} className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-        <label className="flex items-center gap-1.5 font-semibold">
-          <input type="checkbox" checked={enableCompare} onChange={(e) => setEnableCompare(e.target.checked)} />
-          Compare Period
-        </label>
-        {enableCompare && (
-          <div className="flex items-center gap-1.5">
-            <input type="date" value={compareFrom} onChange={(e) => setCompareFrom(e.target.value)} className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-            <input type="date" value={compareTo} onChange={(e) => setCompareTo(e.target.value)} className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
+      {/* Pastel-style Sales Report Query Dialog */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void loadReport();
+        }}
+        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden mb-5 no-print"
+      >
+        <div className="px-4 py-2.5 bg-[#0f172a] text-white flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Search className="h-3.5 w-3.5 text-blue-400" />
+            <span className="text-xs font-bold uppercase tracking-wider">
+              Query Sales Analysis Report
+            </span>
           </div>
-        )}
-      </div>
+          {data && (
+            <button
+              type="button"
+              onClick={() => setData(null)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-[11px] font-semibold"
+            >
+              <EyeOff className="h-3 w-3" /> Clear / Hide Figures
+            </button>
+          )}
+        </div>
+
+        <div className="p-4 space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            {SALES_REPORTS.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => {
+                  setReport(r.id);
+                  setData(null);
+                }}
+                className={`text-left px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                  report === r.id
+                    ? 'bg-[#0f172a] text-white dark:bg-blue-600'
+                    : 'bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-xs pt-2 border-t border-slate-100 dark:border-slate-800">
+            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num" />
+            <span>to</span>
+            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num" />
+            <select value={branchId} onChange={(e) => setBranchId(e.target.value)} className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+              <option value="">All Branches</option>
+              {session?.branches.map((b) => (
+                <option key={b.id} value={b.id}>{b.name}</option>
+              ))}
+            </select>
+            <input placeholder="Customer / Item / Code filter..." value={q} onChange={(e) => setQ(e.target.value)} className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
+            <label className="flex items-center gap-1.5 font-semibold">
+              <input type="checkbox" checked={enableCompare} onChange={(e) => setEnableCompare(e.target.checked)} />
+              Compare Period
+            </label>
+            {enableCompare && (
+              <div className="flex items-center gap-1.5">
+                <input type="date" value={compareFrom} onChange={(e) => setCompareFrom(e.target.value)} className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
+                <input type="date" value={compareTo} onChange={(e) => setCompareTo(e.target.value)} className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={querying}
+              className="px-4 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-semibold hover:from-blue-700 hover:to-indigo-700 disabled:opacity-60"
+            >
+              {querying ? 'Running...' : 'OK — Run Query'}
+            </button>
+          </div>
+        </div>
+      </form>
+
+      {!data && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center text-xs text-slate-500">
+          Sales figures are hidden until queried. Choose one of the 10 reports, set your date range above, and click{' '}
+          <span className="font-semibold text-slate-700 dark:text-slate-200">OK — Run Query</span>.
+        </div>
+      )}
 
       {/* Summary & Comparison Strip */}
       {data && (
@@ -184,46 +225,48 @@ export default function SalesReportsPage() {
       )}
 
       {/* Report Table */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500">
-              <tr>
-                {(data?.columns ?? []).map((c) => (
-                  <th key={c.key} className={`p-3 font-semibold ${c.align === 'right' ? 'text-right' : 'text-left'}`}>
-                    {c.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {(data?.rows ?? []).map((row, idx) => (
-                <tr key={idx} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
-                  {data!.columns.map((c) => (
-                    <td
-                      key={c.key}
-                      className={`p-3 ${c.align === 'right' ? 'text-right font-mono-num font-semibold' : ''}`}
-                    >
-                      {typeof row[c.key] === 'number' && !['qty', 'docs', 'txCount', 'count', 'marginPct'].includes(c.key)
-                        ? formatMoney(row[c.key] as number, baseCurr)
-                        : c.key === 'marginPct'
-                        ? `${row[c.key]}%`
-                        : String(row[c.key] ?? '')}
-                    </td>
+      {data && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                <tr>
+                  {data.columns.map((c) => (
+                    <th key={c.key} className={`p-3 font-semibold ${c.align === 'right' ? 'text-right' : 'text-left'}`}>
+                      {c.label}
+                    </th>
                   ))}
                 </tr>
-              ))}
-              {(data?.rows ?? []).length === 0 && (
-                <tr>
-                  <td colSpan={data?.columns.length || 5} className="p-8 text-center text-slate-500">
-                    No matching sales records for the selected period.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {data.rows.map((row, idx) => (
+                  <tr key={idx} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
+                    {data.columns.map((c) => (
+                      <td
+                        key={c.key}
+                        className={`p-3 ${c.align === 'right' ? 'text-right font-mono-num font-semibold' : ''}`}
+                      >
+                        {typeof row[c.key] === 'number' && !['qty', 'docs', 'txCount', 'count', 'marginPct'].includes(c.key)
+                          ? formatMoney(row[c.key] as number, baseCurr)
+                          : c.key === 'marginPct'
+                          ? `${row[c.key]}%`
+                          : String(row[c.key] ?? '')}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+                {data.rows.length === 0 && (
+                  <tr>
+                    <td colSpan={data.columns.length || 5} className="p-8 text-center text-slate-500">
+                      No matching sales records for the selected period.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
     </AppShell>
   );
 }
