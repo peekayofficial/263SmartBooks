@@ -83,6 +83,10 @@ interface CustomerOption {
   id: string;
   code: string;
   name: string;
+  phone?: string | null;
+  email?: string | null;
+  taxNumber?: string | null;
+  vatNumber?: string | null;
   currencyCode: string;
   paymentTermsDays: number;
   creditLimit: number;
@@ -113,8 +117,13 @@ export default function SalesPage() {
   const [customers, setCustomers] = useState<CustomerOption[]>([]);
   const [products, setProducts] = useState<ProductOption[]>([]);
   const [showBuilder, setShowBuilder] = useState(true);
-  const [addressMode, setAddressMode] = useState<'DELIVER' | 'POSTAL'>('DELIVER');
-  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [billToName, setBillToName] = useState('');
+  const [billToAddress, setBillToAddress] = useState('');
+  const [billToPhone, setBillToPhone] = useState('');
+  const [billToVatNo, setBillToVatNo] = useState('');
+  const [billToTinNo, setBillToTinNo] = useState('');
+  const [pageNumber, setPageNumber] = useState('1');
+  const [salesRep, setSalesRep] = useState('');
   const [showCustomerCredit, setShowCustomerCredit] = useState(false);
   const [quickMode, setQuickMode] = useState(false);
   const [onHold, setOnHold] = useState(false);
@@ -164,7 +173,12 @@ export default function SalesPage() {
       setCustomers(custs);
       setCustomerId((prev) => prev || custs[0]?.id || '');
       if (custs[0]) {
-        setDeliveryAddress((prev) => prev || custs[0].physicalAddress || custs[0].billingAddress || '');
+        const first = custs[0];
+        setBillToName((prev) => prev || first.name);
+        setBillToAddress((prev) => prev || first.physicalAddress || first.billingAddress || '');
+        setBillToPhone((prev) => prev || first.phone || '');
+        setBillToVatNo((prev) => prev || first.vatNumber || '');
+        setBillToTinNo((prev) => prev || first.taxNumber || '');
       }
     }
     if (pRes.ok) {
@@ -236,12 +250,21 @@ export default function SalesPage() {
         if (!branchId && session.branches[0]) setBranchId(session.branches[0].id);
         if (!warehouseId && session.warehouses[0]) setWarehouseId(session.warehouses[0].id);
         if (!payBankId && session.bankAccounts[0]) setPayBankId(session.bankAccounts[0].id);
+        if (!salesRep) setSalesRep(session.user.salesCode || session.user.username || session.user.name);
       }
     });
     return () => {
       active = false;
     };
-  }, [loadLookups, session, branchId, warehouseId, payBankId]);
+  }, [loadLookups, session, branchId, warehouseId, payBankId, salesRep]);
+
+  const applyCustomerFields = (cust: CustomerOption) => {
+    setBillToName(cust.name);
+    setBillToAddress(cust.physicalAddress || cust.billingAddress || '');
+    setBillToPhone(cust.phone || '');
+    setBillToVatNo(cust.vatNumber || '');
+    setBillToTinNo(cust.taxNumber || '');
+  };
 
   const openNewDoc = (type: string) => {
     setDocType(type);
@@ -250,16 +273,13 @@ export default function SalesPage() {
     setReference('');
     setTerms('');
     setNotes('');
+    setPageNumber('1');
     setOverallDiscountPct(0);
     setPayImmediately(false);
     setCustomerId((prev) => prev || customers[0]?.id || '');
     const selectedCust = customers.find((c) => c.id === customerId) ?? customers[0];
     if (selectedCust) {
-      setDeliveryAddress(
-        addressMode === 'DELIVER'
-          ? selectedCust.physicalAddress || selectedCust.billingAddress || ''
-          : selectedCust.billingAddress || selectedCust.physicalAddress || ''
-      );
+      applyCustomerFields(selectedCust);
     }
     if (products[0]) {
       const p = products[0];
@@ -364,9 +384,11 @@ export default function SalesPage() {
           docType,
           docDate,
           dueDate: dueDate || null,
+          expiryDate: docType === 'QUOTATION' ? dueDate || null : null,
           branchId,
           warehouseId,
           customerId,
+          salesCode: salesRep || null,
           reference: reference || null,
           sourceDocumentId,
           reason: reason || null,
@@ -376,6 +398,18 @@ export default function SalesPage() {
           overallDiscountPct,
           restockItems,
           terms: terms || null,
+          customerSnapshotJson: {
+            accountCode: selectedCustomer?.code || null,
+            name: billToName || selectedCustomer?.name || null,
+            address: billToAddress || null,
+            phone: billToPhone || null,
+            vatNumber: billToVatNo || null,
+            taxNumber: billToTinNo || null,
+            pageNumber: pageNumber || '1',
+            salesRep: salesRep || null,
+            validThrough: dueDate || null,
+            reason: reason || null,
+          },
           postImmediately: !onHold && (docType === 'TAX_INVOICE' || docType === 'CREDIT_NOTE'),
           lines: lines.map((l) => ({ ...l, productId: l.productId || null })),
           immediatePayment:
@@ -553,17 +587,16 @@ export default function SalesPage() {
             </button>
           </div>
 
-          <form onSubmit={handleSubmit} className="p-3.5 space-y-2.5 text-xs text-slate-900 dark:text-slate-100">
-            {/* 3-Column Header Block */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-              {/* Left Block: Document Type + Flags */}
-              <div className="lg:col-span-4 space-y-2">
-                <div className="flex items-center gap-2">
-                  <label className="w-24 font-semibold text-[11px] shrink-0">Document Type</label>
+          <form onSubmit={handleSubmit} className="p-3.5 space-y-3 text-xs text-slate-900 dark:text-slate-100">
+            {/* Compact Top Document Type & Options Toolbar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-white/85 dark:bg-slate-900/90 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-1.5">
+                  <label className="font-bold text-black dark:text-slate-200 text-[11px]">Document Type</label>
                   <select
                     value={docType}
                     onChange={(e) => setDocType(e.target.value)}
-                    className="flex-1 px-2 py-1 border border-slate-400 bg-white dark:bg-slate-900 font-semibold text-xs"
+                    className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold text-xs"
                   >
                     <option value="QUOTATION">Quotation</option>
                     <option value="PROFORMA">Proforma Invoice</option>
@@ -574,47 +607,21 @@ export default function SalesPage() {
                   </select>
                 </div>
 
-                <div className="space-y-1 pl-0.5 pt-0.5 text-[11px] font-medium">
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={pricingMode === 'INCLUSIVE'}
-                      onChange={(e) => setPricingMode(e.target.checked ? 'INCLUSIVE' : 'EXCLUSIVE')}
-                    />
-                    Inclusive (VAT Included)
-                  </label>
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={quickMode}
-                      onChange={(e) => setQuickMode(e.target.checked)}
-                    />
-                    Quick Mode
-                  </label>
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={onHold}
-                      onChange={(e) => setOnHold(e.target.checked)}
-                    />
-                    On Hold (Save as Draft)
-                  </label>
-                </div>
-              </div>
-
-              {/* Center Block: Document Number + Delivery Address */}
-              <div className="lg:col-span-4 space-y-1.5">
-                <div className="flex items-center gap-2">
-                  <label className="w-16 font-semibold text-[11px] shrink-0">Number</label>
+                <div className="flex items-center gap-1.5">
+                  <label className="font-bold text-black dark:text-slate-200 text-[11px]">No.</label>
                   <input
                     readOnly
                     value="*Auto*"
-                    className="w-24 px-2 py-1 border border-slate-400 bg-white/90 dark:bg-slate-900 font-mono-num text-center font-semibold"
+                    className="w-20 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono-num text-center font-semibold text-[11px]"
                   />
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <label className="font-bold text-black dark:text-slate-200 text-[11px]">Currency</label>
                   <select
                     value={currencyCode}
                     onChange={(e) => setCurrencyCode(e.target.value)}
-                    className="flex-1 px-2 py-1 border border-slate-400 bg-white dark:bg-slate-900 font-semibold"
+                    className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold text-xs"
                   >
                     {session?.currencies.map((c) => (
                       <option key={c.code} value={c.code}>
@@ -624,130 +631,255 @@ export default function SalesPage() {
                   </select>
                 </div>
 
-                <div>
-                  <div className="bg-[#1e293b] text-white text-[10px] font-bold px-2 py-0.5 text-center">
-                    Delivery Address
-                  </div>
-                  <textarea
-                    rows={3}
-                    value={deliveryAddress}
-                    onChange={(e) => setDeliveryAddress(e.target.value)}
-                    placeholder="Customer delivery or billing address..."
-                    className="w-full px-2 py-1 border border-t-0 border-slate-400 bg-white dark:bg-slate-900 text-[11px] resize-none"
-                  />
-                </div>
-              </div>
-
-              {/* Right Block: Customer + Terms + Privacy-Safe Credit Info */}
-              <div className="lg:col-span-4 space-y-1.5">
-                <div className="flex items-center gap-2">
-                  <label className="w-16 font-semibold text-[11px] shrink-0">Customer</label>
+                <div className="flex items-center gap-1.5">
+                  <label className="font-bold text-black dark:text-slate-200 text-[11px]">Warehouse</label>
                   <select
-                    value={customerId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setCustomerId(nextId);
-                      const cust = customers.find((c) => c.id === nextId);
-                      if (cust) {
-                        setDeliveryAddress(
-                          addressMode === 'DELIVER'
-                            ? cust.physicalAddress || cust.billingAddress || ''
-                            : cust.billingAddress || cust.physicalAddress || ''
-                        );
-                      }
-                    }}
-                    className="flex-1 px-2 py-1 border border-slate-400 bg-white dark:bg-slate-900 font-semibold"
+                    value={warehouseId}
+                    onChange={(e) => setWarehouseId(e.target.value)}
+                    className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold text-xs"
                   >
-                    {customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.code} — {c.name}
+                    {session?.warehouses.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.code} — {w.name}
                       </option>
                     ))}
                   </select>
                 </div>
+              </div>
 
-                <div className="grid grid-cols-2 gap-1.5">
+              <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-black dark:text-slate-200">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pricingMode === 'INCLUSIVE'}
+                    onChange={(e) => setPricingMode(e.target.checked ? 'INCLUSIVE' : 'EXCLUSIVE')}
+                  />
+                  Inclusive VAT
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={quickMode}
+                    onChange={(e) => setQuickMode(e.target.checked)}
+                  />
+                  Quick Mode
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={onHold}
+                    onChange={(e) => setOnHold(e.target.checked)}
+                  />
+                  On Hold (Draft)
+                </label>
+              </div>
+            </div>
+
+            {/* Premium Customer Details Card (Replaces Big Delivery Address Box) */}
+            <div className="bg-white dark:bg-slate-900 rounded-lg border border-slate-300 dark:border-slate-700 shadow-sm overflow-hidden">
+              <div className="px-4 py-2 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-black dark:text-white tracking-tight">
+                    Customer Details
+                  </span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-200/70 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold">
+                    Bill To &amp; Document Info
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {showCustomerCredit && selectedCustomer && (
+                    <span className="text-[11px] font-mono-num text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 rounded border border-slate-300 dark:border-slate-700">
+                      Bal: {formatMoney(selectedCustomer.currentBalanceBase, currencyCode)} • Limit:{' '}
+                      {formatMoney(selectedCustomer.creditLimit, currencyCode)}
+                    </span>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      setAddressMode('DELIVER');
-                      if (selectedCustomer) {
-                        setDeliveryAddress(
-                          selectedCustomer.physicalAddress || selectedCustomer.billingAddress || ''
-                        );
-                      }
-                    }}
-                    className={`py-1 border border-slate-400 text-[11px] font-semibold ${
-                      addressMode === 'DELIVER' ? 'bg-white dark:bg-slate-900' : 'bg-white/60 dark:bg-slate-800/60'
-                    }`}
+                    onClick={() => setShowCustomerCredit((v) => !v)}
+                    className="px-2.5 py-0.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[10px] font-semibold text-black dark:text-slate-200 hover:bg-slate-100"
                   >
-                    Ship / Deliver
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddressMode('POSTAL');
-                      if (selectedCustomer) {
-                        setDeliveryAddress(
-                          selectedCustomer.billingAddress || selectedCustomer.physicalAddress || ''
-                        );
-                      }
-                    }}
-                    className={`py-1 border border-slate-400 text-[11px] font-semibold ${
-                      addressMode === 'POSTAL' ? 'bg-white dark:bg-slate-900' : 'bg-white/60 dark:bg-slate-800/60'
-                    }`}
-                  >
-                    Postal Address
+                    {showCustomerCredit ? 'Hide Balance' : 'Check Balance / Limit'}
                   </button>
                 </div>
+              </div>
 
-                <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] pt-0.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold">Warehouse</span>
+              <div className="p-4 grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-2">
+                {/* Left Column: Bill To. */}
+                <div className="space-y-1.5">
+                  <div className="text-xs font-bold text-black dark:text-white pb-1 border-b border-slate-200 dark:border-slate-700">
+                    Bill To.
+                  </div>
+
+                  <div className="grid grid-cols-[130px_1fr] items-center gap-2">
+                    <label className="text-xs font-semibold text-black dark:text-slate-100">
+                      Customer Account
+                    </label>
                     <select
-                      value={warehouseId}
-                      onChange={(e) => setWarehouseId(e.target.value)}
-                      className="w-28 px-1.5 py-0.5 border border-slate-400 bg-white dark:bg-slate-900 text-[11px]"
+                      value={customerId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setCustomerId(nextId);
+                        const cust = customers.find((c) => c.id === nextId);
+                        if (cust) applyCustomerFields(cust);
+                      }}
+                      className="w-full px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 font-mono-num font-semibold text-blue-700 dark:text-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-600"
                     >
-                      {session?.warehouses.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.code}
+                      {customers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.code} — {c.name}
                         </option>
                       ))}
                     </select>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold">Account</span>
-                    <button
-                      type="button"
-                      onClick={() => setShowCustomerCredit((v) => !v)}
-                      className="px-1.5 py-0.5 border border-slate-400 bg-white/80 dark:bg-slate-900 text-[10px] font-semibold"
-                    >
-                      {showCustomerCredit ? 'Hide Bal' : 'Check Bal'}
-                    </button>
+
+                  <div className="grid grid-cols-[130px_1fr] items-center gap-2">
+                    <label className="text-xs font-semibold text-black dark:text-slate-100">
+                      Customer Name
+                    </label>
+                    <input
+                      value={billToName}
+                      onChange={(e) => setBillToName(e.target.value)}
+                      placeholder="Enter customer / company name..."
+                      className="w-full px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-300 font-medium focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    />
                   </div>
-                  {showCustomerCredit && selectedCustomer && (
-                    <>
-                      <div className="flex items-center justify-between col-span-2 bg-white/75 dark:bg-slate-900 px-2 py-0.5 border border-slate-300 dark:border-slate-700 font-mono-num">
-                        <span>Balance: {formatMoney(selectedCustomer.currentBalanceBase, currencyCode)}</span>
-                        <span>Limit: {formatMoney(selectedCustomer.creditLimit, currencyCode)}</span>
-                      </div>
-                    </>
-                  )}
+
+                  <div className="grid grid-cols-[130px_1fr] items-center gap-2">
+                    <label className="text-xs font-semibold text-black dark:text-slate-100">
+                      Customer Address
+                    </label>
+                    <input
+                      value={billToAddress}
+                      onChange={(e) => setBillToAddress(e.target.value)}
+                      placeholder="Street / physical / billing address..."
+                      className="w-full px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-300 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-[130px_1fr] items-center gap-2">
+                    <label className="text-xs font-semibold text-black dark:text-slate-100">
+                      Customer Phone
+                    </label>
+                    <input
+                      value={billToPhone}
+                      onChange={(e) => setBillToPhone(e.target.value)}
+                      placeholder="+263 ..."
+                      className="w-full px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num text-blue-700 dark:text-blue-300 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-[130px_1fr] items-center gap-2">
+                    <label className="text-xs font-semibold text-black dark:text-slate-100">
+                      Customer VAT No.
+                    </label>
+                    <input
+                      value={billToVatNo}
+                      onChange={(e) => setBillToVatNo(e.target.value)}
+                      placeholder="e.g. 220409752"
+                      className="w-full px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num text-blue-700 dark:text-blue-300 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-[130px_1fr] items-center gap-2">
+                    <label className="text-xs font-semibold text-black dark:text-slate-100">
+                      Customer TIN No.
+                    </label>
+                    <input
+                      value={billToTinNo}
+                      onChange={(e) => setBillToTinNo(e.target.value)}
+                      placeholder="e.g. 2000582110"
+                      className="w-full px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num text-blue-700 dark:text-blue-300 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    />
+                  </div>
+                </div>
+
+                {/* Right Column: Date, Page, Reference No., Sales Rep., Valid Through, Reason */}
+                <div className="space-y-1.5">
+                  <div className="text-xs font-bold text-black dark:text-white pb-1 border-b border-slate-200 dark:border-slate-700">
+                    Document Reference &amp; Validity
+                  </div>
+
+                  <div className="grid grid-cols-[120px_1fr] items-center gap-2">
+                    <label className="text-xs font-semibold text-black dark:text-slate-100">
+                      Date
+                    </label>
+                    <input
+                      type="date"
+                      value={docDate}
+                      onChange={(e) => setDocDate(e.target.value)}
+                      className="w-full px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num text-blue-700 dark:text-blue-300 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-[120px_1fr] items-center gap-2">
+                    <label className="text-xs font-semibold text-black dark:text-slate-100">
+                      Page
+                    </label>
+                    <input
+                      value={pageNumber}
+                      onChange={(e) => setPageNumber(e.target.value)}
+                      className="w-full px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num text-blue-700 dark:text-blue-300 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-[120px_1fr] items-center gap-2">
+                    <label className="text-xs font-semibold text-black dark:text-slate-100">
+                      Reference No.
+                    </label>
+                    <input
+                      value={reference}
+                      onChange={(e) => setReference(e.target.value)}
+                      placeholder="Order / PO / Ref number..."
+                      className="w-full px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num text-blue-700 dark:text-blue-300 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-[120px_1fr] items-center gap-2">
+                    <label className="text-xs font-semibold text-black dark:text-slate-100">
+                      Sales Rep.
+                    </label>
+                    <input
+                      value={salesRep}
+                      onChange={(e) => setSalesRep(e.target.value)}
+                      placeholder="e.g. PS005"
+                      className="w-full px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num text-blue-700 dark:text-blue-300 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-[120px_1fr] items-center gap-2">
+                    <label className="text-xs font-semibold text-black dark:text-slate-100">
+                      Valid Through
+                    </label>
+                    <input
+                      type="date"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      className="w-full px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num text-blue-700 dark:text-blue-300 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-[120px_1fr] items-center gap-2">
+                    <label className="text-xs font-semibold text-black dark:text-slate-100">
+                      Reason
+                    </label>
+                    <input
+                      required={docType === 'CREDIT_NOTE'}
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      placeholder="e.g. RETURNS SUBJECT TO 10% HANDLING"
+                      className="w-full px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-300 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    />
+                  </div>
                 </div>
               </div>
             </div>
 
             {docType === 'CREDIT_NOTE' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-400">
-                <input
-                  required
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  placeholder="Reason for Credit Note (required)"
-                  className="px-2.5 py-1 border border-amber-400 bg-white dark:bg-slate-900"
-                />
-                <label className="flex items-center gap-2 font-semibold">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-400">
+                <span className="text-[11px] font-semibold text-amber-900 dark:text-amber-200">
+                  Credit Note active — enter return reason in the Reason field above.
+                </span>
+                <label className="flex items-center gap-2 font-semibold text-black dark:text-slate-100">
                   <input
                     type="checkbox"
                     checked={restockItems}
@@ -758,63 +890,30 @@ export default function SalesPage() {
               </div>
             )}
 
-            {/* Metadata Header Strip (Period | Date | Customer Ref | Sales Code | Discount % | Exch. Rate | Terms | Expiry Date) */}
-            <div className="border border-slate-400 dark:border-slate-700 overflow-x-auto bg-white dark:bg-slate-900">
-              <div className="min-w-[760px]">
-                <div className="grid grid-cols-8 bg-[#1e293b] text-white text-[10px] font-bold divide-x divide-slate-600">
-                  <div className="px-2 py-1">Period</div>
-                  <div className="px-2 py-1">Date</div>
-                  <div className="px-2 py-1 col-span-2">Customer Ref</div>
-                  <div className="px-2 py-1">Sales Code</div>
-                  <div className="px-2 py-1 text-right">Discount %</div>
-                  <div className="px-2 py-1 text-right">Exch. Rate</div>
-                  <div className="px-2 py-1">
-                    {docType === 'QUOTATION' ? 'Expiry Date' : 'Payment Due'}
-                  </div>
+            {/* Slim Accounting Strip (Period | Overall Discount % | Exch. Rate) */}
+            <div className="border border-slate-300 dark:border-slate-700 rounded-md overflow-hidden bg-white dark:bg-slate-900">
+              <div className="grid grid-cols-3 bg-[#1e293b] text-white text-[10px] font-bold divide-x divide-slate-600">
+                <div className="px-3 py-1">Accounting Period</div>
+                <div className="px-3 py-1 text-right">Overall Discount %</div>
+                <div className="px-3 py-1 text-right">Exchange Rate (to {session?.company.baseCurrencyCode ?? 'USD'})</div>
+              </div>
+              <div className="grid grid-cols-3 text-[11px] divide-x divide-slate-200 dark:divide-slate-700 bg-white dark:bg-slate-900">
+                <div className="px-3 py-1 font-mono-num font-semibold text-black dark:text-slate-100">
+                  Period {periodNumber}
                 </div>
-                <div className="grid grid-cols-8 text-[11px] divide-x divide-slate-300 dark:divide-slate-700 bg-white dark:bg-slate-900">
-                  <div className="px-2 py-1 font-mono-num font-semibold">{periodNumber}</div>
-                  <div>
-                    <input
-                      type="date"
-                      value={docDate}
-                      onChange={(e) => setDocDate(e.target.value)}
-                      className="w-full px-1.5 py-1 bg-transparent font-mono-num focus:outline-none"
-                    />
-                  </div>
-                  <div className="col-span-2">
-                    <input
-                      value={reference}
-                      onChange={(e) => setReference(e.target.value)}
-                      placeholder="PO / Customer Ref"
-                      className="w-full px-2 py-1 bg-transparent focus:outline-none"
-                    />
-                  </div>
-                  <div className="px-2 py-1 font-mono-num text-slate-500">
-                    {session?.user.salesCode || session?.user.username || '—'}
-                  </div>
-                  <div>
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      step="0.1"
-                      value={overallDiscountPct}
-                      onChange={(e) => setOverallDiscountPct(Number(e.target.value))}
-                      className="w-full px-2 py-1 text-right bg-transparent font-mono-num focus:outline-none"
-                    />
-                  </div>
-                  <div className="px-2 py-1 text-right font-mono-num">
-                    {currentRate.toFixed(4)}
-                  </div>
-                  <div>
-                    <input
-                      type="date"
-                      value={dueDate}
-                      onChange={(e) => setDueDate(e.target.value)}
-                      className="w-full px-1.5 py-1 bg-transparent font-mono-num focus:outline-none"
-                    />
-                  </div>
+                <div>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="0.1"
+                    value={overallDiscountPct}
+                    onChange={(e) => setOverallDiscountPct(Number(e.target.value))}
+                    className="w-full px-3 py-1 text-right bg-transparent font-mono-num focus:outline-none"
+                  />
+                </div>
+                <div className="px-3 py-1 text-right font-mono-num font-semibold">
+                  {currentRate.toFixed(4)}
                 </div>
               </div>
             </div>

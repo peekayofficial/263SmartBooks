@@ -89,28 +89,66 @@ export function A4DocumentPrintout({
         </div>
 
         {/* Metadata Block */}
-        <div className="px-10 pt-7 pb-5 grid grid-cols-1 sm:grid-cols-2 gap-y-2.5 gap-x-8 text-xs">
-          <div className="space-y-2">
+        <div className="px-10 pt-7 pb-5 grid grid-cols-1 sm:grid-cols-2 gap-y-2 gap-x-8 text-xs">
+          <div className="space-y-1.5">
             <div>
-              <span className="font-bold text-slate-900">Client Name: </span>
-              <span className="text-slate-800">{doc.customer.name}</span>
+              <span className="font-bold text-black">Customer Account: </span>
+              <span className="font-mono-num text-slate-800">
+                {doc.customerSnapshotJson?.accountCode || doc.customer.code}
+              </span>
             </div>
             <div>
-              <span className="font-bold text-slate-900">Client Email: </span>
-              <span className="text-slate-800">{doc.customer.email ?? ''}</span>
+              <span className="font-bold text-black">Client Name: </span>
+              <span className="text-slate-800">
+                {doc.customerSnapshotJson?.name || doc.customer.name}
+              </span>
             </div>
+            {(doc.customerSnapshotJson?.address || doc.customer.billingAddress) && (
+              <div>
+                <span className="font-bold text-black">Address: </span>
+                <span className="text-slate-800">
+                  {doc.customerSnapshotJson?.address || doc.customer.billingAddress}
+                </span>
+              </div>
+            )}
+            {(doc.customerSnapshotJson?.phone || doc.customer.phone || doc.customer.email) && (
+              <div>
+                <span className="font-bold text-black">Phone / Email: </span>
+                <span className="text-slate-800">
+                  {[doc.customerSnapshotJson?.phone || doc.customer.phone, doc.customer.email]
+                    .filter(Boolean)
+                    .join(' | ')}
+                </span>
+              </div>
+            )}
+            {(doc.customerSnapshotJson?.vatNumber ||
+              doc.customer.vatNumber ||
+              doc.customerSnapshotJson?.taxNumber ||
+              doc.customer.taxNumber) && (
+              <div>
+                <span className="font-bold text-black">VAT / TIN No.: </span>
+                <span className="font-mono-num text-slate-800">
+                  {[
+                    doc.customerSnapshotJson?.vatNumber || doc.customer.vatNumber
+                      ? `VAT ${doc.customerSnapshotJson?.vatNumber || doc.customer.vatNumber}`
+                      : '',
+                    doc.customerSnapshotJson?.taxNumber || doc.customer.taxNumber
+                      ? `TIN ${doc.customerSnapshotJson?.taxNumber || doc.customer.taxNumber}`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' | ')}
+                </span>
+              </div>
+            )}
+          </div>
+          <div className="space-y-1.5">
             <div>
-              <span className="font-bold text-slate-900">{docLabel} Number: </span>
+              <span className="font-bold text-black">{docLabel} Number: </span>
               <span className="font-mono-num font-semibold text-slate-900">{doc.docNumber}</span>
             </div>
-          </div>
-          <div className="space-y-2">
             <div>
-              <span className="font-bold text-slate-900">Prepared By: </span>
-              <span className="text-slate-800">{preparedBy || brandTitle}</span>
-            </div>
-            <div>
-              <span className="font-bold text-slate-900">Date Prepared: </span>
+              <span className="font-bold text-black">Date Prepared: </span>
               <span className="text-slate-800">
                 {new Date(doc.docDate).toLocaleDateString('en-US', {
                   year: 'numeric',
@@ -119,11 +157,32 @@ export function A4DocumentPrintout({
                 })}
               </span>
             </div>
-            {doc.customer.taxNumber && (
+            <div>
+              <span className="font-bold text-black">Prepared / Sales Rep: </span>
+              <span className="text-slate-800">
+                {doc.customerSnapshotJson?.salesRep || doc.salesCode || preparedBy || brandTitle}
+              </span>
+            </div>
+            {doc.reference && (
               <div>
-                <span className="font-bold text-slate-900">Client TIN / VAT: </span>
+                <span className="font-bold text-black">Reference No.: </span>
+                <span className="font-mono-num text-slate-800">{doc.reference}</span>
+              </div>
+            )}
+            {(doc.customerSnapshotJson?.validThrough || doc.expiryDate || doc.dueDate) && (
+              <div>
+                <span className="font-bold text-black">Valid Through: </span>
                 <span className="font-mono-num text-slate-800">
-                  {doc.customer.taxNumber} {doc.customer.vatNumber ? `/ ${doc.customer.vatNumber}` : ''}
+                  {doc.customerSnapshotJson?.validThrough ||
+                    new Date((doc.expiryDate || doc.dueDate) as string).toISOString().slice(0, 10)}
+                </span>
+              </div>
+            )}
+            {(doc.customerSnapshotJson?.reason || doc.reason) && (
+              <div>
+                <span className="font-bold text-black">Reason / Note: </span>
+                <span className="text-slate-800">
+                  {doc.customerSnapshotJson?.reason || doc.reason}
                 </span>
               </div>
             )}

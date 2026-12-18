@@ -98,6 +98,21 @@ export interface PrintableSalesDoc {
   notes?: string | null;
   terms?: string | null;
   reference?: string | null;
+  reason?: string | null;
+  salesCode?: string | null;
+  expiryDate?: string | null;
+  customerSnapshotJson?: {
+    accountCode?: string | null;
+    name?: string | null;
+    address?: string | null;
+    phone?: string | null;
+    vatNumber?: string | null;
+    taxNumber?: string | null;
+    pageNumber?: string | null;
+    salesRep?: string | null;
+    validThrough?: string | null;
+    reason?: string | null;
+  } | null;
   customer: {
     name: string;
     code: string;
@@ -222,28 +237,37 @@ export async function generateSalesDocumentPdf(doc: PrintableSalesDoc, company: 
   if (contactParts) pdf.text(contactParts, 112, 28, { align: 'center' });
 
   // Metadata 2-column block
+  const snap = doc.customerSnapshotJson ?? {};
+  const clientName = snap.name || doc.customer.name;
+  const clientAddress = snap.address || doc.customer.billingAddress || '';
+  const clientPhone = snap.phone || doc.customer.phone || '';
+  const clientVat = snap.vatNumber || doc.customer.vatNumber || '';
+  const clientTin = snap.taxNumber || doc.customer.taxNumber || '';
+
   pdf.setFontSize(9.5);
   pdf.setFont('helvetica', 'bold');
   pdf.text('Client Name:', 20, 46);
-  pdf.text('Client Email:', 20, 53);
-  pdf.text(`${docLabel} Number:`, 20, 60);
-  pdf.text('Prepared By:', 115, 46);
-  pdf.text('Date Prepared:', 115, 53);
+  pdf.text('Address / Phone:', 20, 52);
+  pdf.text('Client VAT / TIN:', 20, 58);
+  pdf.text(`${docLabel} Number:`, 115, 46);
+  pdf.text('Date Prepared:', 115, 52);
+  pdf.text('Prepared / Rep:', 115, 58);
 
   pdf.setFont('helvetica', 'normal');
-  pdf.text(doc.customer.name, 44, 46);
-  pdf.text(doc.customer.email ?? '-', 44, 53);
-  pdf.text(doc.docNumber, 52, 60);
-  pdf.text(brandTitle, 140, 46);
+  pdf.text(`${clientName}${snap.accountCode ? ` (${snap.accountCode})` : ''}`, 48, 46);
+  pdf.text([clientAddress, clientPhone].filter(Boolean).join(' | ') || doc.customer.email || '-', 48, 52);
+  pdf.text([clientVat ? `VAT: ${clientVat}` : '', clientTin ? `TIN: ${clientTin}` : ''].filter(Boolean).join(' | ') || '-', 48, 58);
+  pdf.text(doc.docNumber, 148, 46);
   pdf.text(
     new Date(doc.docDate).toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'long',
       day: 'numeric',
     }),
-    142,
-    53
+    144,
+    52
   );
+  pdf.text(snap.salesRep || doc.salesCode || brandTitle, 144, 58);
 
   // Discount calculation
   const grossBeforeDisc = doc.lines.reduce((sum, l) => {

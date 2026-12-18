@@ -42,6 +42,7 @@ export interface CreateSalesDocInput {
   restockItems?: boolean;
   notes?: string | null;
   terms?: string | null;
+  customerSnapshotJson?: Record<string, string | null> | null;
   postImmediately?: boolean;
   allowNegativeStockOverride?: boolean;
   lines: SalesLineInput[];
@@ -446,6 +447,7 @@ export async function createOrPostSalesDocument(
       restockItems: input.restockItems ?? true,
       notes: input.notes ?? null,
       terms: input.terms ?? null,
+      customerSnapshotJson: input.customerSnapshotJson ? (input.customerSnapshotJson as Prisma.InputJsonValue) : Prisma.JsonNull,
       journalEntryId,
       createdById: input.userId,
       postedAt: shouldPost ? new Date() : null,

@@ -936,6 +936,7 @@ model SalesDocument {
   restockItems       Boolean        @default(true)
   notes              String?
   terms              String?
+  customerSnapshotJson Json?
   journalEntryId     String?
   createdById        String?
   postedAt           DateTime?

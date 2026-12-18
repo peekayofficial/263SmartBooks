@@ -90,6 +90,21 @@ const createSalesSchema = z.object({
   restockItems: z.boolean().default(true),
   notes: z.string().optional().nullable(),
   terms: z.string().optional().nullable(),
+  customerSnapshotJson: z
+    .object({
+      accountCode: z.string().optional().nullable(),
+      name: z.string().optional().nullable(),
+      address: z.string().optional().nullable(),
+      phone: z.string().optional().nullable(),
+      vatNumber: z.string().optional().nullable(),
+      taxNumber: z.string().optional().nullable(),
+      pageNumber: z.string().optional().nullable(),
+      salesRep: z.string().optional().nullable(),
+      validThrough: z.string().optional().nullable(),
+      reason: z.string().optional().nullable(),
+    })
+    .optional()
+    .nullable(),
   postImmediately: z.boolean().default(true),
   lines: z
     .array(
@@ -212,6 +227,7 @@ export async function POST(req: NextRequest) {
         restockItems: body.restockItems,
         notes: body.notes,
         terms: body.terms,
+        customerSnapshotJson: body.customerSnapshotJson ?? null,
         postImmediately: body.postImmediately,
         allowNegativeStockOverride: ctx.permissions.canAllowNegativeStock,
         lines: body.lines,
