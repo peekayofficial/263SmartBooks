@@ -272,12 +272,12 @@ export async function GET(req: NextRequest) {
         map.set(key, cur);
       }
       for (const p of filteredPos) {
-        const key = p.cashier.salesCode ?? 'POS';
+        const key = p.salesmanCode ?? p.cashier.salesCode ?? 'POS';
         const sign = p.saleType === 'REFUND' ? -1 : 1;
         const excl = toNum(p.subtotalForeign) * toNum(p.exchangeRate);
         const cur = map.get(key) ?? {
           salesCode: key,
-          name: p.cashier.name,
+          name: p.salesmanName ?? p.cashier.name,
           txCount: 0,
           revenue: 0,
           profit: 0,

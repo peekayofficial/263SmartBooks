@@ -238,6 +238,7 @@ model Company {
   defaultTaxRate       Decimal  @default(15.00) @db.Decimal(5, 2)
   invoiceTemplateJson  Json?
   zimraIntegrationMode String   @default("ARCHITECTURAL_READY")
+  salesmanSettingsJson Json?
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
@@ -1208,6 +1209,8 @@ model PosSale {
   branchId        String
   warehouseId     String
   cashierId       String
+  salesmanCode    String?
+  salesmanName    String?
   currencyCode    String      @default("USD")
   exchangeRate    Decimal     @default(1.00000000) @db.Decimal(18, 8)
   subtotalForeign Decimal     @db.Decimal(18, 2)

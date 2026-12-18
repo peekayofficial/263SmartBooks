@@ -203,6 +203,26 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (body.salesCode) {
+      const comp = await prisma.company.findUnique({
+        where: { id: ctx.company.id },
+        select: { salesmanSettingsJson: true },
+      });
+      const cfg = (comp?.salesmanSettingsJson as Record<string, { restrictedProductIds?: string[] }> | null)?.[
+        body.salesCode
+      ];
+      const restricted = new Set(cfg?.restrictedProductIds ?? []);
+      if (restricted.size > 0) {
+        const blocked = body.lines.find((l) => l.productId && restricted.has(l.productId));
+        if (blocked) {
+          return NextResponse.json(
+            { error: `Item ${blocked.itemCode} is restricted for ${body.salesCode}.` },
+            { status: 403 }
+          );
+        }
+      }
+    }
+
     const doc = await prisma.$transaction((tx) =>
       createOrPostSalesDocument(tx, {
         companyId: ctx.company.id,

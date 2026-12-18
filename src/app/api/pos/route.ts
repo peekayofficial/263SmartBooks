@@ -14,7 +14,7 @@ import { handleApiError } from '@/lib/api-utils';
 export async function GET() {
   try {
     const ctx = await requireAuth();
-    const [shifts, sales] = await Promise.all([
+    const [shifts, sales, company] = await Promise.all([
       prisma.posShift.findMany({
         where: { companyId: ctx.company.id },
         include: {
@@ -36,9 +36,14 @@ export async function GET() {
         orderBy: { saleDate: 'desc' },
         take: 100,
       }),
+      prisma.company.findUnique({
+        where: { id: ctx.company.id },
+        select: { salesmanSettingsJson: true },
+      }),
     ]);
 
     return NextResponse.json({
+      salesmanSettings: (company?.salesmanSettingsJson as Record<string, unknown> | null) ?? {},
       shifts: shifts.map((s) => ({
         ...s,
         openingFloatBase: Number(s.openingFloatBase),
@@ -98,6 +103,8 @@ const posActionSchema = z.discriminatedUnion('action', [
     action: z.literal('SALE'),
     shiftId: z.string(),
     customerId: z.string().optional().nullable(),
+    salesmanCode: z.string().optional().nullable(),
+    salesmanName: z.string().optional().nullable(),
     currencyCode: z.string().default('USD'),
     pricingMode: z.enum(['INCLUSIVE', 'EXCLUSIVE']).default('INCLUSIVE'),
     overallDiscountPct: z.number().min(0).max(100).default(0),
@@ -134,6 +141,8 @@ const posActionSchema = z.discriminatedUnion('action', [
     action: z.literal('DIRECT_RETURN'),
     shiftId: z.string(),
     customerId: z.string().optional().nullable(),
+    salesmanCode: z.string().optional().nullable(),
+    salesmanName: z.string().optional().nullable(),
     currencyCode: z.string().default('USD'),
     pricingMode: z.enum(['INCLUSIVE', 'EXCLUSIVE']).default('INCLUSIVE'),
     overallDiscountPct: z.number().min(0).max(100).default(0),
@@ -151,12 +160,59 @@ const posActionSchema = z.discriminatedUnion('action', [
       )
       .min(1),
   }),
+  z.object({
+    action: z.literal('SAVE_SALESMAN_SETTINGS'),
+    salesmanSettings: z.record(
+      z.string(),
+      z.object({
+        name: z.string().optional(),
+        restrictedProductIds: z.array(z.string()).default([]),
+      })
+    ),
+  }),
 ]);
+
+type SalesmanSettingMap = Record<string, { name?: string; restrictedProductIds?: string[] }>;
+
+function getRestrictedProductSet(settings: unknown, salesmanCode?: string | null): Set<string> {
+  if (!settings || !salesmanCode) return new Set();
+  const entry = (settings as SalesmanSettingMap)[salesmanCode];
+  return new Set(entry?.restrictedProductIds ?? []);
+}
 
 export async function POST(req: NextRequest) {
   try {
     const ctx = await requireAuth('canAccessPos');
     const body = posActionSchema.parse(await req.json());
+
+    if (body.action === 'SAVE_SALESMAN_SETTINGS') {
+      const canConfigure =
+        ctx.permissions.canManageSettings ||
+        ctx.permissions.canManageUsers ||
+        ctx.role === 'SALES_MANAGER' ||
+        ctx.role === 'BUSINESS_OWNER' ||
+        ctx.role === 'SYSTEM_ADMIN';
+      if (!canConfigure) {
+        return NextResponse.json(
+          { error: 'Only Admin, Business Owner, or Sales Manager can restrict salesman items.' },
+          { status: 403 }
+        );
+      }
+      await prisma.company.update({
+        where: { id: ctx.company.id },
+        data: { salesmanSettingsJson: body.salesmanSettings as object },
+      });
+      await recordAudit({
+        companyId: ctx.company.id,
+        userId: ctx.user.id,
+        userName: ctx.user.name,
+        action: 'UPDATE_SALESMAN_RESTRICTIONS',
+        entityType: 'Company',
+        entityId: ctx.company.id,
+        details: { slotsConfigured: Object.keys(body.salesmanSettings).length },
+      });
+      return NextResponse.json({ ok: true, salesmanSettings: body.salesmanSettings });
+    }
 
     if (body.action === 'OPEN_SHIFT') {
       const shift = await prisma.$transaction(async (tx) => {
@@ -346,6 +402,8 @@ export async function POST(req: NextRequest) {
         const company = await tx.company.findUnique({ where: { id: ctx.company.id } });
         if (!company) throw new Error('Company not found.');
 
+        const restrictedSet = getRestrictedProductSet(company.salesmanSettingsJson, body.salesmanCode);
+
         if (body.refundMethod === 'CREDIT_ACCOUNT' && !body.customerId) {
           throw new Error('Select a customer account for On Account Credit Note returns.');
         }
@@ -364,6 +422,9 @@ export async function POST(req: NextRequest) {
             where: { id: item.productId, companyId: ctx.company.id },
           });
           if (!prod) throw new Error('Product not found.');
+          if (restrictedSet.has(prod.id)) {
+            throw new Error(`Item ${prod.code} (${prod.name}) is restricted for ${body.salesmanCode}.`);
+          }
 
           const calc = calculateDocumentLine({
             qty: item.qty,
@@ -525,6 +586,8 @@ export async function POST(req: NextRequest) {
             branchId: shift.branchId,
             warehouseId: shift.warehouseId,
             cashierId: ctx.user.id,
+            salesmanCode: body.salesmanCode ?? null,
+            salesmanName: body.salesmanName ?? null,
             currencyCode: body.currencyCode,
             exchangeRate: rateInfo.rateToBase,
             subtotalForeign,
@@ -579,6 +642,8 @@ export async function POST(req: NextRequest) {
       const company = await tx.company.findUnique({ where: { id: ctx.company.id } });
       if (!company) throw new Error('Company not found.');
 
+      const restrictedSet = getRestrictedProductSet(company.salesmanSettingsJson, body.salesmanCode);
+
       const rateInfo = await resolveExchangeRate(ctx.company.id, body.currencyCode, new Date(), null, tx);
       const receiptNumber = await nextDocumentNumber(tx, ctx.company.id, 'POS_SALE');
 
@@ -593,6 +658,9 @@ export async function POST(req: NextRequest) {
           where: { id: item.productId, companyId: ctx.company.id },
         });
         if (!prod) throw new Error('Product not found.');
+        if (restrictedSet.has(prod.id)) {
+          throw new Error(`Item ${prod.code} (${prod.name}) is restricted for ${body.salesmanCode}.`);
+        }
 
         const calc = calculateDocumentLine({
           qty: item.qty,
@@ -777,6 +845,8 @@ export async function POST(req: NextRequest) {
           branchId: shift.branchId,
           warehouseId: shift.warehouseId,
           cashierId: ctx.user.id,
+          salesmanCode: body.salesmanCode ?? null,
+          salesmanName: body.salesmanName ?? null,
           currencyCode: body.currencyCode,
           exchangeRate: rateInfo.rateToBase,
           subtotalForeign,
