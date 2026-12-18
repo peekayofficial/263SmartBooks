@@ -22,6 +22,7 @@ export interface SessionPayload {
 export interface AuthContext {
   user: {
     id: string;
+    username: string | null;
     email: string;
     name: string;
     salesCode: string | null;
@@ -131,6 +132,7 @@ export async function getAuthContext(): Promise<AuthContext | null> {
   return {
     user: {
       id: membership.user.id,
+      username: membership.user.username,
       email: membership.user.email,
       name: membership.user.name,
       salesCode: membership.user.salesCode,

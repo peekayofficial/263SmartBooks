@@ -2,28 +2,40 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { KeyRound, ChevronDown } from 'lucide-react';
+import { KeyRound, ChevronDown, UserPlus, Eye, EyeOff } from 'lucide-react';
 import { useApp } from '@/components/AppContext';
 
 const DEMO_ACCOUNTS = [
-  { label: 'Admin', email: 'admin@263smartbooks.co.zw', role: 'Full Access' },
-  { label: 'Accountant', email: 'accountant@263smartbooks.co.zw', role: 'GL & Tax' },
-  { label: 'Sales', email: 'sales@263smartbooks.co.zw', role: 'Invoicing' },
-  { label: 'Cashier', email: 'cashier@263smartbooks.co.zw', role: 'POS Till' },
-  { label: 'Storekeeper', email: 'storekeeper@263smartbooks.co.zw', role: 'Inventory' },
-  { label: 'HR / Payroll', email: 'hr@263smartbooks.co.zw', role: 'Payroll' },
+  { label: 'Admin', username: 'admin', email: 'admin@263smartbooks.co.zw', role: 'Full Access' },
+  { label: 'Accountant', username: 'accountant', email: 'accountant@263smartbooks.co.zw', role: 'GL & Tax' },
+  { label: 'Sales', username: 'sales', email: 'sales@263smartbooks.co.zw', role: 'Invoicing' },
+  { label: 'Cashier', username: 'cashier', email: 'cashier@263smartbooks.co.zw', role: 'POS Till' },
+  { label: 'Storekeeper', username: 'storekeeper', email: 'storekeeper@263smartbooks.co.zw', role: 'Inventory' },
+  { label: 'HR / Payroll', username: 'hr', email: 'hr@263smartbooks.co.zw', role: 'Payroll' },
 ];
 
 export default function LoginPage() {
   const router = useRouter();
   const { refreshSession, notify } = useApp();
-  const [email, setEmail] = useState('admin@263smartbooks.co.zw');
+  const [mode, setMode] = useState<'signin' | 'register'>('signin');
+  const [identifier, setIdentifier] = useState('admin');
   const [password, setPassword] = useState('Password123!');
+  const [showPassword, setShowPassword] = useState(false);
   const [showDemo, setShowDemo] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const [regForm, setRegForm] = useState({
+    companyName: '',
+    fullName: '',
+    username: '',
+    email: '',
+    password: '',
+    confirmPassword: '',
+    baseCurrencyCode: 'USD' as 'USD' | 'ZIG' | 'ZAR' | 'GBP' | 'EUR',
+  });
+
+  const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
@@ -31,7 +43,7 @@ export default function LoginPage() {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ identifier, password }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -40,6 +52,42 @@ export default function LoginPage() {
       }
       await refreshSession();
       notify(`Opened workspace as ${data.user.name}`);
+      router.push('/');
+    } catch {
+      setError('Unable to reach server.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (regForm.password !== regForm.confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          companyName: regForm.companyName,
+          fullName: regForm.fullName,
+          username: regForm.username,
+          email: regForm.email,
+          password: regForm.password,
+          baseCurrencyCode: regForm.baseCurrencyCode,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? 'Account registration failed');
+        return;
+      }
+      await refreshSession();
+      notify(`Created company "${data.companyName}" & signed in as ${data.user.username}`);
       router.push('/');
     } catch {
       setError('Unable to reach server.');
@@ -62,98 +110,281 @@ export default function LoginPage() {
         <span className="text-[11px] text-slate-400">Open a Company</span>
       </div>
 
-      {/* Centered "Open a Company / Enter a Password" Dialog */}
+      {/* Centered "Open a Company / Create Account" Dialog */}
       <div className="flex-1 flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-xl border border-slate-300 dark:border-slate-700 shadow-lg overflow-hidden">
+        <div className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-xl border border-slate-300 dark:border-slate-700 shadow-lg overflow-hidden">
           <div className="bg-[#1e293b] text-white px-5 py-3 flex items-center justify-between">
-            <span className="text-xs font-bold tracking-wide">Open a Company — Enter Credentials</span>
-            <KeyRound className="h-4 w-4 text-blue-400" />
+            <span className="text-xs font-bold tracking-wide">
+              {mode === 'signin'
+                ? 'Open a Company — Enter Username & Password'
+                : 'Create User Account & Business Workspace'}
+            </span>
+            {mode === 'signin' ? (
+              <KeyRound className="h-4 w-4 text-blue-400" />
+            ) : (
+              <UserPlus className="h-4 w-4 text-blue-400" />
+            )}
           </div>
 
-          <form onSubmit={handleSubmit} className="p-6 space-y-4">
-            {error && (
-              <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
-                {error}
-              </div>
-            )}
+          {/* Mode Tabs */}
+          <div className="grid grid-cols-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('signin');
+                setError(null);
+              }}
+              className={`py-2.5 transition-colors ${
+                mode === 'signin'
+                  ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 border-b-2 border-blue-600'
+                  : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              Sign In (Existing User)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('register');
+                setError(null);
+              }}
+              className={`py-2.5 transition-colors ${
+                mode === 'register'
+                  ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 border-b-2 border-blue-600'
+                  : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              + Create User Account
+            </button>
+          </div>
 
-            <div className="flex items-start gap-4">
-              <div className="h-11 w-11 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center font-bold text-white text-sm shrink-0 shadow-sm mt-1">
-                263
+          {mode === 'signin' ? (
+            <form onSubmit={handleSignIn} className="p-6 space-y-4">
+              {error && (
+                <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+                  {error}
+                </div>
+              )}
+
+              <div className="flex items-start gap-4">
+                <div className="h-11 w-11 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center font-bold text-white text-sm shrink-0 shadow-sm mt-1">
+                  263
+                </div>
+                <div className="flex-1 space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Username or Email
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. admin or user@company.co.zw"
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Please Enter your Password
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="w-full px-3 py-2 pr-9 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                        tabIndex={-1}
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div className="flex-1 space-y-3">
+
+              <div className="flex items-center justify-between pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('register');
+                    setError(null);
+                  }}
+                  className="text-xs font-semibold text-blue-600 hover:underline"
+                >
+                  New business? Create User Account →
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-6 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold shadow-sm disabled:opacity-60"
+                >
+                  {submitting ? 'Opening...' : 'OK'}
+                </button>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowDemo((v) => !v)}
+                  className="w-full flex items-center justify-between text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                >
+                  <span>Switch Demo Operator Account</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${showDemo ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {showDemo && (
+                  <div className="grid grid-cols-3 gap-1.5 mt-2.5">
+                    {DEMO_ACCOUNTS.map((acc) => (
+                      <button
+                        key={acc.username}
+                        type="button"
+                        onClick={() => {
+                          setIdentifier(acc.username);
+                          setPassword('Password123!');
+                        }}
+                        className={`text-left p-2 rounded border text-[11px] transition-colors ${
+                          identifier === acc.username || identifier === acc.email
+                            ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/30'
+                            : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <div className="font-semibold truncate">@{acc.username}</div>
+                        <div className="text-[10px] text-slate-500 truncate">{acc.role}</div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={handleRegister} className="p-6 space-y-3 text-xs">
+              {error && (
+                <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+                  {error}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Company / Business Name
+                  </label>
+                  <input
+                    required
+                    placeholder="e.g. Harare Precision Hardware (Pvt) Ltd"
+                    value={regForm.companyName}
+                    onChange={(e) => setRegForm({ ...regForm, companyName: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Operator Email
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Full Name
+                  </label>
+                  <input
+                    required
+                    placeholder="e.g. Percival Kufamusarira"
+                    value={regForm.fullName}
+                    onChange={(e) => setRegForm({ ...regForm, fullName: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Username
+                  </label>
+                  <input
+                    required
+                    placeholder="e.g. percival.k"
+                    value={regForm.username}
+                    onChange={(e) => setRegForm({ ...regForm, username: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Email Address
                   </label>
                   <input
                     type="email"
                     required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    placeholder="user@company.co.zw"
+                    value={regForm.email}
+                    onChange={(e) => setRegForm({ ...regForm, email: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Please Enter your Password
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Base Currency
+                  </label>
+                  <select
+                    value={regForm.baseCurrencyCode}
+                    onChange={(e) =>
+                      setRegForm({
+                        ...regForm,
+                        baseCurrencyCode: e.target.value as typeof regForm.baseCurrencyCode,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  >
+                    <option value="USD">USD — US Dollar</option>
+                    <option value="ZIG">ZiG — Zimbabwe Gold</option>
+                    <option value="ZAR">ZAR — South African Rand</option>
+                    <option value="GBP">GBP — British Pound</option>
+                    <option value="EUR">EUR — Euro</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Password (min 6 chars)
                   </label>
                   <input
                     type="password"
                     required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    minLength={6}
+                    value={regForm.password}
+                    onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Confirm Password
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={regForm.confirmPassword}
+                    onChange={(e) => setRegForm({ ...regForm, confirmPassword: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                   />
                 </div>
               </div>
-            </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <button
-                type="submit"
-                disabled={submitting}
-                className="px-6 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold shadow-sm disabled:opacity-60"
-              >
-                {submitting ? 'Opening...' : 'OK'}
-              </button>
-            </div>
-
-            <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setShowDemo((v) => !v)}
-                className="w-full flex items-center justify-between text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-              >
-                <span>Switch Operator Account</span>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 transition-transform ${showDemo ? 'rotate-180' : ''}`}
-                />
-              </button>
-              {showDemo && (
-                <div className="grid grid-cols-3 gap-1.5 mt-2.5">
-                  {DEMO_ACCOUNTS.map((acc) => (
-                    <button
-                      key={acc.email}
-                      type="button"
-                      onClick={() => {
-                        setEmail(acc.email);
-                        setPassword('Password123!');
-                      }}
-                      className={`text-left p-2 rounded border text-[11px] transition-colors ${
-                        email === acc.email
-                          ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/30'
-                          : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      <div className="font-semibold truncate">{acc.label}</div>
-                      <div className="text-[10px] text-slate-500 truncate">{acc.role}</div>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </form>
+              <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-800">
+                <span className="text-[11px] text-slate-500">
+                  Note: Admins can add extra company staff under Setup → Users.
+                </span>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-5 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold shadow-sm disabled:opacity-60"
+                >
+                  {submitting ? 'Creating...' : 'Create Account'}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       </div>
     </div>

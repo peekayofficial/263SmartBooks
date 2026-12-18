@@ -18,6 +18,21 @@ async function main() {
     where: { slug: 'zambezi-hardware' },
   });
   if (existingCompany) {
+    // Ensure demo usernames are populated if upgrading an existing database
+    const demoUsernames: [string, string][] = [
+      ['admin@263smartbooks.co.zw', 'admin'],
+      ['accountant@263smartbooks.co.zw', 'accountant'],
+      ['sales@263smartbooks.co.zw', 'sales'],
+      ['cashier@263smartbooks.co.zw', 'cashier'],
+      ['storekeeper@263smartbooks.co.zw', 'storekeeper'],
+      ['hr@263smartbooks.co.zw', 'hr'],
+    ];
+    for (const [email, username] of demoUsernames) {
+      await prisma.user.updateMany({
+        where: { email, username: null },
+        data: { username },
+      });
+    }
     console.log('Seed data already exists for zambezi-hardware. Skipping.');
     return;
   }
@@ -104,19 +119,20 @@ async function main() {
   });
 
   // 3. Users & Roles
-  const seedUsers: { email: string; name: string; role: UserRole; salesCode?: string }[] = [
-    { email: 'admin@263smartbooks.co.zw', name: 'Tendai Moyo', role: 'SYSTEM_ADMIN', salesCode: 'TM01' },
-    { email: 'accountant@263smartbooks.co.zw', name: 'Rudo Chikwanda', role: 'ACCOUNTANT' },
-    { email: 'sales@263smartbooks.co.zw', name: 'Tatenda Ndlovu', role: 'SALES_MANAGER', salesCode: 'TN02' },
-    { email: 'cashier@263smartbooks.co.zw', name: 'Chipo Mutasa', role: 'CASHIER', salesCode: 'POS1' },
-    { email: 'storekeeper@263smartbooks.co.zw', name: 'Farai Sibanda', role: 'STOREKEEPER' },
-    { email: 'hr@263smartbooks.co.zw', name: 'Nyasha Dube', role: 'HR_PAYROLL_OFFICER' },
+  const seedUsers: { username: string; email: string; name: string; role: UserRole; salesCode?: string }[] = [
+    { username: 'admin', email: 'admin@263smartbooks.co.zw', name: 'Tendai Moyo', role: 'SYSTEM_ADMIN', salesCode: 'TM01' },
+    { username: 'accountant', email: 'accountant@263smartbooks.co.zw', name: 'Rudo Chikwanda', role: 'ACCOUNTANT' },
+    { username: 'sales', email: 'sales@263smartbooks.co.zw', name: 'Tatenda Ndlovu', role: 'SALES_MANAGER', salesCode: 'TN02' },
+    { username: 'cashier', email: 'cashier@263smartbooks.co.zw', name: 'Chipo Mutasa', role: 'CASHIER', salesCode: 'POS1' },
+    { username: 'storekeeper', email: 'storekeeper@263smartbooks.co.zw', name: 'Farai Sibanda', role: 'STOREKEEPER' },
+    { username: 'hr', email: 'hr@263smartbooks.co.zw', name: 'Nyasha Dube', role: 'HR_PAYROLL_OFFICER' },
   ];
 
   const createdUsers: Record<string, { id: string; name: string }> = {};
   for (const u of seedUsers) {
     const user = await prisma.user.create({
       data: {
+        username: u.username,
         email: u.email,
         name: u.name,
         passwordHash,

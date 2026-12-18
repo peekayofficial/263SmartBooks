@@ -5,17 +5,25 @@ import { setSessionCookie, verifyPassword } from '@/lib/auth';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
 
-const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(1),
-  companyId: z.string().optional(),
-});
+const loginSchema = z
+  .object({
+    identifier: z.string().min(1).optional(),
+    email: z.string().min(1).optional(),
+    password: z.string().min(1),
+    companyId: z.string().optional(),
+  })
+  .refine((v) => Boolean(v.identifier || v.email), {
+    message: 'Username or email is required.',
+  });
 
 export async function POST(req: NextRequest) {
   try {
     const body = loginSchema.parse(await req.json());
-    const user = await prisma.user.findUnique({
-      where: { email: body.email.toLowerCase().trim() },
+    const lookup = (body.identifier || body.email || '').toLowerCase().trim();
+    const user = await prisma.user.findFirst({
+      where: {
+        OR: [{ email: lookup }, { username: lookup }],
+      },
       include: {
         companyUsers: {
           include: { company: true },
@@ -65,7 +73,7 @@ export async function POST(req: NextRequest) {
     });
 
     return NextResponse.json({
-      user: { id: user.id, email: user.email, name: user.name },
+      user: { id: user.id, username: user.username, email: user.email, name: user.name },
       companyId: membership.companyId,
       companyName: membership.company.name,
       role: membership.role,

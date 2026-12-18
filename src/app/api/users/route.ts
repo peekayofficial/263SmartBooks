@@ -16,6 +16,7 @@ export async function GET() {
         user: {
           select: {
             id: true,
+            username: true,
             email: true,
             name: true,
             salesCode: true,
@@ -32,6 +33,7 @@ export async function GET() {
       users: memberships.map((m) => ({
         id: m.user.id,
         membershipId: m.id,
+        username: m.user.username,
         email: m.user.email,
         name: m.user.name,
         salesCode: m.user.salesCode,
@@ -47,6 +49,11 @@ export async function GET() {
 }
 
 const createUserSchema = z.object({
+  username: z
+    .string()
+    .min(3)
+    .max(40)
+    .regex(/^[a-zA-Z0-9._-]+$/, 'Username may contain letters, numbers, dots, underscores, or hyphens.'),
   email: z.string().email(),
   name: z.string().min(2),
   password: z.string().min(6),
@@ -60,22 +67,38 @@ export async function POST(req: NextRequest) {
     const ctx = await requireAuth('canManageUsers');
     const body = createUserSchema.parse(await req.json());
     const email = body.email.toLowerCase().trim();
+    const username = body.username.toLowerCase().trim();
     const passwordHash = await hashPassword(body.password);
     const perms = body.permissions
       ? normalizePermissions(body.permissions, body.role)
       : getDefaultPermissionsForRole(body.role);
 
     const existingUser = await prisma.user.findUnique({ where: { email } });
+    if (!existingUser) {
+      const takenUsername = await prisma.user.findUnique({ where: { username } });
+      if (takenUsername) {
+        return NextResponse.json({ error: 'Username is already in use.' }, { status: 409 });
+      }
+    }
+
     const user =
       existingUser ??
       (await prisma.user.create({
         data: {
+          username,
           email,
           name: body.name.trim(),
           passwordHash,
-          salesCode: body.salesCode ?? null,
+          salesCode: body.salesCode || null,
         },
       }));
+
+    const existingMembership = await prisma.companyUser.findUnique({
+      where: { companyId_userId: { companyId: ctx.company.id, userId: user.id } },
+    });
+    if (existingMembership) {
+      return NextResponse.json({ error: 'User is already assigned to this company.' }, { status: 409 });
+    }
 
     const membership = await prisma.companyUser.create({
       data: {
@@ -93,11 +116,14 @@ export async function POST(req: NextRequest) {
       action: 'CREATE_USER',
       entityType: 'User',
       entityId: user.id,
-      reference: email,
-      details: { role: body.role },
+      reference: user.username ?? email,
+      details: { role: body.role, email },
     });
 
-    return NextResponse.json({ user: { id: user.id, email: user.email, name: user.name, role: membership.role } }, { status: 201 });
+    return NextResponse.json(
+      { user: { id: user.id, username: user.username, email: user.email, name: user.name, role: membership.role } },
+      { status: 201 }
+    );
   } catch (err) {
     return handleApiError(err);
   }
@@ -105,6 +131,15 @@ export async function POST(req: NextRequest) {
 
 const updateUserSchema = z.object({
   userId: z.string(),
+  username: z
+    .string()
+    .min(3)
+    .max(40)
+    .regex(/^[a-zA-Z0-9._-]+$/)
+    .optional(),
+  name: z.string().min(2).optional(),
+  salesCode: z.string().nullable().optional(),
+  newPassword: z.string().min(6).optional(),
   role: z.nativeEnum(UserRole).optional(),
   permissions: z.record(z.string(), z.boolean()).optional(),
   isActive: z.boolean().optional(),
@@ -115,18 +150,36 @@ export async function PATCH(req: NextRequest) {
     const ctx = await requireAuth('canManageUsers');
     const body = updateUserSchema.parse(await req.json());
 
-    if (typeof body.isActive === 'boolean') {
-      await prisma.user.update({
-        where: { id: body.userId },
-        data: { isActive: body.isActive },
-      });
-    }
-
     const existing = await prisma.companyUser.findUnique({
       where: { companyId_userId: { companyId: ctx.company.id, userId: body.userId } },
     });
     if (!existing) {
       return NextResponse.json({ error: 'User not found in company.' }, { status: 404 });
+    }
+
+    const userUpdate: Record<string, unknown> = {};
+    if (typeof body.isActive === 'boolean') userUpdate.isActive = body.isActive;
+    if (body.name) userUpdate.name = body.name.trim();
+    if (body.salesCode !== undefined) userUpdate.salesCode = body.salesCode || null;
+    if (body.username) {
+      const normalizedUsername = body.username.toLowerCase().trim();
+      const collision = await prisma.user.findFirst({
+        where: { username: normalizedUsername, NOT: { id: body.userId } },
+      });
+      if (collision) {
+        return NextResponse.json({ error: 'Username is already taken.' }, { status: 409 });
+      }
+      userUpdate.username = normalizedUsername;
+    }
+    if (body.newPassword) {
+      userUpdate.passwordHash = await hashPassword(body.newPassword);
+    }
+
+    if (Object.keys(userUpdate).length > 0) {
+      await prisma.user.update({
+        where: { id: body.userId },
+        data: userUpdate,
+      });
     }
 
     const nextRole = body.role ?? existing.role;

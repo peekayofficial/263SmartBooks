@@ -7,6 +7,7 @@ export interface AppSessionData {
   authenticated: boolean;
   user: {
     id: string;
+    username: string | null;
     email: string;
     name: string;
     salesCode: string | null;

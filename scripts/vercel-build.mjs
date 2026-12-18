@@ -26,7 +26,7 @@ if (process.env.VERCEL === '1') {
   const dbUrl = resolveDirectDbUrl();
   if (dbUrl) {
     const dbEnv = { ...process.env, DATABASE_URL: dbUrl };
-    run('npx prisma db push --skip-generate', dbEnv);
+    run('npx prisma db push --skip-generate --accept-data-loss', dbEnv);
     run('npx tsx prisma/seed.ts', dbEnv);
   } else {
     console.log('[build] Skipping prisma db push/seed: no DATABASE_URL configured.');

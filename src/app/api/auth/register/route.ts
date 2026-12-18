@@ -1,0 +1,287 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { AccountType, SystemAccountRole, UserRole } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { hashPassword, setSessionCookie } from '@/lib/auth';
+import { getDefaultPermissionsForRole } from '@/lib/permissions';
+import { recordAudit } from '@/lib/audit';
+import { handleApiError } from '@/lib/api-utils';
+
+const registerSchema = z.object({
+  companyName: z.string().min(2).max(120),
+  fullName: z.string().min(2).max(120),
+  username: z
+    .string()
+    .min(3)
+    .max(40)
+    .regex(/^[a-zA-Z0-9._-]+$/, 'Username may contain letters, numbers, dots, underscores, or hyphens.'),
+  email: z.string().email(),
+  password: z.string().min(6).max(128),
+  baseCurrencyCode: z.enum(['USD', 'ZIG', 'ZAR', 'GBP', 'EUR']).default('USD'),
+});
+
+function slugifyCompany(name: string): string {
+  const base = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return `${base || 'company'}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = registerSchema.parse(await req.json());
+    const email = body.email.toLowerCase().trim();
+    const username = body.username.toLowerCase().trim();
+
+    const [existingEmail, existingUsername] = await Promise.all([
+      prisma.user.findUnique({ where: { email } }),
+      prisma.user.findUnique({ where: { username } }),
+    ]);
+
+    if (existingEmail) {
+      return NextResponse.json({ error: 'An account with this email already exists.' }, { status: 409 });
+    }
+    if (existingUsername) {
+      return NextResponse.json({ error: 'This username is already taken.' }, { status: 409 });
+    }
+
+    const passwordHash = await hashPassword(body.password);
+    const baseCurr = body.baseCurrencyCode;
+
+    const result = await prisma.$transaction(async (tx) => {
+      const company = await tx.company.create({
+        data: {
+          name: body.companyName.trim(),
+          slug: slugifyCompany(body.companyName),
+          tradingName: body.companyName.trim(),
+          baseCurrencyCode: baseCurr,
+          vatEnabled: true,
+          defaultTaxRate: 15.0,
+          invoiceTemplateJson: {
+            accentColor: '#EC008C',
+            secondaryColor: '#D8E4F0',
+            headerStyle: 'PRINT_CIRCUIT_A4',
+            showBankDetails: false,
+            footerNote:
+              'A 50% partial payment is required upon acceptance.\nThis quote is valid for 30 days from issue date.',
+          },
+        },
+      });
+
+      const branch = await tx.branch.create({
+        data: {
+          companyId: company.id,
+          code: 'HQ',
+          name: 'Head Office',
+          isDefault: true,
+        },
+      });
+
+      await tx.warehouse.create({
+        data: {
+          companyId: company.id,
+          branchId: branch.id,
+          code: 'MAIN',
+          name: 'Main Warehouse',
+          isDefault: true,
+        },
+      });
+
+      const currencySeeds = [
+        { code: 'USD', name: 'US Dollar', symbol: '$', rate: 1 },
+        { code: 'ZIG', name: 'Zimbabwe Gold (ZiG)', symbol: 'ZiG ', rate: 28.1 },
+        { code: 'ZAR', name: 'South African Rand', symbol: 'R', rate: 18.2 },
+        { code: 'GBP', name: 'British Pound', symbol: '£', rate: 0.79 },
+        { code: 'EUR', name: 'Euro', symbol: '€', rate: 0.92 },
+      ];
+
+      for (const cur of currencySeeds) {
+        await tx.currency.create({
+          data: {
+            companyId: company.id,
+            code: cur.code,
+            name: cur.name,
+            symbol: cur.symbol,
+            isBase: cur.code === baseCurr,
+          },
+        });
+        await tx.exchangeRate.create({
+          data: {
+            companyId: company.id,
+            currencyCode: cur.code,
+            unitsPerBase: cur.code === baseCurr ? 1 : cur.rate,
+            rateToBase: cur.code === baseCurr ? 1 : Number((1 / cur.rate).toFixed(8)),
+            effectiveDate: new Date('2026-01-01T00:00:00Z'),
+            source: 'SYSTEM',
+          },
+        });
+      }
+
+      await tx.taxCode.createMany({
+        data: [
+          {
+            companyId: company.id,
+            code: 'VAT15',
+            name: 'Standard VAT (15%)',
+            rate: 15.0,
+            vatType: 'STANDARD',
+            isDefault: true,
+          },
+          {
+            companyId: company.id,
+            code: 'ZERO',
+            name: 'Zero-Rated (0%)',
+            rate: 0.0,
+            vatType: 'ZERO_RATED',
+          },
+        ],
+      });
+
+      const coaSeed: { code: string; name: string; type: AccountType; role: SystemAccountRole; isControl?: boolean }[] = [
+        { code: '1000', name: 'Cash on Hand', type: 'ASSET', role: 'CASH_ON_HAND' },
+        { code: '1010', name: 'Operating Bank Account', type: 'ASSET', role: 'BANK_DEFAULT' },
+        { code: '1100', name: 'Debtors Control (AR)', type: 'ASSET', role: 'DEBTORS_CONTROL', isControl: true },
+        { code: '1200', name: 'Inventory Asset', type: 'ASSET', role: 'INVENTORY_ASSET', isControl: true },
+        { code: '2000', name: 'Creditors Control (AP)', type: 'LIABILITY', role: 'CREDITORS_CONTROL', isControl: true },
+        { code: '2100', name: 'VAT Output Payable', type: 'LIABILITY', role: 'VAT_OUTPUT', isControl: true },
+        { code: '2110', name: 'VAT Input Claimable', type: 'ASSET', role: 'VAT_INPUT', isControl: true },
+        { code: '3000', name: 'Owner Capital & Retained Earnings', type: 'EQUITY', role: 'RETAINED_EARNINGS' },
+        { code: '4000', name: 'Sales Revenue', type: 'INCOME', role: 'SALES_REVENUE' },
+        { code: '5000', name: 'Cost of Goods Sold', type: 'COGS', role: 'COGS' },
+        { code: '6000', name: 'Operating Expenses', type: 'EXPENSE', role: 'NONE' },
+      ];
+
+      let bankGlId = '';
+      for (const acc of coaSeed) {
+        const createdAcc = await tx.account.create({
+          data: {
+            companyId: company.id,
+            code: acc.code,
+            name: acc.name,
+            type: acc.type,
+            systemRole: acc.role,
+            currencyCode: baseCurr,
+            isControlAccount: acc.isControl ?? false,
+          },
+        });
+        if (acc.code === '1010') bankGlId = createdAcc.id;
+      }
+
+      await tx.bankAccount.create({
+        data: {
+          companyId: company.id,
+          accountId: bankGlId,
+          bankName: 'Primary Operating Bank',
+          accountName: `${body.companyName.trim()} Current`,
+          accountNumber: '000100001',
+          currencyCode: baseCurr,
+          isDefault: true,
+        },
+      });
+
+      await tx.fiscalPeriod.create({
+        data: {
+          companyId: company.id,
+          name: 'FY 2026',
+          fiscalYear: 2026,
+          periodNumber: 1,
+          startDate: new Date('2026-01-01T00:00:00Z'),
+          endDate: new Date('2026-12-31T23:59:59Z'),
+          status: 'OPEN',
+        },
+      });
+
+      const docSeqs = [
+        ['QUOTATION', 'QTN'],
+        ['PROFORMA', 'PRO'],
+        ['SALES_ORDER', 'SO'],
+        ['TAX_INVOICE', 'INV'],
+        ['CREDIT_NOTE', 'CN'],
+        ['DELIVERY_NOTE', 'DN'],
+        ['CUSTOMER_RECEIPT', 'REC'],
+        ['PURCHASE_ORDER', 'PO'],
+        ['GOODS_RECEIVED_NOTE', 'GRN'],
+        ['SUPPLIER_INVOICE', 'PINV'],
+        ['JOURNAL', 'JNL'],
+      ];
+      await tx.documentSequence.createMany({
+        data: docSeqs.map(([docType, prefix]) => ({
+          companyId: company.id,
+          docType,
+          prefix,
+          nextNumber: 1,
+          padding: 5,
+        })),
+      });
+
+      await tx.customer.create({
+        data: {
+          companyId: company.id,
+          code: 'CASH',
+          name: 'Cash Customer (Walk-In)',
+          currencyCode: baseCurr,
+          paymentTermsDays: 0,
+        },
+      });
+
+      const user = await tx.user.create({
+        data: {
+          username,
+          email,
+          name: body.fullName.trim(),
+          passwordHash,
+          salesCode: username.slice(0, 6).toUpperCase(),
+        },
+      });
+
+      await tx.companyUser.create({
+        data: {
+          companyId: company.id,
+          userId: user.id,
+          role: UserRole.BUSINESS_OWNER,
+          permissions: getDefaultPermissionsForRole(UserRole.BUSINESS_OWNER) as object,
+          isDefault: true,
+        },
+      });
+
+      return { company, user };
+    });
+
+    await setSessionCookie({
+      userId: result.user.id,
+      companyId: result.company.id,
+      email: result.user.email,
+      name: result.user.name,
+    });
+
+    await recordAudit({
+      companyId: result.company.id,
+      userId: result.user.id,
+      userName: result.user.name,
+      action: 'REGISTER_ACCOUNT',
+      entityType: 'User',
+      entityId: result.user.id,
+      reference: result.user.username ?? result.user.email,
+      details: { companyName: result.company.name, role: 'BUSINESS_OWNER' },
+    });
+
+    return NextResponse.json(
+      {
+        user: {
+          id: result.user.id,
+          username: result.user.username,
+          email: result.user.email,
+          name: result.user.name,
+        },
+        companyId: result.company.id,
+        companyName: result.company.name,
+        role: UserRole.BUSINESS_OWNER,
+      },
+      { status: 201 }
+    );
+  } catch (err) {
+    return handleApiError(err);
+  }
+}

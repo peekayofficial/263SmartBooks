@@ -9,7 +9,6 @@ import {
   RotateCcw,
   Trash2,
   X,
-  ChevronDown,
   Eye,
   Search,
   EyeOff,
@@ -88,6 +87,8 @@ interface CustomerOption {
   paymentTermsDays: number;
   creditLimit: number;
   currentBalanceBase: number;
+  billingAddress?: string | null;
+  physicalAddress?: string | null;
 }
 
 const DOC_TABS = [
@@ -112,7 +113,13 @@ export default function SalesPage() {
   const [customers, setCustomers] = useState<CustomerOption[]>([]);
   const [products, setProducts] = useState<ProductOption[]>([]);
   const [showBuilder, setShowBuilder] = useState(true);
-  const [showMoreOptions, setShowMoreOptions] = useState(false);
+  const [addressMode, setAddressMode] = useState<'DELIVER' | 'POSTAL'>('DELIVER');
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [showCustomerCredit, setShowCustomerCredit] = useState(false);
+  const [quickMode, setQuickMode] = useState(false);
+  const [onHold, setOnHold] = useState(false);
+  const [dueDate, setDueDate] = useState('2027-01-17');
+  const [notes, setNotes] = useState('');
   const [previewDoc, setPreviewDoc] = useState<SalesDoc | null>(null);
 
   const [docType, setDocType] = useState('QUOTATION');
@@ -156,10 +163,31 @@ export default function SalesPage() {
       const custs = ((await cRes.json()).customers ?? []) as CustomerOption[];
       setCustomers(custs);
       setCustomerId((prev) => prev || custs[0]?.id || '');
+      if (custs[0]) {
+        setDeliveryAddress((prev) => prev || custs[0].physicalAddress || custs[0].billingAddress || '');
+      }
     }
     if (pRes.ok) {
       const prods = ((await pRes.json()).products ?? []) as ProductOption[];
       setProducts(prods);
+      if (prods[0]) {
+        setLines((prev) =>
+          prev.length > 0
+            ? prev
+            : [
+                {
+                  productId: prods[0].id,
+                  itemCode: prods[0].code,
+                  description: prods[0].name,
+                  unit: prods[0].unit,
+                  qty: 1,
+                  unitPriceForeign: prods[0].sellingPrice,
+                  discountPct: 0,
+                  taxRate: prods[0].taxCode?.rate ?? 15,
+                },
+              ]
+        );
+      }
     }
   }, []);
 
@@ -221,10 +249,18 @@ export default function SalesPage() {
     setReason('');
     setReference('');
     setTerms('');
+    setNotes('');
     setOverallDiscountPct(0);
     setPayImmediately(false);
-    setShowMoreOptions(false);
     setCustomerId((prev) => prev || customers[0]?.id || '');
+    const selectedCust = customers.find((c) => c.id === customerId) ?? customers[0];
+    if (selectedCust) {
+      setDeliveryAddress(
+        addressMode === 'DELIVER'
+          ? selectedCust.physicalAddress || selectedCust.billingAddress || ''
+          : selectedCust.billingAddress || selectedCust.physicalAddress || ''
+      );
+    }
     if (products[0]) {
       const p = products[0];
       setLines([
@@ -327,18 +363,20 @@ export default function SalesPage() {
         body: JSON.stringify({
           docType,
           docDate,
+          dueDate: dueDate || null,
           branchId,
           warehouseId,
           customerId,
           reference: reference || null,
           sourceDocumentId,
           reason: reason || null,
+          notes: notes || null,
           currencyCode,
           pricingMode,
           overallDiscountPct,
           restockItems,
           terms: terms || null,
-          postImmediately: docType === 'TAX_INVOICE' || docType === 'CREDIT_NOTE',
+          postImmediately: !onHold && (docType === 'TAX_INVOICE' || docType === 'CREDIT_NOTE'),
           lines: lines.map((l) => ({ ...l, productId: l.productId || null })),
           immediatePayment:
             docType === 'TAX_INVOICE' && payImmediately && Number(payAmount) > 0
@@ -380,30 +418,38 @@ export default function SalesPage() {
   };
 
   const accentColor = session?.company.invoiceTemplateJson?.accentColor || '#EC008C';
+  const selectedCustomer = customers.find((c) => c.id === customerId);
+  const currentRate =
+    session?.currencies.find((c) => c.code === currencyCode)?.unitsPerBase ?? 1;
+  const periodNumber = Number(docDate.slice(5, 7)) || 12;
 
   // Pastel Partner color-coding per document type
   const docTheme =
     docType === 'TAX_INVOICE'
       ? {
-          headerBg: 'bg-[#0f768a] text-white',
-          surfaceBg: 'bg-[#e6f4f7] dark:bg-cyan-950/25 border-[#7fb9c4] dark:border-cyan-800',
+          headerBg: 'bg-[#1e293b] text-white',
+          surfaceBg: 'bg-[#6bb0bd] dark:bg-cyan-950/50 border-[#4d8f9c] dark:border-cyan-800',
+          cellHighlight: 'bg-[#8ec5cf] dark:bg-cyan-900/40',
           badge: 'Tax Invoice (Teal)',
         }
       : docType === 'CREDIT_NOTE'
       ? {
-          headerBg: 'bg-[#92400e] text-white',
-          surfaceBg: 'bg-[#f7e6c4] dark:bg-amber-950/25 border-[#d4a857] dark:border-amber-800',
+          headerBg: 'bg-[#1e293b] text-white',
+          surfaceBg: 'bg-[#c89b42] dark:bg-amber-950/50 border-[#a47b2b] dark:border-amber-800',
+          cellHighlight: 'bg-[#dbba76] dark:bg-amber-900/40',
           badge: 'Credit Note (Amber)',
         }
       : docType === 'SALES_ORDER' || docType === 'DELIVERY_NOTE'
       ? {
-          headerBg: 'bg-[#1e3a8a] text-white',
-          surfaceBg: 'bg-[#eef2ff] dark:bg-indigo-950/25 border-[#a5b4fc] dark:border-indigo-800',
+          headerBg: 'bg-[#1e293b] text-white',
+          surfaceBg: 'bg-[#8ea4cf] dark:bg-indigo-950/50 border-[#6c83b3] dark:border-indigo-800',
+          cellHighlight: 'bg-[#b2c2e3] dark:bg-indigo-900/40',
           badge: docType === 'SALES_ORDER' ? 'Sales Order' : 'Delivery Note',
         }
       : {
-          headerBg: 'bg-[#334155] text-white',
-          surfaceBg: 'bg-[#f1f5f9] dark:bg-slate-900 border-slate-300 dark:border-slate-700',
+          headerBg: 'bg-[#1e293b] text-white',
+          surfaceBg: 'bg-[#c5c9ce] dark:bg-slate-800 border-[#9fa4ab] dark:border-slate-700',
+          cellHighlight: 'bg-[#d8dce0] dark:bg-slate-700/60',
           badge: docType === 'PROFORMA' ? 'Proforma Invoice' : 'Quotation',
         };
 
@@ -485,13 +531,13 @@ export default function SalesPage() {
         </div>
       )}
 
-      {/* Process Customer Window (Color-coded by Document Type) */}
+      {/* Process Customer Window (Matching Pastel Partner Layout) */}
       {showBuilder ? (
-        <div className={`mb-6 border rounded-xl shadow-sm overflow-hidden no-print ${docTheme.surfaceBg}`}>
-          <div className={`px-5 py-2.5 flex items-center justify-between ${docTheme.headerBg}`}>
+        <div className={`mb-6 border-2 rounded-lg shadow-md overflow-hidden no-print ${docTheme.surfaceBg}`}>
+          <div className={`px-4 py-2 flex items-center justify-between ${docTheme.headerBg}`}>
             <div className="flex items-center gap-2">
-              <span className="text-xs font-bold uppercase tracking-wider">
-                Process Customer — {docType.replace(/_/g, ' ')}
+              <span className="text-xs font-bold tracking-wide">
+                Process Customer
               </span>
               <span className="px-2 py-0.5 rounded bg-white/15 text-[10px] font-semibold">
                 {docTheme.badge}
@@ -500,72 +546,75 @@ export default function SalesPage() {
             <button
               type="button"
               onClick={() => setShowBuilder(false)}
-              className="p-1 rounded hover:bg-white/15"
-              title="Minimize Process Customer"
+              className="p-0.5 rounded hover:bg-white/15"
+              title="Close Process Customer"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
-          <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs">
-            {/* Essential Fields Only */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              <div>
-                <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Document Type
-                </label>
-                <select
-                  value={docType}
-                  onChange={(e) => setDocType(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
-                >
-                  <option value="QUOTATION">Quotation</option>
-                  <option value="PROFORMA">Proforma Invoice</option>
-                  <option value="SALES_ORDER">Sales Order</option>
-                  <option value="TAX_INVOICE">Tax Invoice</option>
-                  <option value="CREDIT_NOTE">Credit Note</option>
-                  <option value="DELIVERY_NOTE">Delivery Note</option>
-                </select>
+          <form onSubmit={handleSubmit} className="p-3.5 space-y-2.5 text-xs text-slate-900 dark:text-slate-100">
+            {/* 3-Column Header Block */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+              {/* Left Block: Document Type + Flags */}
+              <div className="lg:col-span-4 space-y-2">
+                <div className="flex items-center gap-2">
+                  <label className="w-24 font-semibold text-[11px] shrink-0">Document Type</label>
+                  <select
+                    value={docType}
+                    onChange={(e) => setDocType(e.target.value)}
+                    className="flex-1 px-2 py-1 border border-slate-400 bg-white dark:bg-slate-900 font-semibold text-xs"
+                  >
+                    <option value="QUOTATION">Quotation</option>
+                    <option value="PROFORMA">Proforma Invoice</option>
+                    <option value="SALES_ORDER">Sales Order</option>
+                    <option value="TAX_INVOICE">Tax Invoice</option>
+                    <option value="CREDIT_NOTE">Credit Note</option>
+                    <option value="DELIVERY_NOTE">Delivery Note</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1 pl-0.5 pt-0.5 text-[11px] font-medium">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pricingMode === 'INCLUSIVE'}
+                      onChange={(e) => setPricingMode(e.target.checked ? 'INCLUSIVE' : 'EXCLUSIVE')}
+                    />
+                    Inclusive (VAT Included)
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={quickMode}
+                      onChange={(e) => setQuickMode(e.target.checked)}
+                    />
+                    Quick Mode
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={onHold}
+                      onChange={(e) => setOnHold(e.target.checked)}
+                    />
+                    On Hold (Save as Draft)
+                  </label>
+                </div>
               </div>
 
-              <div className="lg:col-span-2">
-                <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Customer
-                </label>
-                <select
-                  value={customerId}
-                  onChange={(e) => setCustomerId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
-                >
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Date
-                </label>
-                <input
-                  type="date"
-                  value={docDate}
-                  onChange={(e) => setDocDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Currency &amp; Tax
-                </label>
-                <div className="flex gap-1.5">
+              {/* Center Block: Document Number + Delivery Address */}
+              <div className="lg:col-span-4 space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <label className="w-16 font-semibold text-[11px] shrink-0">Number</label>
+                  <input
+                    readOnly
+                    value="*Auto*"
+                    className="w-24 px-2 py-1 border border-slate-400 bg-white/90 dark:bg-slate-900 font-mono-num text-center font-semibold"
+                  />
                   <select
                     value={currencyCode}
                     onChange={(e) => setCurrencyCode(e.target.value)}
-                    className="w-24 px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                    className="flex-1 px-2 py-1 border border-slate-400 bg-white dark:bg-slate-900 font-semibold"
                   >
                     {session?.currencies.map((c) => (
                       <option key={c.code} value={c.code}>
@@ -573,26 +622,130 @@ export default function SalesPage() {
                       </option>
                     ))}
                   </select>
+                </div>
+
+                <div>
+                  <div className="bg-[#1e293b] text-white text-[10px] font-bold px-2 py-0.5 text-center">
+                    Delivery Address
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={deliveryAddress}
+                    onChange={(e) => setDeliveryAddress(e.target.value)}
+                    placeholder="Customer delivery or billing address..."
+                    className="w-full px-2 py-1 border border-t-0 border-slate-400 bg-white dark:bg-slate-900 text-[11px] resize-none"
+                  />
+                </div>
+              </div>
+
+              {/* Right Block: Customer + Terms + Privacy-Safe Credit Info */}
+              <div className="lg:col-span-4 space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <label className="w-16 font-semibold text-[11px] shrink-0">Customer</label>
                   <select
-                    value={pricingMode}
-                    onChange={(e) => setPricingMode(e.target.value as 'EXCLUSIVE' | 'INCLUSIVE')}
-                    className="flex-1 px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    value={customerId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setCustomerId(nextId);
+                      const cust = customers.find((c) => c.id === nextId);
+                      if (cust) {
+                        setDeliveryAddress(
+                          addressMode === 'DELIVER'
+                            ? cust.physicalAddress || cust.billingAddress || ''
+                            : cust.billingAddress || cust.physicalAddress || ''
+                        );
+                      }
+                    }}
+                    className="flex-1 px-2 py-1 border border-slate-400 bg-white dark:bg-slate-900 font-semibold"
                   >
-                    <option value="EXCLUSIVE">Excl VAT</option>
-                    <option value="INCLUSIVE">Incl VAT</option>
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code} — {c.name}
+                      </option>
+                    ))}
                   </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddressMode('DELIVER');
+                      if (selectedCustomer) {
+                        setDeliveryAddress(
+                          selectedCustomer.physicalAddress || selectedCustomer.billingAddress || ''
+                        );
+                      }
+                    }}
+                    className={`py-1 border border-slate-400 text-[11px] font-semibold ${
+                      addressMode === 'DELIVER' ? 'bg-white dark:bg-slate-900' : 'bg-white/60 dark:bg-slate-800/60'
+                    }`}
+                  >
+                    Ship / Deliver
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddressMode('POSTAL');
+                      if (selectedCustomer) {
+                        setDeliveryAddress(
+                          selectedCustomer.billingAddress || selectedCustomer.physicalAddress || ''
+                        );
+                      }
+                    }}
+                    className={`py-1 border border-slate-400 text-[11px] font-semibold ${
+                      addressMode === 'POSTAL' ? 'bg-white dark:bg-slate-900' : 'bg-white/60 dark:bg-slate-800/60'
+                    }`}
+                  >
+                    Postal Address
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] pt-0.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold">Warehouse</span>
+                    <select
+                      value={warehouseId}
+                      onChange={(e) => setWarehouseId(e.target.value)}
+                      className="w-28 px-1.5 py-0.5 border border-slate-400 bg-white dark:bg-slate-900 text-[11px]"
+                    >
+                      {session?.warehouses.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.code}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold">Account</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowCustomerCredit((v) => !v)}
+                      className="px-1.5 py-0.5 border border-slate-400 bg-white/80 dark:bg-slate-900 text-[10px] font-semibold"
+                    >
+                      {showCustomerCredit ? 'Hide Bal' : 'Check Bal'}
+                    </button>
+                  </div>
+                  {showCustomerCredit && selectedCustomer && (
+                    <>
+                      <div className="flex items-center justify-between col-span-2 bg-white/75 dark:bg-slate-900 px-2 py-0.5 border border-slate-300 dark:border-slate-700 font-mono-num">
+                        <span>Balance: {formatMoney(selectedCustomer.currentBalanceBase, currencyCode)}</span>
+                        <span>Limit: {formatMoney(selectedCustomer.creditLimit, currencyCode)}</span>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
 
             {docType === 'CREDIT_NOTE' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-400">
                 <input
                   required
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   placeholder="Reason for Credit Note (required)"
-                  className="px-3 py-1.5 rounded border border-amber-300 bg-white dark:bg-slate-900"
+                  className="px-2.5 py-1 border border-amber-400 bg-white dark:bg-slate-900"
                 />
                 <label className="flex items-center gap-2 font-semibold">
                   <input
@@ -605,21 +758,88 @@ export default function SalesPage() {
               </div>
             )}
 
-            {/* Clean Line Items Table */}
-            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
-              <table className="w-full text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
-                  <tr>
-                    <th className="p-2.5 text-left">Item</th>
-                    <th className="p-2.5 text-left">Description</th>
-                    <th className="p-2.5 text-right w-20">Qty</th>
-                    <th className="p-2.5 text-right w-28">Price</th>
-                    <th className="p-2.5 text-right w-20">VAT</th>
-                    <th className="p-2.5 text-right w-28">Total</th>
-                    <th className="p-2.5 w-8"></th>
+            {/* Metadata Header Strip (Period | Date | Customer Ref | Sales Code | Discount % | Exch. Rate | Terms | Expiry Date) */}
+            <div className="border border-slate-400 dark:border-slate-700 overflow-x-auto bg-white dark:bg-slate-900">
+              <div className="min-w-[760px]">
+                <div className="grid grid-cols-8 bg-[#1e293b] text-white text-[10px] font-bold divide-x divide-slate-600">
+                  <div className="px-2 py-1">Period</div>
+                  <div className="px-2 py-1">Date</div>
+                  <div className="px-2 py-1 col-span-2">Customer Ref</div>
+                  <div className="px-2 py-1">Sales Code</div>
+                  <div className="px-2 py-1 text-right">Discount %</div>
+                  <div className="px-2 py-1 text-right">Exch. Rate</div>
+                  <div className="px-2 py-1">
+                    {docType === 'QUOTATION' ? 'Expiry Date' : 'Payment Due'}
+                  </div>
+                </div>
+                <div className="grid grid-cols-8 text-[11px] divide-x divide-slate-300 dark:divide-slate-700 bg-white dark:bg-slate-900">
+                  <div className="px-2 py-1 font-mono-num font-semibold">{periodNumber}</div>
+                  <div>
+                    <input
+                      type="date"
+                      value={docDate}
+                      onChange={(e) => setDocDate(e.target.value)}
+                      className="w-full px-1.5 py-1 bg-transparent font-mono-num focus:outline-none"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <input
+                      value={reference}
+                      onChange={(e) => setReference(e.target.value)}
+                      placeholder="PO / Customer Ref"
+                      className="w-full px-2 py-1 bg-transparent focus:outline-none"
+                    />
+                  </div>
+                  <div className="px-2 py-1 font-mono-num text-slate-500">
+                    {session?.user.salesCode || session?.user.username || '—'}
+                  </div>
+                  <div>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.1"
+                      value={overallDiscountPct}
+                      onChange={(e) => setOverallDiscountPct(Number(e.target.value))}
+                      className="w-full px-2 py-1 text-right bg-transparent font-mono-num focus:outline-none"
+                    />
+                  </div>
+                  <div className="px-2 py-1 text-right font-mono-num">
+                    {currentRate.toFixed(4)}
+                  </div>
+                  <div>
+                    <input
+                      type="date"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      className="w-full px-1.5 py-1 bg-transparent font-mono-num focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Pastel Partner Spreadsheet Grid */}
+            <div className="overflow-x-auto border border-slate-500 dark:border-slate-700 bg-white dark:bg-slate-900 min-h-[210px]">
+              <table className="w-full text-[11px] border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-400 dark:border-slate-700 text-slate-700 dark:text-slate-200 divide-x divide-slate-300 dark:divide-slate-700">
+                    <th className="p-1.5 text-left w-24 font-semibold">Type</th>
+                    <th className="p-1.5 text-left w-36 font-semibold">Code</th>
+                    <th className="p-1.5 text-left font-semibold">Description</th>
+                    <th className="p-1.5 text-center w-16 font-semibold">Unit</th>
+                    <th className="p-1.5 text-right w-20 font-semibold">Quantity</th>
+                    <th className="p-1.5 text-center w-16 font-semibold">Tax</th>
+                    <th className="p-1.5 text-right w-24 font-semibold">
+                      {pricingMode === 'INCLUSIVE' ? 'Inc Price' : 'Exc Price'}
+                    </th>
+                    <th className="p-1.5 text-right w-16 font-semibold">Disc%</th>
+                    <th className={`p-1.5 text-right w-24 font-semibold ${docTheme.cellHighlight}`}>Home</th>
+                    <th className={`p-1.5 text-right w-24 font-semibold ${docTheme.cellHighlight}`}>Nett</th>
+                    <th className="p-1.5 w-8"></th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {lines.map((l, idx) => {
                     const calc = calculateDocumentLine({
                       qty: l.qty,
@@ -630,33 +850,34 @@ export default function SalesPage() {
                       overallDiscountPct,
                     });
                     return (
-                      <tr key={idx} className="border-t border-slate-100 dark:border-slate-800">
-                        <td className="p-2 min-w-[160px]">
+                      <tr key={idx} className="divide-x divide-slate-200 dark:divide-slate-800">
+                        <td className="p-1 text-slate-600 dark:text-slate-400">4 Item Code</td>
+                        <td className="p-1">
                           <select
                             value={l.productId}
                             onChange={(e) => handleProductPick(idx, e.target.value)}
-                            className="w-full px-2 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                            className="w-full px-1 py-1 bg-transparent font-mono-num font-bold focus:outline-none"
                           >
                             {products.map((p) => (
                               <option key={p.id} value={p.id}>
-                                {p.code} — {p.name}
+                                {p.code}
                               </option>
                             ))}
                           </select>
                         </td>
-                        <td className="p-2 min-w-[200px]">
-                          <textarea
-                            rows={1}
+                        <td className="p-1 min-w-[180px]">
+                          <input
                             value={l.description}
                             onChange={(e) =>
                               setLines((prev) =>
                                 prev.map((x, i) => (i === idx ? { ...x, description: e.target.value } : x))
                               )
                             }
-                            className="w-full px-2 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                            className="w-full px-1.5 py-1 bg-transparent focus:outline-none"
                           />
                         </td>
-                        <td className="p-2">
+                        <td className="p-1 text-center text-slate-500">{l.unit}</td>
+                        <td className="p-1">
                           <input
                             type="number"
                             min={0.01}
@@ -667,10 +888,26 @@ export default function SalesPage() {
                                 prev.map((x, i) => (i === idx ? { ...x, qty: Number(e.target.value) } : x))
                               )
                             }
-                            className="w-full text-right px-2 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                            className="w-full text-right px-1.5 py-1 bg-transparent font-mono-num focus:outline-none"
                           />
                         </td>
-                        <td className="p-2">
+                        <td className="p-1">
+                          <select
+                            value={l.taxRate}
+                            onChange={(e) =>
+                              setLines((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx ? { ...x, taxRate: Number(e.target.value) } : x
+                                )
+                              )
+                            }
+                            className="w-full px-1 py-1 bg-transparent font-mono-num focus:outline-none"
+                          >
+                            <option value={15}>01 (15%)</option>
+                            <option value={0}>00 (0%)</option>
+                          </select>
+                        </td>
+                        <td className="p-1">
                           <input
                             type="number"
                             min={0}
@@ -683,29 +920,33 @@ export default function SalesPage() {
                                 )
                               )
                             }
-                            className="w-full text-right px-2 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                            className="w-full text-right px-1.5 py-1 bg-transparent font-mono-num focus:outline-none"
                           />
                         </td>
-                        <td className="p-2">
-                          <select
-                            value={l.taxRate}
+                        <td className="p-1">
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            step="0.1"
+                            value={l.discountPct}
                             onChange={(e) =>
                               setLines((prev) =>
                                 prev.map((x, i) =>
-                                  i === idx ? { ...x, taxRate: Number(e.target.value) } : x
+                                  i === idx ? { ...x, discountPct: Number(e.target.value) } : x
                                 )
                               )
                             }
-                            className="w-full px-1.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
-                          >
-                            <option value={15}>15%</option>
-                            <option value={0}>0%</option>
-                          </select>
+                            className="w-full text-right px-1 py-1 bg-transparent font-mono-num focus:outline-none"
+                          />
                         </td>
-                        <td className="p-2 text-right font-mono-num font-bold">
+                        <td className={`p-1.5 text-right font-mono-num ${docTheme.cellHighlight}`}>
+                          {formatMoney(calc.lineSubtotalExcl, currencyCode)}
+                        </td>
+                        <td className={`p-1.5 text-right font-mono-num font-bold ${docTheme.cellHighlight}`}>
                           {formatMoney(calc.lineTotalIncl, currencyCode)}
                         </td>
-                        <td className="p-2 text-center">
+                        <td className="p-1 text-center">
                           <button
                             type="button"
                             onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
@@ -721,149 +962,137 @@ export default function SalesPage() {
               </table>
             </div>
 
-            {/* Progressive Disclosure: Optional Advanced Settings */}
-            <div>
-              <button
-                type="button"
-                onClick={() => setShowMoreOptions((v) => !v)}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-900 dark:hover:text-white"
-              >
-                <ChevronDown
-                  className={`h-3.5 w-3.5 transition-transform ${showMoreOptions ? 'rotate-180' : ''}`}
-                />
-                {showMoreOptions ? 'Hide Extra Options' : 'More Options (Discount, Payment, Warehouse, Terms)'}
-              </button>
+            {/* Bottom Controls + 4-Row Summary Box (Matching Screenshot 1) */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end pt-1">
+              <div className="lg:col-span-8 space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Document message / notes..."
+                    className="px-2.5 py-1.5 border border-slate-400 bg-white dark:bg-slate-900 text-[11px]"
+                  />
+                  <input
+                    value={terms}
+                    onChange={(e) => setTerms(e.target.value)}
+                    placeholder="Custom terms (uses company default if empty)"
+                    className="px-2.5 py-1.5 border border-slate-400 bg-white dark:bg-slate-900 text-[11px]"
+                  />
+                </div>
 
-              {showMoreOptions && (
-                <div className="mt-3 p-3.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block font-semibold mb-1">Overall Discount %</label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      step="0.1"
-                      value={overallDiscountPct}
-                      onChange={(e) => setOverallDiscountPct(Number(e.target.value))}
-                      className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-num"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold mb-1">Warehouse</label>
-                    <select
-                      value={warehouseId}
-                      onChange={(e) => setWarehouseId(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                    >
-                      {session?.warehouses.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block font-semibold mb-1">Reference / PO #</label>
-                    <input
-                      value={reference}
-                      onChange={(e) => setReference(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold mb-1">Custom Terms (One per line)</label>
-                    <input
-                      value={terms}
-                      onChange={(e) => setTerms(e.target.value)}
-                      placeholder="Uses company default if empty"
-                      className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                    />
-                  </div>
-                  {docType === 'TAX_INVOICE' && (
-                    <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center gap-3 pt-1">
-                      <label className="flex items-center gap-2 font-semibold">
+                {docType === 'TAX_INVOICE' && (
+                  <div className="flex flex-wrap items-center gap-3 bg-white/75 dark:bg-slate-900 px-3 py-1.5 border border-slate-400 text-[11px]">
+                    <label className="flex items-center gap-1.5 font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={payImmediately}
+                        onChange={(e) => {
+                          setPayImmediately(e.target.checked);
+                          if (e.target.checked) setPayAmount(totals.total.toFixed(2));
+                        }}
+                      />
+                      Record Immediate Payment
+                    </label>
+                    {payImmediately && (
+                      <>
+                        <select
+                          value={payMethod}
+                          onChange={(e) => setPayMethod(e.target.value as typeof payMethod)}
+                          className="px-2 py-0.5 border border-slate-400 bg-white dark:bg-slate-800"
+                        >
+                          <option value="BANK_TRANSFER">Bank Transfer</option>
+                          <option value="CASH">Cash</option>
+                          <option value="CARD">Card</option>
+                          <option value="MOBILE_MONEY">Mobile Money</option>
+                        </select>
                         <input
-                          type="checkbox"
-                          checked={payImmediately}
-                          onChange={(e) => {
-                            setPayImmediately(e.target.checked);
-                            if (e.target.checked) setPayAmount(totals.total.toFixed(2));
-                          }}
+                          type="number"
+                          step="0.01"
+                          value={payAmount}
+                          onChange={(e) => setPayAmount(e.target.value)}
+                          className="w-24 px-2 py-0.5 border border-slate-400 font-mono-num"
                         />
-                        Record Immediate Payment
-                      </label>
-                      {payImmediately && (
-                        <>
-                          <select
-                            value={payMethod}
-                            onChange={(e) => setPayMethod(e.target.value as typeof payMethod)}
-                            className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                          >
-                            <option value="BANK_TRANSFER">Bank Transfer</option>
-                            <option value="CASH">Cash</option>
-                            <option value="CARD">Card</option>
-                            <option value="MOBILE_MONEY">Mobile Money</option>
-                          </select>
-                          <input
-                            type="number"
-                            step="0.01"
-                            value={payAmount}
-                            onChange={(e) => setPayAmount(e.target.value)}
-                            className="w-28 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 font-mono-num"
-                          />
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => {
-                  const p = products[0];
-                  setLines((prev) => [
-                    ...prev,
-                    {
-                      productId: p?.id ?? '',
-                      itemCode: p?.code ?? 'ITEM',
-                      description: p?.name ?? '',
-                      unit: p?.unit ?? 'Each',
-                      qty: 1,
-                      unitPriceForeign: p?.sellingPrice ?? 0,
-                      discountPct: 0,
-                      taxRate: p?.taxCode?.rate ?? 15,
-                    },
-                  ]);
-                }}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 font-semibold hover:bg-slate-50"
-              >
-                + Add Item
-              </button>
-
-              <div className="flex items-center gap-4">
-                <div className="text-right">
-                  <div className="text-[11px] text-slate-500">
-                    Sub Total: {formatMoney(totals.excl, currencyCode)} • Tax:{' '}
-                    {formatMoney(totals.tax, currencyCode)}
+                      </>
+                    )}
                   </div>
-                  <div className="text-base font-bold font-mono-num">
-                    Grand Total: {formatMoney(totals.total, currencyCode)}
+                )}
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const p = products[0];
+                      setLines((prev) => [
+                        ...prev,
+                        {
+                          productId: p?.id ?? '',
+                          itemCode: p?.code ?? 'ITEM',
+                          description: p?.name ?? '',
+                          unit: p?.unit ?? 'Each',
+                          qty: 1,
+                          unitPriceForeign: p?.sellingPrice ?? 0,
+                          discountPct: 0,
+                          taxRate: p?.taxCode?.rate ?? 15,
+                        },
+                      ]);
+                    }}
+                    className="px-3 py-1.5 border border-slate-500 bg-white dark:bg-slate-900 text-[11px] font-semibold hover:bg-slate-100"
+                  >
+                    + Insert Line
+                  </button>
+                  <button
+                    type="button"
+                    disabled={lines.length === 0}
+                    onClick={() => setLines((prev) => prev.slice(0, -1))}
+                    className="px-3 py-1.5 border border-slate-500 bg-white dark:bg-slate-900 text-[11px] font-semibold hover:bg-slate-100 disabled:opacity-40"
+                  >
+                    Delete Last
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="px-4 py-1.5 bg-[#0f172a] hover:bg-slate-800 text-white text-[11px] font-bold shadow-sm disabled:opacity-60"
+                  >
+                    {submitting
+                      ? 'Saving...'
+                      : onHold || (docType !== 'TAX_INVOICE' && docType !== 'CREDIT_NOTE')
+                      ? 'Save & Print Document'
+                      : 'Post & Print Document'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Right 4-Row Summary Box + Close */}
+              <div className="lg:col-span-4 space-y-1.5">
+                <div className="border border-slate-500 bg-white/90 dark:bg-slate-900 text-[11px] divide-y divide-slate-300 dark:divide-slate-700">
+                  <div className="flex justify-between px-2.5 py-1">
+                    <span className="font-semibold">Discount ({overallDiscountPct}%)</span>
+                    <span className="font-mono-num">
+                      {formatMoney((totals.excl * overallDiscountPct) / 100, currencyCode)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between px-2.5 py-1">
+                    <span className="font-semibold">Exclusive</span>
+                    <span className="font-mono-num">{formatMoney(totals.excl, currencyCode)}</span>
+                  </div>
+                  <div className="flex justify-between px-2.5 py-1">
+                    <span className="font-semibold">Tax</span>
+                    <span className="font-mono-num">{formatMoney(totals.tax, currencyCode)}</span>
+                  </div>
+                  <div className="flex justify-between px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 font-bold text-xs">
+                    <span>TOTAL</span>
+                    <span className="font-mono-num">{formatMoney(totals.total, currencyCode)}</span>
                   </div>
                 </div>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-5 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-semibold hover:from-blue-700 hover:to-indigo-700 disabled:opacity-60"
-                >
-                  {submitting
-                    ? 'Saving...'
-                    : docType === 'TAX_INVOICE' || docType === 'CREDIT_NOTE'
-                    ? 'Post & Preview A4'
-                    : 'Save & Preview A4'}
-                </button>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setShowBuilder(false)}
+                    className="px-5 py-1 border border-slate-500 bg-white dark:bg-slate-900 text-[11px] font-semibold hover:bg-slate-100"
+                  >
+                    Close
+                  </button>
+                </div>
               </div>
             </div>
           </form>
