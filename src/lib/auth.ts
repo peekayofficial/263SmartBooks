@@ -152,7 +152,8 @@ export async function setSessionCookie(
 
   const token = await signSessionToken({ ...payload, tokenId });
   const store = await cookies();
-  const isHttps = proto.includes('https') || process.env.COOKIE_SECURE === 'true';
+  const isHttps =
+    proto.includes('https') || process.env.VERCEL === '1' || process.env.COOKIE_SECURE === 'true';
   store.set(COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'lax',

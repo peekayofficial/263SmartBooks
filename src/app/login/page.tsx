@@ -42,7 +42,7 @@ function deriveFromEmail(email: string) {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { refreshSession, notify } = useApp();
+  const { session, refreshSession, notify } = useApp();
   const [mode, setMode] = useState<'signin' | 'register' | 'forgot'>('signin');
   const [identifier, setIdentifier] = useState('');
   const [companyQuery, setCompanyQuery] = useState('');
@@ -342,6 +342,40 @@ export default function LoginPage() {
               <UserPlus className="h-4 w-4 text-blue-400" />
             )}
           </div>
+
+          {/* Active Session Banner so already-logged-in users are never forced to re-login */}
+          {session && (
+            <div className="px-5 py-3 bg-emerald-50 dark:bg-emerald-950/30 border-b border-emerald-200 dark:border-emerald-900 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div>
+                <span className="font-bold text-emerald-800 dark:text-emerald-300">
+                  Signed in as {session.user.name}
+                </span>
+                <span className="text-emerald-700 dark:text-emerald-400 ml-1">
+                  ({session.company.tradingName || session.company.name})
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => router.push('/')}
+                  className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                >
+                  Open Workspace →
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await fetch('/api/auth/logout', { method: 'POST' });
+                    await refreshSession();
+                    notify('Logged out cleanly.');
+                  }}
+                  className="px-2.5 py-1 rounded border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 font-semibold"
+                >
+                  Switch / Log Out
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Mode Tabs */}
           <div className="grid grid-cols-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-xs font-semibold">

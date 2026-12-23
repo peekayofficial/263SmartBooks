@@ -124,11 +124,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (res.ok) {
         const data = (await res.json()) as AppSessionData;
         setSession(data);
-      } else {
+      } else if (res.status === 401) {
         setSession(null);
       }
     } catch {
-      setSession(null);
+      // Keep active session on transient network/offline errors
     } finally {
       setLoading(false);
     }
@@ -137,12 +137,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let active = true;
     fetch('/api/auth/me', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: AppSessionData | null) => {
-        if (active) setSession(data);
+      .then((res) => {
+        if (res.ok) return res.json();
+        if (res.status === 401) return null;
+        return undefined;
+      })
+      .then((data: AppSessionData | null | undefined) => {
+        if (!active) return;
+        if (data !== undefined) setSession(data);
       })
       .catch(() => {
-        if (active) setSession(null);
+        // Keep current session state on transient offline hiccup
       })
       .finally(() => {
         if (active) setLoading(false);

@@ -13,12 +13,12 @@ export interface SecuritySettings {
 }
 
 export const DEFAULT_SECURITY_SETTINGS: SecuritySettings = {
-  sessionTimeoutMinutes: 60,
+  sessionTimeoutMinutes: 720,
   maxLoginAttempts: 5,
   lockoutMinutes: 15,
   autoDailyBackup: true,
   requireStrongPasswords: true,
-  enforceSingleSession: true,
+  enforceSingleSession: false,
   maxSalespersonDiscountPct: 10,
   stockAdjustApprovalLimitBase: 500,
 };
