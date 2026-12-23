@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { PaymentMethod } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { assertBranchAccess, requireModuleAuth } from '@/lib/auth';
 import { nextDocumentNumber } from '@/lib/sequence';
 import { convertForeignToBase, resolveExchangeRate } from '@/lib/accounting/currency';
 import { getSystemAccount, postJournalEntry } from '@/lib/accounting/ledger';
@@ -12,7 +12,7 @@ import { handleApiError } from '@/lib/api-utils';
 
 export async function GET() {
   try {
-    const ctx = await requireAuth();
+    const ctx = await requireModuleAuth('JOURNALS', 'VIEW');
     const expenses = await prisma.expense.findMany({
       where: { companyId: ctx.company.id },
       include: {
@@ -54,8 +54,9 @@ const createExpenseSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canPostJournals');
+    const ctx = await requireModuleAuth('JOURNALS', 'POST');
     const body = createExpenseSchema.parse(await req.json());
+    await assertBranchAccess(ctx, body.branchId);
 
     const expense = await prisma.$transaction(async (tx) => {
       const expenseDate = new Date(body.expenseDate);

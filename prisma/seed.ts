@@ -241,6 +241,7 @@ async function main() {
     { code: '1000', name: 'Cash on Hand / Till Float', type: 'ASSET', subType: 'Cash & Bank', systemRole: 'CASH_ON_HAND' },
     { code: '1010', name: 'Stanbic Bank USD Current', type: 'ASSET', subType: 'Cash & Bank', systemRole: 'BANK_DEFAULT' },
     { code: '1020', name: 'CABS ZiG Operating Account', type: 'ASSET', subType: 'Cash & Bank', systemRole: 'NONE' },
+    { code: '1030', name: 'Mobile Money Clearing (EcoCash/OneMoney/InnBucks)', type: 'ASSET', subType: 'Cash & Bank', systemRole: 'MOBILE_MONEY_CLEARING' },
     { code: '1100', name: 'Trade Debtors Control', type: 'ASSET', subType: 'Current Asset', systemRole: 'DEBTORS_CONTROL', isControlAccount: true },
     { code: '1200', name: 'Inventory Asset Control', type: 'ASSET', subType: 'Current Asset', systemRole: 'INVENTORY_ASSET', isControlAccount: true },
     { code: '1300', name: 'VAT Input Receivable', type: 'ASSET', subType: 'Tax Asset', systemRole: 'VAT_INPUT', isControlAccount: true },

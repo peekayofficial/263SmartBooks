@@ -187,6 +187,10 @@ export default function CustomerReceiptsPage() {
                 >
                   <option value="BANK_TRANSFER">Bank Transfer</option>
                   <option value="CASH">Cash</option>
+                  <option value="ECOCASH">EcoCash</option>
+                  <option value="ZIPIT">ZIPIT</option>
+                  <option value="INNBUCKS">InnBucks</option>
+                  <option value="ONEMONEY">OneMoney</option>
                   <option value="CARD">Card</option>
                   <option value="MOBILE_MONEY">Mobile Money</option>
                   <option value="CHEQUE">Cheque</option>

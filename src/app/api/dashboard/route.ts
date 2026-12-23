@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { assertBranchAccess, requireModuleAuth } from '@/lib/auth';
 import { getAccountBalances } from '@/lib/accounting/ledger';
 import { round2, toNum } from '@/lib/money';
 import { handleApiError } from '@/lib/api-utils';
@@ -35,10 +35,14 @@ function resolvePeriodRange(period: string, fromParam?: string | null, toParam?:
 
 export async function GET(req: NextRequest) {
   try {
-    const ctx = await requireAuth();
+    const ctx = await requireModuleAuth('FINANCIAL_REPORTS', 'VIEW', {
+      allowReadOnlyLookup: true,
+    });
     const period = req.nextUrl.searchParams.get('period') ?? 'month';
     const fromParam = req.nextUrl.searchParams.get('from');
     const toParam = req.nextUrl.searchParams.get('to');
+    const branchIdParam = req.nextUrl.searchParams.get('branchId');
+    if (branchIdParam) await assertBranchAccess(ctx, branchIdParam);
     const { start, end } = resolvePeriodRange(period, fromParam, toParam);
 
     const [
@@ -73,6 +77,7 @@ export async function GET(req: NextRequest) {
       prisma.posSale.findMany({
         where: {
           companyId: ctx.company.id,
+          status: { not: 'VOIDED' },
           saleDate: { gte: start, lte: end },
         },
         include: { lines: true },
@@ -132,6 +137,7 @@ export async function GET(req: NextRequest) {
       prisma.posSale.findMany({
         where: {
           companyId: ctx.company.id,
+          status: { not: 'VOIDED' },
           saleDate: {
             gte: new Date(start.getFullYear(), 0, 1),
             lte: new Date(start.getFullYear(), 11, 31, 23, 59, 59),

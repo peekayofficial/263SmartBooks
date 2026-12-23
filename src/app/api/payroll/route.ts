@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { LeaveType, PayFrequency } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { requireModuleAuth } from '@/lib/auth';
 import { nextDocumentNumber } from '@/lib/sequence';
 import {
   calculateZimbabwePayroll,
@@ -16,7 +16,7 @@ import { handleApiError } from '@/lib/api-utils';
 
 export async function GET() {
   try {
-    const ctx = await requireAuth('canAccessPayroll');
+    const ctx = await requireModuleAuth('PAYROLL', 'VIEW');
     const [employees, statutoryConfigs, runs, loans, leaveRequests] = await Promise.all([
       prisma.employee.findMany({
         where: { companyId: ctx.company.id },
@@ -208,8 +208,17 @@ const payrollActionSchema = z.discriminatedUnion('action', [
 
 export async function POST(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canAccessPayroll');
-    const body = payrollActionSchema.parse(await req.json());
+    const raw = await req.json();
+    const op =
+      raw?.action === 'UPDATE_STATUTORY'
+        ? 'CONFIGURE'
+        : raw?.action === 'DECIDE_LEAVE'
+        ? 'APPROVE'
+        : raw?.action === 'RUN_PAYROLL'
+        ? 'POST'
+        : 'CREATE';
+    const ctx = await requireModuleAuth('PAYROLL', op);
+    const body = payrollActionSchema.parse(raw);
 
     if (body.action === 'ADD_EMPLOYEE') {
       const emp = await prisma.employee.create({

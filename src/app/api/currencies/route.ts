@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { requireModuleAuth } from '@/lib/auth';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
 
 export async function GET() {
   try {
-    const ctx = await requireAuth();
+    const ctx = await requireModuleAuth('TAX_MANAGEMENT', 'VIEW', { allowReadOnlyLookup: true });
     const [currencies, rates] = await Promise.all([
       prisma.currency.findMany({
         where: { companyId: ctx.company.id },
@@ -53,7 +53,7 @@ const createCurrencyOrRateSchema = z.discriminatedUnion('kind', [
 
 export async function POST(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canChangeExchangeRates');
+    const ctx = await requireModuleAuth('TAX_MANAGEMENT', 'CONFIGURE');
     const body = createCurrencyOrRateSchema.parse(await req.json());
 
     if (body.kind === 'CURRENCY') {

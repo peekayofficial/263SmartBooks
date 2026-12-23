@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { requireModuleAuth } from '@/lib/auth';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
 
 export async function GET(req: NextRequest) {
   try {
-    const ctx = await requireAuth();
+    const ctx = await requireModuleAuth('BANKING', 'VIEW');
     const bankAccountId = req.nextUrl.searchParams.get('bankAccountId');
 
     const [bankAccounts, statementLines, cashbookLines] = await Promise.all([
@@ -85,8 +85,10 @@ const bankingActionSchema = z.discriminatedUnion('action', [
 
 export async function POST(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canPostJournals');
-    const body = bankingActionSchema.parse(await req.json());
+    const raw = await req.json();
+    const mod = raw?.action === 'RECONCILE' ? 'BANK_RECONCILIATION' : 'BANKING';
+    const ctx = await requireModuleAuth(mod, 'POST');
+    const body = bankingActionSchema.parse(raw);
 
     if (body.action === 'ADD_BANK_ACCOUNT') {
       const bank = await prisma.bankAccount.create({

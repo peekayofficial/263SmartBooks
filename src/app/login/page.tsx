@@ -17,9 +17,10 @@ const DEMO_ACCOUNTS = [
 export default function LoginPage() {
   const router = useRouter();
   const { refreshSession, notify } = useApp();
-  const [mode, setMode] = useState<'signin' | 'register'>('signin');
+  const [mode, setMode] = useState<'signin' | 'register' | 'forgot'>('signin');
   const [identifier, setIdentifier] = useState('admin');
   const [password, setPassword] = useState('Password123!');
+  const [resetForm, setResetForm] = useState({ identifier: '', token: '', newPassword: '', step: 'request' as 'request' | 'confirm' });
   const [showPassword, setShowPassword] = useState(false);
   const [showDemo, setShowDemo] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -53,6 +54,40 @@ export default function LoginPage() {
       await refreshSession();
       notify(`Opened workspace as ${data.user.name}`);
       router.push('/');
+    } catch {
+      setError('Unable to reach server.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handlePasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSubmitting(true);
+    try {
+      const payload =
+        resetForm.step === 'request'
+          ? { action: 'REQUEST_RESET', identifier: resetForm.identifier }
+          : { action: 'CONFIRM_RESET', token: resetForm.token, newPassword: resetForm.newPassword };
+      const res = await fetch('/api/auth/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? 'Password reset failed');
+        return;
+      }
+      if (resetForm.step === 'request') {
+        notify(data.message ?? 'Reset request recorded. Obtain token from Administrator in Security Center.');
+        setResetForm((p) => ({ ...p, step: 'confirm' }));
+      } else {
+        notify('Password updated. Sign in with your new password.');
+        setResetForm({ identifier: '', token: '', newPassword: '', step: 'request' });
+        setMode('signin');
+      }
     } catch {
       setError('Unable to reach server.');
     } finally {
@@ -210,16 +245,28 @@ export default function LoginPage() {
               </div>
 
               <div className="flex items-center justify-between pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('register');
-                    setError(null);
-                  }}
-                  className="text-xs font-semibold text-blue-600 hover:underline"
-                >
-                  New business? Create User Account →
-                </button>
+                <div className="flex flex-col gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('register');
+                      setError(null);
+                    }}
+                    className="text-xs font-semibold text-blue-600 hover:underline text-left"
+                  >
+                    New business? Create User Account →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('forgot');
+                      setError(null);
+                    }}
+                    className="text-[11px] text-slate-500 hover:text-blue-600 hover:underline text-left"
+                  >
+                    Forgot Password? Reset via Token
+                  </button>
+                </div>
                 <button
                   type="submit"
                   disabled={submitting}
@@ -263,6 +310,90 @@ export default function LoginPage() {
                   </div>
                 )}
               </div>
+            </form>
+          ) : mode === 'forgot' ? (
+            <form onSubmit={handlePasswordReset} className="p-6 space-y-3 text-xs">
+              {error && (
+                <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+                  {error}
+                </div>
+              )}
+              {resetForm.step === 'request' ? (
+                <>
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Username or Email
+                    </label>
+                    <input
+                      required
+                      placeholder="e.g. cashier or user@company.co.zw"
+                      value={resetForm.identifier}
+                      onChange={(e) => setResetForm({ ...resetForm, identifier: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setResetForm((p) => ({ ...p, step: 'confirm' }))}
+                      className="text-blue-600 hover:underline"
+                    >
+                      Already have a reset token?
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="px-4 py-2 rounded-lg bg-blue-600 text-white font-bold"
+                    >
+                      {submitting ? 'Submitting...' : 'Request Reset'}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Reset Token
+                    </label>
+                    <input
+                      required
+                      placeholder="Paste reset token"
+                      value={resetForm.token}
+                      onChange={(e) => setResetForm({ ...resetForm, token: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      New Strong Password (8+ chars, Upper/Lower/Digit/Symbol)
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      value={resetForm.newPassword}
+                      onChange={(e) => setResetForm({ ...resetForm, newPassword: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setMode('signin')}
+                      className="text-slate-500 hover:underline"
+                    >
+                      ← Back to Sign In
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="px-4 py-2 rounded-lg bg-blue-600 text-white font-bold"
+                    >
+                      {submitting ? 'Saving...' : 'Confirm New Password'}
+                    </button>
+                  </div>
+                </>
+              )}
             </form>
           ) : (
             <form onSubmit={handleRegister} className="p-6 space-y-3 text-xs">
@@ -345,12 +476,12 @@ export default function LoginPage() {
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Password (min 6 chars)
+                    Password (8+ chars, Upper, Lower, Digit &amp; Special)
                   </label>
                   <input
                     type="password"
                     required
-                    minLength={6}
+                    minLength={8}
                     value={regForm.password}
                     onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
@@ -363,7 +494,7 @@ export default function LoginPage() {
                   <input
                     type="password"
                     required
-                    minLength={6}
+                    minLength={8}
                     value={regForm.confirmPassword}
                     onChange={(e) => setRegForm({ ...regForm, confirmPassword: e.target.value })}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"

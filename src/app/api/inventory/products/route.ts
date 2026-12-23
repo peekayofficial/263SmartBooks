@@ -2,14 +2,31 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { CostingMethod } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { hasModulePermission, requireModuleAuth } from '@/lib/auth';
+import { checkRequiresApproval } from '@/lib/security';
 import { recordAudit } from '@/lib/audit';
 import { round2, toNum } from '@/lib/money';
 import { handleApiError } from '@/lib/api-utils';
 
 export async function GET(req: NextRequest) {
   try {
-    const ctx = await requireAuth();
+    const ctx = await requireModuleAuth('INVENTORY', 'VIEW', { allowReadOnlyLookup: true });
+    const canReadLookup =
+      hasModulePermission(ctx, 'INVENTORY', 'VIEW') ||
+      hasModulePermission(ctx, 'POS', 'VIEW') ||
+      hasModulePermission(ctx, 'QUOTATIONS', 'VIEW') ||
+      hasModulePermission(ctx, 'TAX_INVOICES', 'VIEW') ||
+      hasModulePermission(ctx, 'PURCHASES', 'VIEW');
+    if (!canReadLookup) {
+      return NextResponse.json({ error: 'Access denied: Inventory.' }, { status: 403 });
+    }
+    const canViewCosts =
+      hasModulePermission(ctx, 'INVENTORY', 'EXPORT') ||
+      hasModulePermission(ctx, 'INVENTORY', 'CONFIGURE') ||
+      hasModulePermission(ctx, 'FINANCIAL_REPORTS', 'VIEW') ||
+      hasModulePermission(ctx, 'PURCHASES', 'VIEW') ||
+      ctx.permissions.canAdjustStock ||
+      ctx.permissions.canViewFinancialReports;
     const q = req.nextUrl.searchParams.get('q')?.trim();
     const warehouseId = req.nextUrl.searchParams.get('warehouseId');
     const categoryId = req.nextUrl.searchParams.get('categoryId');
@@ -55,12 +72,14 @@ export async function GET(req: NextRequest) {
       const totalReserved = p.stockLevels.reduce((s, l) => s + toNum(l.reserved), 0);
       const totalDamaged = p.stockLevels.reduce((s, l) => s + toNum(l.damaged), 0);
       const totalAvailable = totalOnHand - totalReserved;
-      const totalValuation = round2(
-        p.stockLevels.reduce(
-          (s, l) => s + Math.max(0, toNum(l.onHand)) * toNum(l.weightedAvgCost),
-          0
-        )
-      );
+      const totalValuation = canViewCosts
+        ? round2(
+            p.stockLevels.reduce(
+              (s, l) => s + Math.max(0, toNum(l.onHand)) * toNum(l.weightedAvgCost),
+              0
+            )
+          )
+        : 0;
       const isLowStock = !p.isService && p.isActive && totalOnHand <= toNum(p.minStockLevel);
       const suggestedReorderQty = isLowStock
         ? Math.max(0, toNum(p.maxStockLevel) - totalOnHand)
@@ -68,7 +87,7 @@ export async function GET(req: NextRequest) {
 
       return {
         ...p,
-        buyingPrice: Number(p.buyingPrice),
+        buyingPrice: canViewCosts ? Number(p.buyingPrice) : 0,
         sellingPrice: Number(p.sellingPrice),
         wholesalePrice: Number(p.wholesalePrice),
         retailPrice: Number(p.retailPrice),
@@ -80,12 +99,12 @@ export async function GET(req: NextRequest) {
           onHand: Number(l.onHand),
           reserved: Number(l.reserved),
           damaged: Number(l.damaged),
-          weightedAvgCost: Number(l.weightedAvgCost),
+          weightedAvgCost: canViewCosts ? Number(l.weightedAvgCost) : 0,
         })),
         priceHistory: p.priceHistory.map((h) => ({
           ...h,
-          oldBuyingPrice: Number(h.oldBuyingPrice),
-          newBuyingPrice: Number(h.newBuyingPrice),
+          oldBuyingPrice: canViewCosts ? Number(h.oldBuyingPrice) : 0,
+          newBuyingPrice: canViewCosts ? Number(h.newBuyingPrice) : 0,
           oldSellingPrice: Number(h.oldSellingPrice),
           newSellingPrice: Number(h.newSellingPrice),
         })),
@@ -112,6 +131,7 @@ const createProductSchema = z.object({
   description: z.string().optional().nullable(),
   categoryId: z.string().optional().nullable(),
   newCategoryName: z.string().optional().nullable(),
+  subcategory: z.string().optional().nullable(),
   unit: z.string().default('Each'),
   buyingPrice: z.number().min(0),
   sellingPrice: z.number().min(0),
@@ -127,7 +147,7 @@ const createProductSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canAdjustStock');
+    const ctx = await requireModuleAuth('INVENTORY', 'CREATE');
     const body = createProductSchema.parse(await req.json());
 
     let categoryId = body.categoryId ?? null;
@@ -151,6 +171,7 @@ export async function POST(req: NextRequest) {
         name: body.name.trim(),
         description: body.description ?? null,
         categoryId,
+        subcategory: body.subcategory?.trim() || null,
         unit: body.unit,
         buyingPrice: body.buyingPrice,
         sellingPrice: body.sellingPrice,
@@ -188,6 +209,7 @@ const updateProductSchema = z.object({
   barcode: z.string().optional().nullable(),
   description: z.string().optional().nullable(),
   categoryId: z.string().optional().nullable(),
+  subcategory: z.string().optional().nullable(),
   unit: z.string().optional(),
   buyingPrice: z.number().min(0).optional(),
   sellingPrice: z.number().min(0).optional(),
@@ -204,7 +226,7 @@ const updateProductSchema = z.object({
 
 export async function PATCH(req: NextRequest) {
   try {
-    const ctx = await requireAuth();
+    const ctx = await requireModuleAuth('INVENTORY', 'EDIT');
     const body = updateProductSchema.parse(await req.json());
 
     const existing = await prisma.product.findFirst({
@@ -224,6 +246,36 @@ export async function PATCH(req: NextRequest) {
         { error: 'Permission denied: cannot change product prices.' },
         { status: 403 }
       );
+    }
+
+    if (priceChanging) {
+      const priceApproval = await checkRequiresApproval({
+        companyId: ctx.company.id,
+        actionType: 'PRICE_CHANGE',
+        amountBase: body.sellingPrice ?? toNum(existing.sellingPrice),
+        userRole: ctx.role,
+      });
+      if (priceApproval.required) {
+        const approval = await prisma.approvalRequest.create({
+          data: {
+            companyId: ctx.company.id,
+            module: 'INVENTORY',
+            actionType: 'PRICE_CHANGE',
+            entityType: 'Product',
+            entityId: existing.id,
+            reference: existing.code,
+            amountBase: body.sellingPrice ?? toNum(existing.sellingPrice),
+            summary: `Price change on ${existing.code}: ${toNum(existing.sellingPrice)} -> ${body.sellingPrice ?? toNum(existing.sellingPrice)}`,
+            payloadJson: {
+              ...body,
+              changedByName: ctx.user.name,
+            } as object,
+            requestedById: ctx.user.id,
+            requestedByName: ctx.user.name,
+          },
+        });
+        return NextResponse.json({ pendingApproval: true, approvalRequest: approval }, { status: 202 });
+      }
     }
 
     if (body.isActive === false && !ctx.permissions.canDeleteTransaction && !ctx.permissions.canAdjustStock) {
@@ -254,6 +306,7 @@ export async function PATCH(req: NextRequest) {
           barcode: body.barcode,
           description: body.description,
           categoryId: body.categoryId,
+          subcategory: body.subcategory !== undefined ? body.subcategory : undefined,
           unit: body.unit,
           buyingPrice: body.buyingPrice,
           sellingPrice: body.sellingPrice,

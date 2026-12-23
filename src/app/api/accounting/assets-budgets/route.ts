@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { requireModuleAuth } from '@/lib/auth';
 import { getSystemAccount, postJournalEntry } from '@/lib/accounting/ledger';
 import { recordAudit } from '@/lib/audit';
 import { round2, toNum } from '@/lib/money';
@@ -9,7 +9,7 @@ import { handleApiError } from '@/lib/api-utils';
 
 export async function GET() {
   try {
-    const ctx = await requireAuth();
+    const ctx = await requireModuleAuth('GENERAL_LEDGER', 'VIEW');
     const [assets, budgets, accounts] = await Promise.all([
       prisma.fixedAsset.findMany({
         where: { companyId: ctx.company.id },
@@ -73,7 +73,7 @@ const actionSchema = z.discriminatedUnion('action', [
 
 export async function POST(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canPostJournals');
+    const ctx = await requireModuleAuth('GENERAL_LEDGER', 'POST');
     const body = actionSchema.parse(await req.json());
 
     if (body.action === 'ADD_ASSET') {

@@ -67,6 +67,7 @@ export default function CustomersPage() {
     currencyCode: 'USD',
     creditLimit: 5000,
     paymentTermsDays: 30,
+    priceLevel: 'RETAIL' as 'RETAIL' | 'WHOLESALE',
   });
 
   const loadCustomers = useCallback(async () => {
@@ -222,6 +223,14 @@ export default function CustomersPage() {
             onChange={(e) => setForm({ ...form, creditLimit: Number(e.target.value) })}
             className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
           />
+          <select
+            value={form.priceLevel}
+            onChange={(e) => setForm({ ...form, priceLevel: e.target.value as 'RETAIL' | 'WHOLESALE' })}
+            className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+          >
+            <option value="RETAIL">Retail Pricing</option>
+            <option value="WHOLESALE">Wholesale Pricing</option>
+          </select>
           <button
             type="submit"
             className="px-4 py-2 rounded bg-slate-900 text-white dark:bg-blue-600 font-semibold"

@@ -96,6 +96,16 @@ export async function postJournalEntry(
     throw new AccountingError('Journal entry total must be greater than zero.');
   }
 
+  // Enforce cross-company GL isolation: every accountId must belong to input.companyId
+  const uniqueAccIds = Array.from(new Set(normalizedLines.map((l) => l.accountId)));
+  const validAccounts = await tx.account.findMany({
+    where: { id: { in: uniqueAccIds }, companyId: input.companyId },
+    select: { id: true },
+  });
+  if (validAccounts.length !== uniqueAccIds.length) {
+    throw new AccountingError('Cross-company or invalid GL account ID rejected.');
+  }
+
   // Check fiscal period if configured for entryDate
   const period = await tx.fiscalPeriod.findFirst({
     where: {
@@ -148,6 +158,31 @@ export async function postJournalEntry(
 /**
  * Looks up a required system control account by role (e.g., DEBTORS_CONTROL, VAT_OUTPUT).
  */
+const DEFAULT_SYSTEM_ACCOUNTS: Partial<
+  Record<SystemAccountRole, { code: string; name: string; type: 'ASSET' | 'LIABILITY' | 'EQUITY' | 'INCOME' | 'COGS' | 'EXPENSE'; isControl: boolean }>
+> = {
+  CASH_ON_HAND: { code: '1000', name: 'Cash on Hand', type: 'ASSET', isControl: false },
+  BANK_DEFAULT: { code: '1010', name: 'Operating Bank Account', type: 'ASSET', isControl: false },
+  MOBILE_MONEY_CLEARING: { code: '1030', name: 'Mobile Money Clearing (EcoCash/OneMoney/InnBucks)', type: 'ASSET', isControl: false },
+  DEBTORS_CONTROL: { code: '1100', name: 'Debtors Control (AR)', type: 'ASSET', isControl: true },
+  INVENTORY_ASSET: { code: '1200', name: 'Inventory Asset', type: 'ASSET', isControl: true },
+  ACCUM_DEPRECIATION: { code: '1510', name: 'Accumulated Depreciation', type: 'ASSET', isControl: true },
+  CREDITORS_CONTROL: { code: '2000', name: 'Creditors Control (AP)', type: 'LIABILITY', isControl: true },
+  GRN_ACCRUAL: { code: '2050', name: 'GRN Accrual Suspense', type: 'LIABILITY', isControl: true },
+  VAT_OUTPUT: { code: '2100', name: 'VAT Output Payable', type: 'LIABILITY', isControl: true },
+  VAT_INPUT: { code: '2110', name: 'VAT Input Claimable', type: 'ASSET', isControl: true },
+  PAYE_PAYABLE: { code: '2200', name: 'PAYE Payable', type: 'LIABILITY', isControl: true },
+  NSSA_PAYABLE: { code: '2210', name: 'NSSA Payable', type: 'LIABILITY', isControl: true },
+  NET_PAY_PAYABLE: { code: '2220', name: 'Net Salaries Payable', type: 'LIABILITY', isControl: true },
+  RETAINED_EARNINGS: { code: '3000', name: 'Owner Capital & Retained Earnings', type: 'EQUITY', isControl: false },
+  SALES_REVENUE: { code: '4000', name: 'Sales Revenue', type: 'INCOME', isControl: false },
+  COGS: { code: '5000', name: 'Cost of Goods Sold', type: 'COGS', isControl: false },
+  INVENTORY_ADJUSTMENT: { code: '5100', name: 'Inventory Adjustments & Shrinkage', type: 'COGS', isControl: false },
+  SALARIES_EXPENSE: { code: '6100', name: 'Salaries & Wages Expense', type: 'EXPENSE', isControl: false },
+  DEPRECIATION_EXPENSE: { code: '6300', name: 'Depreciation Expense', type: 'EXPENSE', isControl: false },
+  FX_GAIN_LOSS: { code: '7100', name: 'Foreign Exchange Gain / Loss', type: 'EXPENSE', isControl: false },
+};
+
 export async function getSystemAccount(
   tx: Prisma.TransactionClient,
   companyId: string,
@@ -156,10 +191,31 @@ export async function getSystemAccount(
   const account = await tx.account.findFirst({
     where: { companyId, systemRole: role, isActive: true },
   });
-  if (!account) {
+  if (account) return account;
+
+  const fallback = DEFAULT_SYSTEM_ACCOUNTS[role];
+  if (!fallback) {
     throw new AccountingError(`Missing system control account for role: ${role}`);
   }
-  return account;
+  const company = await tx.company.findUnique({
+    where: { id: companyId },
+    select: { baseCurrencyCode: true },
+  });
+  const codeConflict = await tx.account.findUnique({
+    where: { companyId_code: { companyId, code: fallback.code } },
+  });
+  const code = codeConflict ? `${fallback.code}S` : fallback.code;
+  return tx.account.create({
+    data: {
+      companyId,
+      code,
+      name: fallback.name,
+      type: fallback.type,
+      systemRole: role,
+      currencyCode: company?.baseCurrencyCode ?? 'USD',
+      isControlAccount: fallback.isControl,
+    },
+  });
 }
 
 /**

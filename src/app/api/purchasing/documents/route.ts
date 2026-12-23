@@ -2,20 +2,29 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { PricingMode, PurchaseDocType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { assertBranchAccess, requireModuleAuth } from '@/lib/auth';
+import { checkRequiresApproval } from '@/lib/security';
 import { createOrPostPurchaseDocument } from '@/lib/accounting/purchasing-posting';
+import { recordAudit } from '@/lib/audit';
 import { toNum } from '@/lib/money';
 import { handleApiError } from '@/lib/api-utils';
 
 export async function GET(req: NextRequest) {
   try {
-    const ctx = await requireAuth();
+    const ctx = await requireModuleAuth('PURCHASES', 'VIEW');
     const docType = req.nextUrl.searchParams.get('docType');
     const supplierId = req.nextUrl.searchParams.get('supplierId');
+    const branchScope =
+      ctx.branchAccessMode === 'RESTRICTED' &&
+      ctx.role !== 'SYSTEM_ADMIN' &&
+      ctx.role !== 'BUSINESS_OWNER'
+        ? { branchId: { in: ctx.allowedBranchIds } }
+        : {};
 
     const documents = await prisma.purchaseDocument.findMany({
       where: {
         companyId: ctx.company.id,
+        ...branchScope,
         ...(docType ? { docType: docType as PurchaseDocType } : {}),
         ...(supplierId ? { supplierId } : {}),
       },
@@ -95,7 +104,11 @@ export async function POST(req: NextRequest) {
     const raw = await req.json();
 
     if (raw?.action === 'CONVERT') {
-      const ctx = await requireAuth('canAdjustStock');
+      const targetDocType = raw.targetDocType as PurchaseDocType;
+      const ctx = await requireModuleAuth(
+        targetDocType === 'SUPPLIER_INVOICE' ? 'SUPPLIER_INVOICES' : 'PURCHASES',
+        'CREATE'
+      );
       const source = await prisma.purchaseDocument.findFirst({
         where: { id: raw.sourceDocumentId, companyId: ctx.company.id },
         include: { lines: true },
@@ -103,7 +116,7 @@ export async function POST(req: NextRequest) {
       if (!source) {
         return NextResponse.json({ error: 'Source purchase document not found.' }, { status: 404 });
       }
-      const targetDocType = raw.targetDocType as PurchaseDocType;
+      await assertBranchAccess(ctx, source.branchId);
       const doc = await prisma.$transaction((tx) =>
         createOrPostPurchaseDocument(tx, {
           companyId: ctx.company.id,
@@ -137,8 +150,42 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ document: doc }, { status: 201 });
     }
 
-    const ctx = await requireAuth('canAdjustStock');
     const body = createPurchaseSchema.parse(raw);
+    const ctx = await requireModuleAuth(
+      body.docType === 'SUPPLIER_INVOICE' || body.docType === 'SUPPLIER_CREDIT_NOTE'
+        ? 'SUPPLIER_INVOICES'
+        : 'PURCHASES',
+      body.postImmediately ? 'POST' : 'CREATE'
+    );
+    await assertBranchAccess(ctx, body.branchId);
+
+    const estTotal = body.lines.reduce((s, l) => s + l.qtyOrdered * l.unitCostForeign, 0);
+    if (body.docType === 'PURCHASE_ORDER') {
+      const poApproval = await checkRequiresApproval({
+        companyId: ctx.company.id,
+        actionType: 'PURCHASE_ORDER',
+        amountBase: estTotal,
+        userRole: ctx.role,
+      });
+      if (poApproval.required) {
+        const approval = await prisma.approvalRequest.create({
+          data: {
+            companyId: ctx.company.id,
+            module: 'PURCHASES',
+            actionType: 'PURCHASE_ORDER',
+            entityType: 'PurchaseDocument',
+            reference: body.reference ?? 'PURCHASE_ORDER',
+            branchId: body.branchId,
+            amountBase: estTotal,
+            summary: `Purchase Order (${body.currencyCode} ${estTotal.toFixed(2)}) awaiting approval`,
+            payloadJson: { ...body, userName: ctx.user.name } as object,
+            requestedById: ctx.user.id,
+            requestedByName: ctx.user.name,
+          },
+        });
+        return NextResponse.json({ pendingApproval: true, approvalRequest: approval }, { status: 202 });
+      }
+    }
 
     const doc = await prisma.$transaction((tx) =>
       createOrPostPurchaseDocument(tx, {
@@ -163,6 +210,66 @@ export async function POST(req: NextRequest) {
     );
 
     return NextResponse.json({ document: doc }, { status: 201 });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const ctx = await requireModuleAuth('SUPPLIER_INVOICES', 'EDIT');
+    const body = (await req.json()) as { id?: string; notes?: string };
+    if (!body.id) return NextResponse.json({ error: 'Document ID required.' }, { status: 400 });
+    const existing = await prisma.purchaseDocument.findFirst({
+      where: { id: body.id, companyId: ctx.company.id },
+    });
+    if (!existing) return NextResponse.json({ error: 'Purchase document not found.' }, { status: 404 });
+    if (['POSTED', 'PARTIALLY_PAID', 'PAID', 'RECEIVED'].includes(existing.status)) {
+      await recordAudit({
+        companyId: ctx.company.id,
+        userId: ctx.user.id,
+        username: ctx.user.username,
+        userName: ctx.user.name,
+        sessionId: ctx.sessionId,
+        ipAddress: ctx.ipAddress,
+        module: 'SUPPLIER_INVOICES',
+        action: 'SECURITY_POSTED_PURCHASE_EDIT_BLOCKED',
+        entityType: 'PurchaseDocument',
+        entityId: existing.id,
+        reference: existing.docNumber,
+      });
+      return NextResponse.json(
+        { error: 'Posted purchase documents cannot be edited directly. Issue a Supplier Credit Note instead.' },
+        { status: 403 }
+      );
+    }
+    const updated = await prisma.purchaseDocument.update({
+      where: { id: existing.id },
+      data: { notes: body.notes ?? existing.notes },
+    });
+    return NextResponse.json({ document: updated });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const ctx = await requireModuleAuth('SUPPLIER_INVOICES', 'DELETE');
+    const id = req.nextUrl.searchParams.get('id');
+    if (!id) return NextResponse.json({ error: 'Document ID required.' }, { status: 400 });
+    const existing = await prisma.purchaseDocument.findFirst({
+      where: { id, companyId: ctx.company.id },
+    });
+    if (!existing) return NextResponse.json({ error: 'Purchase document not found.' }, { status: 404 });
+    if (['POSTED', 'PARTIALLY_PAID', 'PAID', 'RECEIVED'].includes(existing.status)) {
+      return NextResponse.json(
+        { error: 'Posted purchase documents cannot be deleted.' },
+        { status: 403 }
+      );
+    }
+    await prisma.purchaseDocument.update({ where: { id: existing.id }, data: { status: 'CANCELLED' } });
+    return NextResponse.json({ ok: true });
   } catch (err) {
     return handleApiError(err);
   }

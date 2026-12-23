@@ -431,15 +431,19 @@ export default function SalesPage() {
               : null,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        notify(data.error ?? 'Failed to save document', 'error');
-        return;
-      }
-      notify(`${data.document.docNumber} saved.`);
-      setPreviewDoc(data.document);
-      void loadLookups();
-      if (hasQueried) await runDocumentQuery();
+    const d = await res.json();
+    if (!res.ok) {
+      notify(d.error ?? 'Failed to save document', 'error');
+      return;
+    }
+    if (d.pendingApproval) {
+      notify('Submitted for manager approval (Approval Workflow / SoD).', 'info');
+      return;
+    }
+    notify(`${d.document.docNumber} saved.`);
+    setPreviewDoc(d.document);
+    void loadLookups();
+    if (hasQueried) await runDocumentQuery();
     } finally {
       setSubmitting(false);
     }

@@ -136,6 +136,11 @@ export default function PurchasingPage() {
       notify(data.error ?? 'Failed to save purchase document', 'error');
       return;
     }
+    if (data.pendingApproval) {
+      notify('Purchase Order submitted to Manager Approval queue.', 'info');
+      setShowBuilder(false);
+      return;
+    }
     notify(`${data.document.docNumber} saved.`);
     setShowBuilder(false);
     await loadData();

@@ -196,7 +196,7 @@ export default function UsersAndAuditPage() {
               </div>
               <div>
                 <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Password (min 6)
+                  Password (min 8 + A-Z, a-z, 0-9, !@#)
                 </label>
                 <div className="relative">
                   <input

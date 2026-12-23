@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { assertBranchAccess, requireModuleAuth } from '@/lib/auth';
 import { round2, toNum } from '@/lib/money';
 import { handleApiError } from '@/lib/api-utils';
 
@@ -33,7 +33,7 @@ async function gatherSalesSlice(companyId: string, from: Date, to: Date) {
       orderBy: { docDate: 'desc' },
     }),
     prisma.posSale.findMany({
-      where: { companyId, saleDate: { gte: from, lte: to } },
+      where: { companyId, saleDate: { gte: from, lte: to }, status: { not: 'VOIDED' } },
       include: {
         customer: { select: { id: true, code: true, name: true } },
         branch: { select: { id: true, code: true, name: true } },
@@ -59,7 +59,7 @@ async function gatherSalesSlice(companyId: string, from: Date, to: Date) {
 
 export async function GET(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canViewFinancialReports');
+    const ctx = await requireModuleAuth('SALES_ANALYSIS', 'VIEW');
     const report = req.nextUrl.searchParams.get('report') ?? 'journal';
     const fromStr = req.nextUrl.searchParams.get('from') ?? '2026-01-01';
     const toStr = req.nextUrl.searchParams.get('to') ?? '2026-12-31';
@@ -67,6 +67,10 @@ export async function GET(req: NextRequest) {
     const compareToStr = req.nextUrl.searchParams.get('compareTo');
     const q = req.nextUrl.searchParams.get('q')?.trim().toLowerCase() ?? '';
     const branchId = req.nextUrl.searchParams.get('branchId');
+
+    if (branchId) {
+      await assertBranchAccess(ctx, branchId);
+    }
 
     const from = new Date(`${fromStr}T00:00:00`);
     const to = new Date(`${toStr}T23:59:59.999`);
@@ -246,6 +250,18 @@ export async function GET(req: NextRequest) {
         cur.total = round2(cur.total + sign * toNum(d.totalBase));
         map.set(d.customer.code, cur);
       }
+      for (const p of filteredPos) {
+        const code = p.customer?.code ?? 'CASHUS';
+        const name = p.customer?.name ?? 'Walk-In POS Customer';
+        const sign = p.saleType === 'REFUND' ? -1 : 1;
+        const rate = toNum(p.exchangeRate);
+        const cur = map.get(code) ?? { code, name, docs: 0, revenue: 0, tax: 0, total: 0 };
+        cur.docs += 1;
+        cur.revenue = round2(cur.revenue + sign * toNum(p.subtotalForeign) * rate);
+        cur.tax = round2(cur.tax + sign * toNum(p.taxForeign) * rate);
+        cur.total = round2(cur.total + sign * toNum(p.totalBase));
+        map.set(code, cur);
+      }
       rows = Array.from(map.values());
     } else if (report === 'by-salesperson') {
       columns = [
@@ -312,7 +328,72 @@ export async function GET(req: NextRequest) {
           map.set(cat, cur);
         }
       }
+      for (const p of filteredPos) {
+        const sign = p.saleType === 'REFUND' ? -1 : 1;
+        const rate = toNum(p.exchangeRate);
+        for (const l of p.lines) {
+          const cat = l.product?.category?.name ?? 'General';
+          const cur = map.get(cat) ?? { category: cat, qty: 0, revenue: 0, cogs: 0, profit: 0 };
+          const excl = toNum(l.lineTotalForeign) / (1 + toNum(l.taxRate) / 100);
+          const rev = sign * excl * rate;
+          const cg = sign * toNum(l.costBase);
+          cur.qty = round2(cur.qty + sign * toNum(l.qty));
+          cur.revenue = round2(cur.revenue + rev);
+          cur.cogs = round2(cur.cogs + cg);
+          cur.profit = round2(cur.revenue - cur.cogs);
+          map.set(cat, cur);
+        }
+      }
       rows = Array.from(map.values());
+    } else if (report === 'discounts') {
+      columns = [
+        { key: 'date', label: 'Date' },
+        { key: 'docNumber', label: 'Doc #' },
+        { key: 'channel', label: 'Channel' },
+        { key: 'customer', label: 'Customer' },
+        { key: 'discountPct', label: 'Discount %', align: 'right' },
+        { key: 'discountBase', label: 'Discount Amount (Base)', align: 'right' },
+        { key: 'netTotalBase', label: 'Net Total (Base)', align: 'right' },
+      ];
+      for (const d of filteredDocs) {
+        const rate = toNum(d.exchangeRate);
+        const lineDisc = d.lines.reduce(
+          (s, l) =>
+            s + toNum(l.qty) * toNum(l.unitPriceForeign) * (toNum(l.discountPct) / 100) * rate,
+          0
+        );
+        const overallDisc = toNum(d.overallDiscountPct);
+        const totalDisc = round2(lineDisc + toNum(d.discountForeign) * rate);
+        if (totalDisc <= 0 && overallDisc <= 0) continue;
+        rows.push({
+          date: new Date(d.docDate).toISOString().slice(0, 10),
+          docNumber: d.docNumber,
+          channel: '263 Accounts',
+          customer: d.customer.name,
+          discountPct: overallDisc,
+          discountBase: totalDisc,
+          netTotalBase: round2(toNum(d.totalBase)),
+        });
+      }
+      for (const p of filteredPos) {
+        const rate = toNum(p.exchangeRate);
+        const lineDisc = p.lines.reduce(
+          (s, l) =>
+            s + toNum(l.qty) * toNum(l.unitPriceForeign) * (toNum(l.discountPct) / 100) * rate,
+          0
+        );
+        const disc = round2(lineDisc + toNum(p.discountForeign) * rate);
+        if (disc <= 0) continue;
+        rows.push({
+          date: new Date(p.saleDate).toISOString().slice(0, 10),
+          docNumber: p.receiptNumber,
+          channel: '263 POS',
+          customer: p.customer?.name ?? 'Walk-In POS',
+          discountPct: 0,
+          discountBase: disc,
+          netTotalBase: round2(toNum(p.totalBase)),
+        });
+      }
     } else if (report === 'by-date') {
       columns = [
         { key: 'date', label: 'Date' },

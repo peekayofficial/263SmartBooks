@@ -36,6 +36,8 @@ interface PosProduct {
   barcode: string | null;
   name: string;
   sellingPrice: number;
+  wholesalePrice?: number;
+  retailPrice?: number;
   taxCode: { rate: number } | null;
   totalOnHand: number;
   isService: boolean;
@@ -45,6 +47,7 @@ interface PosCustomer {
   id: string;
   code: string;
   name: string;
+  priceLevel?: string;
   phone?: string | null;
   email?: string | null;
   billingAddress?: string | null;
@@ -64,6 +67,9 @@ interface PosShift {
   cashVarianceBase: number | null;
   totalSalesBase: number;
   totalRefundsBase: number;
+  cashPaidOutBase?: number;
+  supervisorApprovedByName?: string | null;
+  supervisorApprovedAt?: string | null;
   status: 'OPEN' | 'CLOSED';
   branch: { id: string; name: string };
   warehouse: { id: string; name: string };
@@ -125,7 +131,24 @@ interface OpenQuoteRow {
 
 type SalesmanSettingMap = Record<string, { name?: string; restrictedProductIds?: string[] }>;
 
-type TenderMethod = 'CASH' | 'MOBILE_MONEY' | 'CARD' | 'BANK_TRANSFER' | 'CREDIT_ACCOUNT';
+type TenderMethod =
+  | 'CASH'
+  | 'ECOCASH'
+  | 'ZIPIT'
+  | 'INNBUCKS'
+  | 'ONEMONEY'
+  | 'CARD'
+  | 'BANK_TRANSFER'
+  | 'CREDIT_ACCOUNT';
+
+interface OfflinePosQueuedTx {
+  clientTxId: string;
+  queuedAt: string;
+  receiptLabel: string;
+  totalForeign: number;
+  currencyCode: string;
+  payload: Record<string, unknown>;
+}
 
 const SALESMAN_SLOTS = Array.from({ length: 20 }, (_, i) => ({
   code: `SALES${i + 1}`,
@@ -139,7 +162,10 @@ const TENDER_BUTTONS: {
   returnLabel?: string;
 }[] = [
   { method: 'CASH', fkey: 'F2', label: 'Cash', returnLabel: 'Cash Refund' },
-  { method: 'MOBILE_MONEY', fkey: 'F3', label: 'EcoCash' },
+  { method: 'ECOCASH', fkey: 'F3', label: 'EcoCash' },
+  { method: 'ZIPIT', fkey: 'F6', label: 'ZIPIT' },
+  { method: 'INNBUCKS', fkey: 'F8', label: 'InnBucks' },
+  { method: 'ONEMONEY', fkey: 'F10', label: 'OneMoney' },
   { method: 'CARD', fkey: 'F4', label: 'Card' },
   { method: 'BANK_TRANSFER', fkey: 'F7', label: 'Bank Trans' },
   { method: 'CREDIT_ACCOUNT', fkey: 'F9', label: 'On Account', returnLabel: 'On Account (Credit)' },
@@ -192,58 +218,157 @@ export default function PosPage() {
     reason: '',
   });
 
-  // Per-tender amount boxes underneath Cash, EcoCash, Card, Bank Trans, On Account
+  // Per-tender amount boxes underneath payment tabs
   const [tenderAmounts, setTenderAmounts] = useState<Record<TenderMethod, string>>({
     CASH: '',
-    MOBILE_MONEY: '',
+    ECOCASH: '',
+    ZIPIT: '',
+    INNBUCKS: '',
+    ONEMONEY: '',
     CARD: '',
     BANK_TRANSFER: '',
     CREDIT_ACCOUNT: '',
   });
   const [openingFloat, setOpeningFloat] = useState('250');
+  const [shiftBranchId, setShiftBranchId] = useState('');
+  const [shiftWarehouseId, setShiftWarehouseId] = useState('');
+  const [posCurrency, setPosCurrency] = useState('USD');
   const [countedCash, setCountedCash] = useState('');
   const [showCloseShift, setShowCloseShift] = useState(false);
+  const [showPaidOut, setShowPaidOut] = useState(false);
+  const [paidOutForm, setPaidOutForm] = useState({ amountBase: '', reason: '', kind: 'PAID_OUT' as 'PAID_OUT' | 'CASH_DROP' });
   const [lastReceipt, setLastReceipt] = useState<PosSaleRow | null>(null);
+  const [isOnline, setIsOnline] = useState(true);
+  const [offlineQueue, setOfflineQueue] = useState<OfflinePosQueuedTx[]>([]);
+  const [syncingOffline, setSyncingOffline] = useState(false);
 
   const loadPos = useCallback(async () => {
-    const [posRes, prodRes, custRes] = await Promise.all([
-      fetch('/api/pos', { cache: 'no-store' }),
-      fetch('/api/inventory/products', { cache: 'no-store' }),
-      fetch('/api/sales/customers', { cache: 'no-store' }),
-    ]);
-    if (posRes.ok) {
-      const d = await posRes.json();
-      setShifts(d.shifts ?? []);
-      setSales(d.sales ?? []);
-      setOpenQuotes(d.openQuotes ?? []);
-      if (d.nextNumbers) setNextNumbers(d.nextNumbers);
-      if (d.salesmanSettings) {
-        setSalesmanSettings(d.salesmanSettings);
-        const firstDefaultName = d.salesmanSettings['SALES1']?.name;
-        if (firstDefaultName) {
-          setSalesmanName((prev) => prev || firstDefaultName);
+    try {
+      const [posRes, prodRes, custRes] = await Promise.all([
+        fetch('/api/pos', { cache: 'no-store' }),
+        fetch('/api/inventory/products', { cache: 'no-store' }),
+        fetch('/api/sales/customers', { cache: 'no-store' }),
+      ]);
+      if (posRes.ok) {
+        const d = await posRes.json();
+        setShifts(d.shifts ?? []);
+        setSales(d.sales ?? []);
+        setOpenQuotes(d.openQuotes ?? []);
+        if (d.nextNumbers) setNextNumbers(d.nextNumbers);
+        if (d.salesmanSettings) {
+          setSalesmanSettings(d.salesmanSettings);
+          const firstDefaultName = d.salesmanSettings['SALES1']?.name;
+          if (firstDefaultName) {
+            setSalesmanName((prev) => prev || firstDefaultName);
+          }
         }
+        try {
+          localStorage.setItem('sb263_pos_shifts', JSON.stringify(d.shifts ?? []));
+        } catch {}
       }
-    }
-    if (prodRes.ok) {
-      const p = await prodRes.json();
-      setProducts((p.products ?? []).filter((x: { isActive: boolean }) => x.isActive));
-    }
-    if (custRes.ok) {
-      const c = await custRes.json();
-      setCustomers(c.customers ?? []);
+      if (prodRes.ok) {
+        const p = await prodRes.json();
+        const activeProds = (p.products ?? []).filter((x: { isActive: boolean }) => x.isActive);
+        setProducts(activeProds);
+        try {
+          localStorage.setItem('sb263_pos_products', JSON.stringify(activeProds));
+        } catch {}
+      }
+      if (custRes.ok) {
+        const c = await custRes.json();
+        setCustomers(c.customers ?? []);
+        try {
+          localStorage.setItem('sb263_pos_customers', JSON.stringify(c.customers ?? []));
+        } catch {}
+      }
+    } catch {
+      // Load cached catalog for offline POS continuity
+      try {
+        const cachedP = localStorage.getItem('sb263_pos_products');
+        const cachedC = localStorage.getItem('sb263_pos_customers');
+        const cachedS = localStorage.getItem('sb263_pos_shifts');
+        if (cachedP) setProducts(JSON.parse(cachedP));
+        if (cachedC) setCustomers(JSON.parse(cachedC));
+        if (cachedS) setShifts(JSON.parse(cachedS));
+      } catch {}
     }
   }, []);
 
+  const syncOfflineTransactions = useCallback(async () => {
+    const raw = localStorage.getItem('sb263_pos_offline_queue');
+    const queue: OfflinePosQueuedTx[] = raw ? JSON.parse(raw) : [];
+    if (queue.length === 0) return;
+    setSyncingOffline(true);
+    try {
+      const res = await fetch('/api/pos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'SYNC_OFFLINE',
+          transactions: queue.map((q) => q.payload),
+        }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const results = (data.results ?? []) as { clientTxId: string | null; ok: boolean; receiptNumber?: string; error?: string }[];
+      const failedIds = new Set(results.filter((r) => !r.ok).map((r) => r.clientTxId));
+      const remaining = queue.filter((q) => failedIds.has(q.clientTxId));
+      localStorage.setItem('sb263_pos_offline_queue', JSON.stringify(remaining));
+      setOfflineQueue(remaining);
+      const syncedCount = results.filter((r) => r.ok).length;
+      if (syncedCount > 0) {
+        notify(`Synced ${syncedCount} offline POS sale(s) to accounting & stock ledger.`);
+        await loadPos();
+      }
+      if (remaining.length > 0) {
+        notify(`${remaining.length} offline sale(s) had sync conflicts and need review.`, 'error');
+      }
+    } finally {
+      setSyncingOffline(false);
+    }
+  }, [loadPos, notify]);
+
   useEffect(() => {
     let active = true;
+    const onOnline = () => {
+      setIsOnline(true);
+      void syncOfflineTransactions();
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
     Promise.resolve().then(() => {
-      if (active) void loadPos();
+      if (!active) return;
+      if (typeof window !== 'undefined') {
+        setIsOnline(navigator.onLine);
+        try {
+          const raw = localStorage.getItem('sb263_pos_offline_queue');
+          if (raw) setOfflineQueue(JSON.parse(raw));
+        } catch {}
+      }
+      void loadPos();
+    });
+    return () => {
+      active = false;
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [loadPos, syncOfflineTransactions]);
+
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      if (!shiftBranchId && session.branches[0]) setShiftBranchId(session.branches[0].id);
+      if (!shiftWarehouseId && session.warehouses[0]) setShiftWarehouseId(session.warehouses[0].id);
+      setPosCurrency((prev) => prev || session.company.baseCurrencyCode || 'USD');
     });
     return () => {
       active = false;
     };
-  }, [loadPos]);
+  }, [session, shiftBranchId, shiftWarehouseId]);
 
   const openShift = shifts.find((s) => s.status === 'OPEN') ?? null;
   const selectedCustomer = customers.find((c) => c.id === customerId) ?? null;
@@ -276,9 +401,23 @@ export default function PosPage() {
     }
   };
 
+  const activeCurrencyRate =
+    session?.currencies.find((c) => c.code === posCurrency)?.unitsPerBase ?? 1;
+
+  const getProductPriceForCustomer = useCallback(
+    (prod: PosProduct, cust: PosCustomer | null) => {
+      const basePrice =
+        cust?.priceLevel === 'WHOLESALE' && (prod.wholesalePrice ?? 0) > 0
+          ? Number(prod.wholesalePrice)
+          : prod.sellingPrice;
+      return Number((basePrice * activeCurrencyRate).toFixed(2));
+    },
+    [activeCurrencyRate]
+  );
+
   const selectCustomer = (nextId: string) => {
     setCustomerId(nextId);
-    const c = customers.find((x) => x.id === nextId);
+    const c = customers.find((x) => x.id === nextId) ?? null;
     if (c) {
       setCustDetails((prev) => ({
         ...prev,
@@ -300,6 +439,12 @@ export default function PosPage() {
         taxNumber: '',
       }));
     }
+    setCart((prev) =>
+      prev.map((item) => {
+        const p = products.find((x) => x.id === item.productId);
+        return p ? { ...item, price: getProductPriceForCustomer(p, c) } : item;
+      })
+    );
   };
 
   const handleSaveNewCustomer = async () => {
@@ -323,7 +468,7 @@ export default function PosPage() {
           physicalAddress: custDetails.address || null,
           vatNumber: custDetails.vatNumber || null,
           taxNumber: custDetails.taxNumber || null,
-          currencyCode: session?.company.baseCurrencyCode ?? 'USD',
+          currencyCode: posCurrency || session?.company.baseCurrencyCode || 'USD',
           creditLimit: 2000,
           paymentTermsDays: 30,
         }),
@@ -364,14 +509,14 @@ export default function PosPage() {
             code: prod.code,
             name: prod.name,
             qty: 1,
-            price: prod.sellingPrice,
+            price: getProductPriceForCustomer(prod, selectedCustomer),
             discountPct: 0,
             taxRate: prod.taxCode?.rate ?? 15,
           },
         ];
       });
     },
-    [activeRestrictedIds, salesmanCode, notify]
+    [activeRestrictedIds, salesmanCode, notify, getProductPriceForCustomer, selectedCustomer]
   );
 
   // Only reveal search matches while typing a search query (never expose open product list)
@@ -440,11 +585,56 @@ export default function PosPage() {
   const clearTenders = () => {
     setTenderAmounts({
       CASH: '',
-      MOBILE_MONEY: '',
+      ECOCASH: '',
+      ZIPIT: '',
+      INNBUCKS: '',
+      ONEMONEY: '',
       CARD: '',
       BANK_TRANSFER: '',
       CREDIT_ACCOUNT: '',
     });
+  };
+
+  const printThermalReceipt = (sale: PosSaleRow) => {
+    const win = window.open('', '_blank', 'width=360,height=640');
+    if (!win) return;
+    const compName = session?.company.tradingName || session?.company.name || '263 POS';
+    const linesHtml = sale.lines
+      .map(
+        (l) =>
+          `<div style="display:flex;justify-content:space-between;margin:3px 0;"><span>${l.qty}x ${l.description}</span><span>${formatMoney(l.lineTotalForeign, sale.currencyCode)}</span></div>`
+      )
+      .join('');
+    const paysHtml = sale.payments
+      .map(
+        (p) =>
+          `<div style="display:flex;justify-content:space-between;"><span>${p.paymentMethod}</span><span>${formatMoney(p.amountForeign, sale.currencyCode)}</span></div>`
+      )
+      .join('');
+    win.document.write(`
+      <html><head><title>Receipt ${sale.receiptNumber}</title>
+      <style>@page{margin:4mm;size:80mm auto;}body{font-family:monospace;font-size:12px;width:72mm;margin:0 auto;color:#000;}</style>
+      </head><body>
+        <div style="text-align:center;border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;">
+          <strong style="font-size:14px;">${compName}</strong><br/>
+          ${session?.company.address1 ?? ''} ${session?.company.city ?? ''}<br/>
+          ${session?.company.phone ?? ''} | TIN:${session?.company.taxNumber ?? '-'}<br/>
+          <strong>${sale.saleType === 'REFUND' ? 'CREDIT NOTE / RETURN' : 'TAX INVOICE RECEIPT'}</strong><br/>
+          No: ${sale.receiptNumber} | ${new Date(sale.saleDate).toLocaleString()}
+        </div>
+        <div>Customer: ${sale.customer?.name ?? 'CASH / Walk-In'}</div>
+        ${sale.salesmanCode ? `<div>Salesman: ${sale.salesmanCode} ${sale.salesmanName ?? ''}</div>` : ''}
+        <div style="border-top:1px dashed #000;border-bottom:1px dashed #000;padding:6px 0;margin:6px 0;">${linesHtml}</div>
+        <div style="display:flex;justify-content:space-between;font-weight:bold;font-size:14px;"><span>TOTAL</span><span>${formatMoney(sale.totalForeign, sale.currencyCode)}</span></div>
+        <div style="font-size:11px;margin-top:4px;">${paysHtml}</div>
+        <div style="display:flex;justify-content:space-between;margin-top:4px;"><span>Tendered:</span><span>${formatMoney(sale.tenderedForeign, sale.currencyCode)}</span></div>
+        <div style="display:flex;justify-content:space-between;"><span>Change:</span><span>${formatMoney(sale.changeForeign, sale.currencyCode)}</span></div>
+        <div style="text-align:center;border-top:1px dashed #000;margin-top:8px;padding-top:6px;font-size:11px;">Thank you for supporting local business!</div>
+      </body></html>
+    `);
+    win.document.close();
+    win.focus();
+    win.print();
   };
 
   const savePosQuotation = useCallback(async () => {
@@ -477,7 +667,7 @@ export default function PosPage() {
         salesCode: salesmanCode,
         reference: orderNumber || 'POS Quotation',
         reason: custDetails.reason || null,
-        currencyCode: session?.company.baseCurrencyCode ?? 'USD',
+        currencyCode: posCurrency || session?.company.baseCurrencyCode || 'USD',
         pricingMode: 'INCLUSIVE',
         overallDiscountPct,
         postImmediately: false,
@@ -515,7 +705,7 @@ export default function PosPage() {
     setOrderNumber('');
     setRecalledQuoteId(null);
     await loadPos();
-  }, [cart, customerId, customers, session, salesmanCode, salesmanName, orderNumber, overallDiscountPct, custDetails, selectedCustomer, notify, loadPos]);
+  }, [cart, customerId, customers, session, salesmanCode, salesmanName, posCurrency, orderNumber, overallDiscountPct, custDetails, selectedCustomer, notify, loadPos]);
 
   const submitSplitSale = useCallback(async () => {
     if (!openShift) {
@@ -544,49 +734,82 @@ export default function PosPage() {
       setShowCustomerDropdown(true);
       return;
     }
-    const res = await fetch('/api/pos', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'SALE',
-        shiftId: openShift.id,
-        customerId: customerId || null,
-        sourceDocumentId: recalledQuoteId || null,
-        salesmanCode,
-        salesmanName: salesmanName.trim() || null,
-        currencyCode: session?.company.baseCurrencyCode ?? 'USD',
-        pricingMode: 'INCLUSIVE',
-        overallDiscountPct,
-        tenderedForeign: Number(totalTenderedEntered.toFixed(2)),
-        notes: custDetails.name
-          ? `${custDetails.name}${orderNumber ? ` • Ref: ${orderNumber}` : ''}`
-          : orderNumber || null,
-        lines: cart.map((c) => ({
-          productId: c.productId,
-          qty: c.qty,
-          unitPriceForeign: c.price,
-          discountPct: c.discountPct,
-          taxRate: c.taxRate,
-        })),
-        payments: enteredPayments.map((p) => ({
-          paymentMethod: p.method,
-          amountForeign: Number(p.amount.toFixed(2)),
-          reference: orderNumber || undefined,
-        })),
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      notify(data.error ?? 'Split payment failed', 'error');
+    const clientTxId = `pos_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const salePayload = {
+      action: 'SALE',
+      clientTxId,
+      shiftId: openShift.id,
+      customerId: customerId || null,
+      sourceDocumentId: recalledQuoteId || null,
+      salesmanCode,
+      salesmanName: salesmanName.trim() || null,
+      currencyCode: posCurrency || session?.company.baseCurrencyCode || 'USD',
+      pricingMode: 'INCLUSIVE' as const,
+      overallDiscountPct,
+      tenderedForeign: Number(totalTenderedEntered.toFixed(2)),
+      notes: custDetails.name
+        ? `${custDetails.name}${orderNumber ? ` • Ref: ${orderNumber}` : ''}`
+        : orderNumber || null,
+      lines: cart.map((c) => ({
+        productId: c.productId,
+        qty: c.qty,
+        unitPriceForeign: c.price,
+        discountPct: c.discountPct,
+        taxRate: c.taxRate,
+      })),
+      payments: enteredPayments.map((p) => ({
+        paymentMethod: p.method,
+        amountForeign: Number(p.amount.toFixed(2)),
+        reference: orderNumber || undefined,
+      })),
+    };
+
+    const queueOfflineSale = () => {
+      const queuedTx: OfflinePosQueuedTx = {
+        clientTxId,
+        queuedAt: new Date().toISOString(),
+        receiptLabel: `OFFLINE-${clientTxId.slice(-6).toUpperCase()}`,
+        totalForeign: total,
+        currencyCode: salePayload.currencyCode,
+        payload: salePayload,
+      };
+      const nextQueue = [...offlineQueue, queuedTx];
+      setOfflineQueue(nextQueue);
+      try {
+        localStorage.setItem('sb263_pos_offline_queue', JSON.stringify(nextQueue));
+      } catch {}
+      notify(`Offline mode: queued ${queuedTx.receiptLabel} for auto-sync when connection returns.`, 'info');
+      setCart([]);
+      setRecalledQuoteId(null);
+      clearTenders();
+    };
+
+    if (!navigator.onLine) {
+      queueOfflineSale();
       return;
     }
-    notify(`Tax Invoice ${data.sale.receiptNumber} completed.`);
-    setLastReceipt(data.sale);
-    setCart([]);
-    setRecalledQuoteId(null);
-    clearTenders();
-    await loadPos();
-  }, [openShift, cart, enteredPayments, totalTenderedEntered, cartTotals.total, customerId, recalledQuoteId, salesmanCode, salesmanName, session, overallDiscountPct, custDetails.name, orderNumber, notify, loadPos]);
+
+    try {
+      const res = await fetch('/api/pos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(salePayload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        notify(data.error ?? 'Split payment failed', 'error');
+        return;
+      }
+      notify(`Tax Invoice ${data.sale.receiptNumber} completed.`);
+      setLastReceipt(data.sale);
+      setCart([]);
+      setRecalledQuoteId(null);
+      clearTenders();
+      await loadPos();
+    } catch {
+      queueOfflineSale();
+    }
+  }, [openShift, cart, enteredPayments, totalTenderedEntered, cartTotals.total, customerId, recalledQuoteId, salesmanCode, salesmanName, posCurrency, session, overallDiscountPct, custDetails.name, orderNumber, offlineQueue, notify, loadPos]);
 
   const processTender = useCallback(
     async (method: TenderMethod) => {
@@ -621,7 +844,7 @@ export default function PosPage() {
             customerId: customerId || null,
             salesmanCode,
             salesmanName: salesmanName.trim() || null,
-            currencyCode: session?.company.baseCurrencyCode ?? 'USD',
+            currencyCode: posCurrency || session?.company.baseCurrencyCode || 'USD',
             pricingMode: 'INCLUSIVE',
             overallDiscountPct,
             refundMethod: method,
@@ -665,46 +888,79 @@ export default function PosPage() {
         return;
       }
 
-      const res = await fetch('/api/pos', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'SALE',
-          shiftId: openShift.id,
-          customerId: customerId || null,
-          sourceDocumentId: recalledQuoteId || null,
-          salesmanCode,
-          salesmanName: salesmanName.trim() || null,
-          currencyCode: session?.company.baseCurrencyCode ?? 'USD',
-          pricingMode: 'INCLUSIVE',
-          overallDiscountPct,
-          tenderedForeign: Number(amountGiven.toFixed(2)),
-          notes: custDetails.name
-            ? `${custDetails.name}${orderNumber ? ` • Ref: ${orderNumber}` : ''}`
-            : orderNumber || null,
-          lines: cart.map((c) => ({
-            productId: c.productId,
-            qty: c.qty,
-            unitPriceForeign: c.price,
-            discountPct: c.discountPct,
-            taxRate: c.taxRate,
-          })),
-          payments: [{ paymentMethod: method, amountForeign: total, reference: orderNumber || undefined }],
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        notify(data.error ?? 'Checkout failed', 'error');
+      const clientTxId = `pos_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const salePayload = {
+        action: 'SALE',
+        clientTxId,
+        shiftId: openShift.id,
+        customerId: customerId || null,
+        sourceDocumentId: recalledQuoteId || null,
+        salesmanCode,
+        salesmanName: salesmanName.trim() || null,
+        currencyCode: posCurrency || session?.company.baseCurrencyCode || 'USD',
+        pricingMode: 'INCLUSIVE' as const,
+        overallDiscountPct,
+        tenderedForeign: Number(amountGiven.toFixed(2)),
+        notes: custDetails.name
+          ? `${custDetails.name}${orderNumber ? ` • Ref: ${orderNumber}` : ''}`
+          : orderNumber || null,
+        lines: cart.map((c) => ({
+          productId: c.productId,
+          qty: c.qty,
+          unitPriceForeign: c.price,
+          discountPct: c.discountPct,
+          taxRate: c.taxRate,
+        })),
+        payments: [{ paymentMethod: method, amountForeign: total, reference: orderNumber || undefined }],
+      };
+
+      const queueSingleOffline = () => {
+        const queuedTx: OfflinePosQueuedTx = {
+          clientTxId,
+          queuedAt: new Date().toISOString(),
+          receiptLabel: `OFFLINE-${clientTxId.slice(-6).toUpperCase()}`,
+          totalForeign: total,
+          currencyCode: salePayload.currencyCode,
+          payload: salePayload,
+        };
+        const nextQueue = [...offlineQueue, queuedTx];
+        setOfflineQueue(nextQueue);
+        try {
+          localStorage.setItem('sb263_pos_offline_queue', JSON.stringify(nextQueue));
+        } catch {}
+        notify(`Offline mode: queued ${queuedTx.receiptLabel} for auto-sync.`, 'info');
+        setCart([]);
+        setRecalledQuoteId(null);
+        clearTenders();
+      };
+
+      if (!navigator.onLine) {
+        queueSingleOffline();
         return;
       }
-      notify(`Tax Invoice ${data.sale.receiptNumber} completed (${method}).`);
-      setLastReceipt(data.sale);
-      setCart([]);
-      setRecalledQuoteId(null);
-      clearTenders();
-      await loadPos();
+
+      try {
+        const res = await fetch('/api/pos', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(salePayload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          notify(data.error ?? 'Checkout failed', 'error');
+          return;
+        }
+        notify(`Tax Invoice ${data.sale.receiptNumber} completed (${method}).`);
+        setLastReceipt(data.sale);
+        setCart([]);
+        setRecalledQuoteId(null);
+        clearTenders();
+        await loadPos();
+      } catch {
+        queueSingleOffline();
+      }
     },
-    [openShift, cart, mode, customerId, recalledQuoteId, cartTotals.total, enteredPayments.length, tenderAmounts, submitSplitSale, salesmanCode, salesmanName, session, overallDiscountPct, custDetails, orderNumber, notify, loadPos]
+    [openShift, cart, mode, customerId, recalledQuoteId, cartTotals.total, enteredPayments.length, tenderAmounts, submitSplitSale, salesmanCode, salesmanName, posCurrency, session, overallDiscountPct, custDetails, orderNumber, offlineQueue, notify, loadPos]
   );
 
   const handleSaveRestrictions = async () => {
@@ -750,16 +1006,25 @@ export default function PosPage() {
         void processTender('CASH');
       } else if (e.key === 'F3') {
         e.preventDefault();
-        void processTender('MOBILE_MONEY');
+        void processTender('ECOCASH');
       } else if (e.key === 'F4') {
         e.preventDefault();
         void processTender('CARD');
+      } else if (e.key === 'F6') {
+        e.preventDefault();
+        void processTender('ZIPIT');
       } else if (e.key === 'F7') {
         e.preventDefault();
         void processTender('BANK_TRANSFER');
+      } else if (e.key === 'F8') {
+        e.preventDefault();
+        void processTender('INNBUCKS');
       } else if (e.key === 'F9') {
         e.preventDefault();
         void processTender('CREDIT_ACCOUNT');
+      } else if (e.key === 'F10') {
+        e.preventDefault();
+        void processTender('ONEMONEY');
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -767,8 +1032,8 @@ export default function PosPage() {
   }, [mode, cart.length, processTender, savePosQuotation]);
 
   const handleOpenShift = async () => {
-    const branchId = session?.branches[0]?.id;
-    const warehouseId = session?.warehouses[0]?.id;
+    const branchId = shiftBranchId || session?.branches[0]?.id;
+    const warehouseId = shiftWarehouseId || session?.warehouses[0]?.id;
     if (!branchId || !warehouseId) return;
     const res = await fetch('/api/pos', {
       method: 'POST',
@@ -835,7 +1100,65 @@ export default function PosPage() {
     await loadPos();
   };
 
-  const baseCurr = session?.company.baseCurrencyCode ?? 'USD';
+  const handleVoidSale = async (saleId: string) => {
+    const reason = custDetails.reason || window.prompt('Enter reason for voiding this receipt:');
+    if (!reason || reason.trim().length < 3) return;
+    const res = await fetch('/api/pos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'VOID', originalSaleId: saleId, reason }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      notify(d.error ?? 'Void failed', 'error');
+      return;
+    }
+    notify(`Receipt voided & reversed in General Ledger and inventory.`);
+    await loadPos();
+  };
+
+  const handlePaidOut = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!openShift) return;
+    const res = await fetch('/api/pos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'CASH_PAID_OUT',
+        shiftId: openShift.id,
+        amountBase: Number(paidOutForm.amountBase),
+        reason: paidOutForm.reason,
+        kind: paidOutForm.kind,
+      }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      notify(d.error ?? 'Cash paid out failed', 'error');
+      return;
+    }
+    notify(`Recorded ${paidOutForm.kind === 'CASH_DROP' ? 'Cash Drop' : 'Cash Paid Out'}.`);
+    setPaidOutForm({ amountBase: '', reason: '', kind: 'PAID_OUT' });
+    setShowPaidOut(false);
+    await loadPos();
+  };
+
+  const handleApproveShift = async (shiftId: string) => {
+    const res = await fetch('/api/pos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'APPROVE_SHIFT', shiftId }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      notify(d.error ?? 'Approval failed', 'error');
+      return;
+    }
+    notify(`Shift ${d.shift.shiftNumber} cash-up approved.`);
+    await loadPos();
+  };
+
+  const baseCurr = posCurrency || session?.company.baseCurrencyCode || 'USD';
+  const companyBaseCurr = session?.company.baseCurrencyCode ?? 'USD';
 
   const tillTheme =
     mode === 'QUOTATION'
@@ -876,9 +1199,9 @@ export default function PosPage() {
 
   const tenderIcon = (m: TenderMethod) => {
     if (m === 'CASH') return <Banknote className="h-3.5 w-3.5" />;
-    if (m === 'MOBILE_MONEY') return <Smartphone className="h-3.5 w-3.5" />;
+    if (m === 'ECOCASH' || m === 'INNBUCKS' || m === 'ONEMONEY') return <Smartphone className="h-3.5 w-3.5" />;
     if (m === 'CARD') return <CreditCard className="h-3.5 w-3.5" />;
-    if (m === 'BANK_TRANSFER') return <Landmark className="h-3.5 w-3.5" />;
+    if (m === 'BANK_TRANSFER' || m === 'ZIPIT') return <Landmark className="h-3.5 w-3.5" />;
     return <UserCheck className="h-3.5 w-3.5" />;
   };
 
@@ -888,6 +1211,25 @@ export default function PosPage() {
       subtitle="Everyday POS Till • Shared Pastel Sequence (QT / INV / CN) with 263 Accounts"
       actions={
         <div className="flex flex-wrap items-center gap-2 no-print">
+          <span
+            className={`px-2 py-1 rounded text-[11px] font-bold ${
+              isOnline
+                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                : 'bg-red-600 text-white'
+            }`}
+          >
+            {isOnline ? 'Online' : 'Offline Mode'}
+          </span>
+          {offlineQueue.length > 0 && (
+            <button
+              type="button"
+              disabled={!isOnline || syncingOffline}
+              onClick={() => void syncOfflineTransactions()}
+              className="px-2.5 py-1 rounded bg-amber-500 text-white text-[11px] font-bold disabled:opacity-50"
+            >
+              {syncingOffline ? 'Syncing...' : `Sync ${offlineQueue.length} Queued`}
+            </button>
+          )}
           {canConfigureRestrictions && (
             <button
               type="button"
@@ -903,8 +1245,15 @@ export default function PosPage() {
           {openShift ? (
             <>
               <span className="px-2.5 py-1 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-xs font-semibold font-mono-num">
-                {openShift.shiftNumber} • Open
+                {openShift.shiftNumber} ({openShift.branch.name}) • Open
               </span>
+              <button
+                type="button"
+                onClick={() => setShowPaidOut((v) => !v)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              >
+                Paid Out
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -918,6 +1267,32 @@ export default function PosPage() {
             </>
           ) : (
             <>
+              {session && session.branches.length > 1 && (
+                <select
+                  value={shiftBranchId}
+                  onChange={(e) => setShiftBranchId(e.target.value)}
+                  className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
+                >
+                  {session.branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {session && session.warehouses.length > 1 && (
+                <select
+                  value={shiftWarehouseId}
+                  onChange={(e) => setShiftWarehouseId(e.target.value)}
+                  className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
+                >
+                  {session.warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.code}
+                    </option>
+                  ))}
+                </select>
+              )}
               <input
                 type="number"
                 value={openingFloat}
@@ -1114,6 +1489,45 @@ export default function PosPage() {
         </div>
       )}
 
+      {showPaidOut && openShift && (
+        <form
+          onSubmit={handlePaidOut}
+          className="mb-4 p-4 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3 text-xs no-print"
+        >
+          <div className="font-bold">Till Cash Paid Out / Bank Drop ({openShift.shiftNumber})</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={paidOutForm.kind}
+              onChange={(e) => setPaidOutForm({ ...paidOutForm, kind: e.target.value as 'PAID_OUT' | 'CASH_DROP' })}
+              className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+            >
+              <option value="PAID_OUT">Cash Paid Out (Petty Expense)</option>
+              <option value="CASH_DROP">Cash Safe / Bank Drop</option>
+            </select>
+            <input
+              type="number"
+              step="0.01"
+              required
+              placeholder="Amount"
+              value={paidOutForm.amountBase}
+              onChange={(e) => setPaidOutForm({ ...paidOutForm, amountBase: e.target.value })}
+              className="w-28 px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+            />
+            <input
+              required
+              placeholder="Reason / Voucher..."
+              value={paidOutForm.reason}
+              onChange={(e) => setPaidOutForm({ ...paidOutForm, reason: e.target.value })}
+              className="w-52 px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+            />
+            <button type="submit" className="px-3 py-1.5 rounded bg-[#0f172a] text-white font-semibold">
+              Post Paid Out
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Close Shift Banner */}
       {showCloseShift && openShift && (
         <div className="mb-4 p-4 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 flex flex-wrap items-center justify-between gap-4 text-xs no-print">
           <div>
@@ -1462,13 +1876,20 @@ export default function PosPage() {
                             <td className="p-2 text-right font-mono-num font-semibold">
                               {formatMoney(s.totalForeign, s.currencyCode)}
                             </td>
-                            <td className="p-2 text-right">
+                            <td className="p-2 text-right space-x-1.5">
                               <button
                                 type="button"
                                 onClick={() => void handleRefund(s.id)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-600 text-white text-[11px] font-semibold"
                               >
-                                <RotateCcw className="h-3 w-3" /> Refund Receipt
+                                <RotateCcw className="h-3 w-3" /> Refund
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleVoidSale(s.id)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 text-white text-[11px] font-semibold"
+                              >
+                                Void
                               </button>
                             </td>
                           </tr>
@@ -1510,8 +1931,39 @@ export default function PosPage() {
                     ))}
                   </select>
                 </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-black dark:text-slate-300">Currency</span>
+                  <select
+                    value={posCurrency}
+                    onChange={(e) => {
+                      const nextCurr = e.target.value;
+                      setPosCurrency(nextCurr);
+                      const nextRate =
+                        session?.currencies.find((c) => c.code === nextCurr)?.unitsPerBase ?? 1;
+                      setCart((prev) =>
+                        prev.map((item) => {
+                          const p = products.find((x) => x.id === item.productId);
+                          if (!p) return item;
+                          const baseP =
+                            selectedCustomer?.priceLevel === 'WHOLESALE' && (p.wholesalePrice ?? 0) > 0
+                              ? Number(p.wholesalePrice)
+                              : p.sellingPrice;
+                          return { ...item, price: Number((baseP * nextRate).toFixed(2)) };
+                        })
+                      );
+                    }}
+                    className="px-2 py-0.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded font-bold text-[11px]"
+                  >
+                    {session?.currencies.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <div className="text-center font-bold tracking-wide text-[10px] py-0.5 bg-slate-200/80 dark:bg-slate-800 rounded text-black dark:text-slate-200">
                   {custDetails.name || selectedCustomer?.name || tillTheme.labelTag}
+                  {selectedCustomer?.priceLevel === 'WHOLESALE' ? ' • WHOLESALE' : ''}
                 </div>
               </div>
 
@@ -1813,6 +2265,13 @@ export default function PosPage() {
                     </span>
                     <button
                       type="button"
+                      onClick={() => printThermalReceipt(lastReceipt)}
+                      className="text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-0.5 font-semibold"
+                    >
+                      <Receipt className="h-3 w-3" /> 80mm Slip
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         const docTypeMapped =
                           lastReceipt.saleType === 'REFUND' ? 'CREDIT_NOTE' : 'TAX_INVOICE';
@@ -1897,7 +2356,7 @@ export default function PosPage() {
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5">
                   {TENDER_BUTTONS.map((btn) => (
                     <div key={btn.method} className="flex flex-col gap-1">
                       <button
@@ -2016,8 +2475,10 @@ export default function PosPage() {
                     <th className="py-2">Status</th>
                     <th className="py-2 text-right">Sales</th>
                     <th className="py-2 text-right">Refunds</th>
+                    <th className="py-2 text-right">Paid Out</th>
                     <th className="py-2 text-right">Expected Cash</th>
                     <th className="py-2 text-right">Variance</th>
+                    <th className="py-2 text-right">Supervisor Sign-Off</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2026,11 +2487,29 @@ export default function PosPage() {
                       <td className="py-2 font-mono-num font-bold">{sh.shiftNumber}</td>
                       <td className="py-2">{sh.cashier.name}</td>
                       <td className="py-2">{sh.status}</td>
-                      <td className="py-2 text-right font-mono-num">{formatMoney(sh.totalSalesBase, baseCurr)}</td>
-                      <td className="py-2 text-right font-mono-num text-rose-600">{formatMoney(sh.totalRefundsBase, baseCurr)}</td>
-                      <td className="py-2 text-right font-mono-num">{formatMoney(sh.expectedCashBase, baseCurr)}</td>
+                      <td className="py-2 text-right font-mono-num">{formatMoney(sh.totalSalesBase, companyBaseCurr)}</td>
+                      <td className="py-2 text-right font-mono-num text-rose-600">{formatMoney(sh.totalRefundsBase, companyBaseCurr)}</td>
+                      <td className="py-2 text-right font-mono-num text-amber-600">{formatMoney(sh.cashPaidOutBase ?? 0, companyBaseCurr)}</td>
+                      <td className="py-2 text-right font-mono-num">{formatMoney(sh.expectedCashBase, companyBaseCurr)}</td>
                       <td className="py-2 text-right font-mono-num">
-                        {sh.cashVarianceBase !== null ? formatMoney(sh.cashVarianceBase, baseCurr) : '—'}
+                        {sh.cashVarianceBase !== null ? formatMoney(sh.cashVarianceBase, companyBaseCurr) : '—'}
+                      </td>
+                      <td className="py-2 text-right">
+                        {sh.supervisorApprovedByName ? (
+                          <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                            ✓ {sh.supervisorApprovedByName}
+                          </span>
+                        ) : sh.status === 'CLOSED' ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleApproveShift(sh.id)}
+                            className="px-2 py-1 rounded bg-blue-600 text-white text-[11px] font-semibold"
+                          >
+                            Approve Cash-Up
+                          </button>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
                       </td>
                     </tr>
                   ))}

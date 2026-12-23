@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { StockOperationType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { requireModuleAuth } from '@/lib/auth';
+import { checkRequiresApproval, createNotification } from '@/lib/security';
 import { nextDocumentNumber } from '@/lib/sequence';
 import { issueStock, receiveStock } from '@/lib/accounting/inventory';
 import { getSystemAccount, postJournalEntry } from '@/lib/accounting/ledger';
@@ -12,7 +13,7 @@ import { handleApiError } from '@/lib/api-utils';
 
 export async function GET(req: NextRequest) {
   try {
-    const ctx = await requireAuth();
+    const ctx = await requireModuleAuth('INVENTORY', 'VIEW');
     const productId = req.nextUrl.searchParams.get('productId');
 
     const [operations, movements] = await Promise.all([
@@ -89,8 +90,48 @@ const stockOpSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canAdjustStock');
-    const body = stockOpSchema.parse(await req.json());
+    const raw = await req.json();
+    const isTransfer = raw?.operationType === 'TRANSFER';
+    const ctx = await requireModuleAuth(
+      isTransfer ? 'STOCK_TRANSFERS' : 'STOCK_ADJUSTMENTS',
+      'POST'
+    );
+    const body = stockOpSchema.parse(raw);
+
+    if (!isTransfer) {
+      const estProducts = await prisma.product.findMany({
+        where: { id: { in: body.lines.map((l) => l.productId) }, companyId: ctx.company.id },
+        select: { id: true, buyingPrice: true },
+      });
+      const priceMap = new Map(estProducts.map((p) => [p.id, toNum(p.buyingPrice)]));
+      const estValue = body.lines.reduce(
+        (s, l) => s + Math.abs(l.qty) * (l.unitCostBase ?? priceMap.get(l.productId) ?? 0),
+        0
+      );
+      const approvalCheck = await checkRequiresApproval({
+        companyId: ctx.company.id,
+        actionType: 'STOCK_ADJUSTMENT',
+        amountBase: estValue,
+        userRole: ctx.role,
+      });
+      if (approvalCheck.required) {
+        const approval = await prisma.approvalRequest.create({
+          data: {
+            companyId: ctx.company.id,
+            module: 'STOCK_ADJUSTMENTS',
+            actionType: 'STOCK_ADJUSTMENT',
+            entityType: 'StockOperation',
+            reference: body.operationType,
+            amountBase: estValue,
+            summary: `${body.operationType} (~${ctx.company.baseCurrencyCode} ${estValue.toFixed(2)}): ${body.reason}`,
+            payloadJson: body as object,
+            requestedById: ctx.user.id,
+            requestedByName: ctx.user.name,
+          },
+        });
+        return NextResponse.json({ pendingApproval: true, approvalRequest: approval }, { status: 202 });
+      }
+    }
 
     if (body.operationType === 'TRANSFER' && (!body.toWarehouseId || body.toWarehouseId === body.fromWarehouseId)) {
       return NextResponse.json(
@@ -320,6 +361,17 @@ export async function POST(req: NextRequest) {
       );
 
       return createdOp;
+    });
+
+    await createNotification({
+      companyId: ctx.company.id,
+      category: 'STOCK_ADJUSTMENT',
+      severity: 'INFO',
+      title: `Stock ${op.operationType}: ${op.docNumber}`,
+      message: `${op.docNumber} executed by ${ctx.user.name} (${body.reason}).`,
+      entityType: 'StockOperation',
+      entityId: op.id,
+      dedupeKey: `STOCK_OP:${op.id}`,
     });
 
     return NextResponse.json({ operation: op }, { status: 201 });

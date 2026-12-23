@@ -2,13 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { PaymentMethod } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { requireModuleAuth } from '@/lib/auth';
+import { checkRequiresApproval, createNotification } from '@/lib/security';
 import { postSupplierPayment } from '@/lib/accounting/purchasing-posting';
 import { handleApiError } from '@/lib/api-utils';
 
 export async function GET() {
   try {
-    const ctx = await requireAuth();
+    const ctx = await requireModuleAuth('SUPPLIER_PAYMENTS', 'VIEW');
     const payments = await prisma.supplierPayment.findMany({
       where: { companyId: ctx.company.id },
       include: {
@@ -59,8 +60,41 @@ const paymentSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canPostJournals');
+    const ctx = await requireModuleAuth('SUPPLIER_PAYMENTS', 'POST');
     const body = paymentSchema.parse(await req.json());
+
+    const check = await checkRequiresApproval({
+      companyId: ctx.company.id,
+      actionType: 'SUPPLIER_PAYMENT',
+      amountBase: body.amountForeign,
+      userRole: ctx.role,
+    });
+    if (check.required) {
+      const approval = await prisma.approvalRequest.create({
+        data: {
+          companyId: ctx.company.id,
+          module: 'SUPPLIER_PAYMENTS',
+          actionType: 'SUPPLIER_PAYMENT',
+          entityType: 'SupplierPayment',
+          reference: body.reference ?? 'SUPPLIER_PAYMENT',
+          amountBase: body.amountForeign,
+          summary: `Supplier payment (${body.currencyCode} ${body.amountForeign.toFixed(2)}) awaiting approval`,
+          payloadJson: { ...body, userName: ctx.user.name } as object,
+          requestedById: ctx.user.id,
+          requestedByName: ctx.user.name,
+        },
+      });
+      await createNotification({
+        companyId: ctx.company.id,
+        category: 'UNAPPROVED_TX',
+        severity: 'WARN',
+        title: 'Supplier Payment Pending Approval',
+        message: `${ctx.user.name} submitted supplier payment of ${body.currencyCode} ${body.amountForeign.toFixed(2)} for approval.`,
+        entityType: 'ApprovalRequest',
+        entityId: approval.id,
+      });
+      return NextResponse.json({ pendingApproval: true, approvalRequest: approval }, { status: 202 });
+    }
 
     const payment = await prisma.$transaction((tx) =>
       postSupplierPayment(tx, {

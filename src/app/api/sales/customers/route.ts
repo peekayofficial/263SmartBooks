@@ -1,13 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { hasModulePermission, requireModuleAuth } from '@/lib/auth';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
 
 export async function GET(req: NextRequest) {
   try {
-    const ctx = await requireAuth();
+    const ctx = await requireModuleAuth('CUSTOMER_ACCOUNTS', 'VIEW', { allowReadOnlyLookup: true });
+    const canRead =
+      hasModulePermission(ctx, 'CUSTOMER_ACCOUNTS', 'VIEW') ||
+      hasModulePermission(ctx, 'POS', 'VIEW') ||
+      hasModulePermission(ctx, 'QUOTATIONS', 'VIEW') ||
+      hasModulePermission(ctx, 'TAX_INVOICES', 'VIEW') ||
+      hasModulePermission(ctx, 'RECEIPTS', 'VIEW');
+    if (!canRead) {
+      return NextResponse.json({ error: 'Access denied: Customer Accounts.' }, { status: 403 });
+    }
     const customerId = req.nextUrl.searchParams.get('id');
 
     if (customerId) {
@@ -107,6 +116,7 @@ const customerSchema = z.object({
   taxNumber: z.string().optional().nullable(),
   vatNumber: z.string().optional().nullable(),
   categoryName: z.string().optional().nullable(),
+  priceLevel: z.enum(['RETAIL', 'WHOLESALE']).default('RETAIL'),
   currencyCode: z.string().default('USD'),
   creditLimit: z.number().min(0).default(0),
   paymentTermsDays: z.number().int().min(0).default(30),
@@ -115,7 +125,7 @@ const customerSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canCreateInvoice');
+    const ctx = await requireModuleAuth('CUSTOMER_ACCOUNTS', 'CREATE');
     const body = customerSchema.parse(await req.json());
 
     const customer = await prisma.customer.create({
@@ -132,6 +142,7 @@ export async function POST(req: NextRequest) {
         taxNumber: body.taxNumber ?? null,
         vatNumber: body.vatNumber ?? null,
         categoryName: body.categoryName ?? null,
+        priceLevel: body.priceLevel,
         currencyCode: body.currencyCode,
         creditLimit: body.creditLimit,
         paymentTermsDays: body.paymentTermsDays,
@@ -158,7 +169,7 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canEditInvoice');
+    const ctx = await requireModuleAuth('CUSTOMER_ACCOUNTS', 'EDIT');
     const body = (await req.json()) as { id: string } & Partial<z.infer<typeof customerSchema>> & {
       isActive?: boolean;
     };
@@ -175,6 +186,7 @@ export async function PATCH(req: NextRequest) {
         taxNumber: body.taxNumber,
         vatNumber: body.vatNumber,
         categoryName: body.categoryName,
+        priceLevel: body.priceLevel,
         currencyCode: body.currencyCode,
         creditLimit: body.creditLimit,
         paymentTermsDays: body.paymentTermsDays,

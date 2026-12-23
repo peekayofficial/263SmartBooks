@@ -1,0 +1,1139 @@
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+import { prisma } from '@/lib/prisma';
+import { issueStock } from '@/lib/accounting/inventory';
+import { postJournalEntry } from '@/lib/accounting/ledger';
+import { toNum } from '@/lib/money';
+
+const hoisted = vi.hoisted(() => ({
+  cookieJar: new Map<string, string>(),
+}));
+
+vi.mock('next/headers', () => ({
+  cookies: async () => ({
+    get: (name: string) => {
+      const value = hoisted.cookieJar.get(name);
+      return value !== undefined ? { name, value } : undefined;
+    },
+    set: (name: string, value: string) => {
+      hoisted.cookieJar.set(name, value);
+    },
+    delete: (name: string) => {
+      hoisted.cookieJar.delete(name);
+    },
+  }),
+  headers: async () => new Headers({ 'x-forwarded-for': '127.0.0.1', 'user-agent': 'Vitest-Audit/1.0' }),
+}));
+
+import { POST as registerPost } from '@/app/api/auth/register/route';
+import { POST as loginPost } from '@/app/api/auth/login/route';
+import { POST as accountsPost, PATCH as accountsPatch, DELETE as accountsDelete } from '@/app/api/accounting/accounts/route';
+import { POST as journalsPost } from '@/app/api/accounting/journals/route';
+import { PATCH as periodsPatch } from '@/app/api/accounting/periods/route';
+import { POST as bankingPost } from '@/app/api/accounting/banking/route';
+import { POST as customersPost } from '@/app/api/sales/customers/route';
+import { POST as suppliersPost } from '@/app/api/purchasing/suppliers/route';
+import { GET as productsGet, POST as productsPost } from '@/app/api/inventory/products/route';
+import { POST as inventoryOpsPost } from '@/app/api/inventory/operations/route';
+import { POST as purchaseDocsPost } from '@/app/api/purchasing/documents/route';
+import { POST as supplierPayPost } from '@/app/api/purchasing/payments/route';
+import { POST as salesDocsPost, PATCH as salesDocsPatch, DELETE as salesDocsDelete } from '@/app/api/sales/documents/route';
+import { POST as receiptsPost } from '@/app/api/sales/receipts/route';
+import { POST as expensesPost } from '@/app/api/expenses/route';
+import { GET as financialsGet } from '@/app/api/reports/financials/route';
+import { GET as opsReportsGet } from '@/app/api/reports/operations/route';
+import { GET as salesReportsGet } from '@/app/api/reports/sales/route';
+import { POST as posPost } from '@/app/api/pos/route';
+import { POST as usersPost } from '@/app/api/users/route';
+import { GET as notificationsGet, PATCH as notificationsPatch, PUT as notificationsPut } from '@/app/api/notifications/route';
+import { GET as backupsGet, POST as backupsPost } from '@/app/api/security/backups/route';
+import { GET as dashboardGet } from '@/app/api/dashboard/route';
+import { GET as integrationsGet, POST as integrationsPost } from '@/app/api/integrations/pos/route';
+
+function makeReq(path: string, method = 'GET', body?: unknown): NextRequest {
+  return new NextRequest(`http://localhost:3000${path}`, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+}
+
+async function loginAs(identifier: string, password: string, companyId?: string) {
+  const res = await loginPost(makeReq('/api/auth/login', 'POST', { identifier, password, companyId }));
+  const data = await res.json();
+  return { status: res.status, data };
+}
+
+describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', () => {
+  const suffix = Date.now().toString(36).slice(-6);
+  const ownerUsername = `auditowner_${suffix}`;
+  const ownerEmail = `auditowner_${suffix}@263test.co.zw`;
+  const ownerPassword = 'Audit@Password2026!';
+
+  const cashierUsername = `auditcashier_${suffix}`;
+  const cashierPassword = 'Cashier@Password2026!';
+
+  const auditorUsername = `auditauditor_${suffix}`;
+  const auditorPassword = 'Auditor@Password2026!';
+
+  const companyBUsername = `auditcompb_${suffix}`;
+  const companyBPassword = 'CompB@Password2026!';
+
+  let companyId = '';
+  let companyBId = '';
+  let branchId = '';
+  let warehouseId = '';
+  let bankAccountId = '';
+  let bankGlId = '';
+  let capitalGlId = '';
+  let expenseGlId = '';
+  let debtorsControlGlId = '';
+  let customGlId = '';
+  let fyPeriodId = '';
+
+  let customerId = '';
+  let supplierId = '';
+  let fifoProductId = '';
+  let wacProductId = '';
+  let purchaseInvId = '';
+  let quotationId = '';
+  let taxInvoiceId = '';
+  let openShiftId = '';
+  let posSaleId = '';
+  let posOfflineTxId = '';
+
+  const createdCompanyIds: string[] = [];
+  const createdUserIds: string[] = [];
+
+  beforeAll(async () => {
+    hoisted.cookieJar.clear();
+    const res = await registerPost(
+      makeReq('/api/auth/register', 'POST', {
+        companyName: `Audit Corp A ${suffix}`,
+        fullName: 'Audit Owner A',
+        username: ownerUsername,
+        email: ownerEmail,
+        password: ownerPassword,
+        baseCurrencyCode: 'USD',
+      })
+    );
+    const body = await res.json();
+    if (body?.companyId) createdCompanyIds.push(body.companyId);
+    if (body?.user?.id) createdUserIds.push(body.user.id);
+    expect(res.status).toBe(201);
+    companyId = body.companyId;
+
+    const [branch, wh, bank, period, accts] = await Promise.all([
+      prisma.branch.findFirstOrThrow({ where: { companyId } }),
+      prisma.warehouse.findFirstOrThrow({ where: { companyId } }),
+      prisma.bankAccount.findFirstOrThrow({ where: { companyId } }),
+      prisma.fiscalPeriod.findFirstOrThrow({ where: { companyId } }),
+      prisma.account.findMany({ where: { companyId } }),
+    ]);
+    branchId = branch.id;
+    warehouseId = wh.id;
+    bankAccountId = bank.id;
+    fyPeriodId = period.id;
+
+    bankGlId = accts.find((a) => a.code === '1010')!.id;
+    debtorsControlGlId = accts.find((a) => a.code === '1100')!.id;
+    capitalGlId = accts.find((a) => a.code === '3000')!.id;
+    expenseGlId = accts.find((a) => a.code === '6000')!.id;
+
+    // Seed missing DocumentSequence for EXPENSE + Receipt/POS prefixes if absent
+    await prisma.documentSequence.createMany({
+      data: [
+        { companyId, docType: 'EXPENSE', prefix: 'EXP', nextNumber: 1, padding: 5 },
+        { companyId, docType: 'POS_RECEIPT', prefix: 'POS', nextNumber: 1, padding: 5 },
+        { companyId, docType: 'SUPPLIER_PAYMENT', prefix: 'PAY', nextNumber: 1, padding: 5 },
+      ],
+      skipDuplicates: true,
+    });
+  });
+
+  async function deleteCompaniesSafely(cids: string[]) {
+    for (const cid of cids) {
+      await prisma.journalLine.deleteMany({ where: { journalEntry: { companyId: cid } } }).catch(() => {});
+      await prisma.journalEntry.deleteMany({ where: { companyId: cid } }).catch(() => {});
+      await prisma.stockMovement.deleteMany({ where: { companyId: cid } }).catch(() => {});
+      await prisma.stockOperationLine.deleteMany({ where: { stockOperation: { companyId: cid } } }).catch(() => {});
+      await prisma.stockOperation.deleteMany({ where: { companyId: cid } }).catch(() => {});
+      await prisma.posPayment.deleteMany({ where: { posSale: { companyId: cid } } }).catch(() => {});
+      await prisma.posSaleLine.deleteMany({ where: { posSale: { companyId: cid } } }).catch(() => {});
+      await prisma.posSale.updateMany({ where: { companyId: cid }, data: { originalSaleId: null } }).catch(() => {});
+      await prisma.posSale.deleteMany({ where: { companyId: cid } }).catch(() => {});
+      await prisma.posShift.deleteMany({ where: { companyId: cid } }).catch(() => {});
+      await prisma.customerPaymentAllocation.deleteMany({ where: { customerPayment: { companyId: cid } } }).catch(() => {});
+      await prisma.customerPayment.deleteMany({ where: { companyId: cid } }).catch(() => {});
+      await prisma.supplierPaymentAllocation.deleteMany({ where: { supplierPayment: { companyId: cid } } }).catch(() => {});
+      await prisma.supplierPayment.deleteMany({ where: { companyId: cid } }).catch(() => {});
+      await prisma.salesDocument.updateMany({ where: { companyId: cid }, data: { sourceDocumentId: null } }).catch(() => {});
+      await prisma.salesDocument.deleteMany({ where: { companyId: cid } }).catch(() => {});
+      await prisma.purchaseDocument.updateMany({ where: { companyId: cid }, data: { sourceDocumentId: null } }).catch(() => {});
+      await prisma.purchaseDocument.deleteMany({ where: { companyId: cid } }).catch(() => {});
+      await prisma.expense.deleteMany({ where: { companyId: cid } }).catch(() => {});
+      await prisma.bankStatementLine.deleteMany({ where: { bankAccount: { companyId: cid } } }).catch(() => {});
+      await prisma.bankAccount.deleteMany({ where: { companyId: cid } }).catch(() => {});
+      await prisma.company.delete({ where: { id: cid } }).catch(() => {});
+    }
+  }
+
+  afterAll(async () => {
+    const leftovers = await prisma.company.findMany({
+      where: { name: { startsWith: 'Audit Corp ' } },
+      select: { id: true },
+    });
+    const allCids = Array.from(new Set([...createdCompanyIds, ...leftovers.map((c) => c.id)]));
+    await deleteCompaniesSafely(allCids);
+    for (const uid of createdUserIds) {
+      await prisma.user.delete({ where: { id: uid } }).catch(() => {});
+    }
+    await prisma.user.deleteMany({ where: { username: { startsWith: 'audit' } } }).catch(() => {});
+  }, 30000);
+
+  it('Accounts Step 1-3: Creates/edits GL accounts, protects control accounts, posts Opening Balances, and rejects unbalanced journals', async () => {
+    // 1. Create custom expense GL account
+    const createRes = await accountsPost(
+      makeReq('/api/accounting/accounts', 'POST', {
+        code: '6250',
+        name: 'Audit Legal Fees',
+        type: 'EXPENSE',
+        subType: 'Administrative',
+      })
+    );
+    expect(createRes.status).toBe(201);
+    const created = await createRes.json();
+    customGlId = created.account.id;
+
+    // Edit custom account name
+    const patchRes = await accountsPatch(
+      makeReq('/api/accounting/accounts', 'PATCH', {
+        id: customGlId,
+        name: 'Legal & Compliance Fees',
+      })
+    );
+    expect(patchRes.status).toBe(200);
+    expect((await patchRes.json()).account.name).toBe('Legal & Compliance Fees');
+
+    // Control account deletion must be forbidden (403)
+    const delCtrl = await accountsDelete(
+      makeReq(`/api/accounting/accounts?id=${debtorsControlGlId}`, 'DELETE')
+    );
+    expect(delCtrl.status).toBe(403);
+
+    // 2. Reject unbalanced journal entry
+    const unbalRes = await journalsPost(
+      makeReq('/api/accounting/journals', 'POST', {
+        action: 'POST',
+        entryDate: '2026-12-10',
+        description: 'Unbalanced Attempt',
+        currencyCode: 'USD',
+        lines: [
+          { accountId: bankGlId, debitForeign: 500, creditForeign: 0 },
+          { accountId: capitalGlId, debitForeign: 0, creditForeign: 400 },
+        ],
+      })
+    );
+    expect(unbalRes.status).toBe(400);
+
+    // 3. Post Opening Balances: DR Operating Bank 10,000 / CR Owner Capital 10,000
+    const obRes = await journalsPost(
+      makeReq('/api/accounting/journals', 'POST', {
+        action: 'POST',
+        entryDate: '2026-12-01',
+        reference: 'OB-2026',
+        description: 'Opening Capital Injection',
+        sourceType: 'OPENING_BALANCE',
+        currencyCode: 'USD',
+        lines: [
+          { accountId: bankGlId, description: 'Bank opening float', debitForeign: 10000, creditForeign: 0 },
+          { accountId: capitalGlId, description: 'Owner equity', debitForeign: 0, creditForeign: 10000 },
+        ],
+      })
+    );
+    expect(obRes.status).toBe(201);
+  });
+
+  it('Accounts Step 4-8: Customers, Suppliers, FIFO/WAC Stock, PO->Supplier Invoice->Pay, Quotation->Invoice->Receipt', async () => {
+    // 4. Create Customer (WHOLESALE) & Supplier
+    const cRes = await customersPost(
+      makeReq('/api/sales/customers', 'POST', {
+        code: 'CUSTA1',
+        name: 'Harare Wholesale Buyer (Pvt) Ltd',
+        currencyCode: 'USD',
+        creditLimit: 5000,
+        paymentTermsDays: 30,
+        priceLevel: 'WHOLESALE',
+      })
+    );
+    expect(cRes.status).toBe(201);
+    customerId = (await cRes.json()).customer.id;
+
+    const sRes = await suppliersPost(
+      makeReq('/api/purchasing/suppliers', 'POST', {
+        code: 'SUPA1',
+        name: 'Zim Solar Wholesale Distributors',
+        currencyCode: 'USD',
+        paymentTermsDays: 30,
+      })
+    );
+    expect(sRes.status).toBe(201);
+    supplierId = (await sRes.json()).supplier.id;
+
+    // 5. Create FIFO & WAC products + Opening Stock Adjustment
+    const p1Res = await productsPost(
+      makeReq('/api/inventory/products', 'POST', {
+        code: 'PNL-FIFO',
+        barcode: '6001112223331',
+        name: '550W Solar Panel (FIFO)',
+        subcategory: 'Solar Panels',
+        buyingPrice: 50,
+        sellingPrice: 115,
+        wholesalePrice: 92,
+        retailPrice: 115,
+        minStockLevel: 5,
+        costingMethod: 'FIFO',
+      })
+    );
+    expect(p1Res.status).toBe(201);
+    fifoProductId = (await p1Res.json()).product.id;
+
+    const p2Res = await productsPost(
+      makeReq('/api/inventory/products', 'POST', {
+        code: 'INV-WAC',
+        barcode: '6001112223332',
+        name: '5kVA Hybrid Inverter (WAC)',
+        subcategory: 'Inverters',
+        buyingPrice: 200,
+        sellingPrice: 345,
+        wholesalePrice: 300,
+        retailPrice: 345,
+        minStockLevel: 2,
+        costingMethod: 'WEIGHTED_AVERAGE',
+      })
+    );
+    expect(p2Res.status).toBe(201);
+    wacProductId = (await p2Res.json()).product.id;
+
+    // Opening Stock Adjustments (+20 FIFO @ $50, +10 WAC @ $200)
+    const adj1 = await inventoryOpsPost(
+      makeReq('/api/inventory/operations', 'POST', {
+        operationType: 'ADJUSTMENT',
+        opDate: '2026-12-02',
+        fromWarehouseId: warehouseId,
+        reason: 'Opening stock count FIFO',
+        lines: [{ productId: fifoProductId, qty: 20, unitCostBase: 50 }],
+      })
+    );
+    expect([200, 201]).toContain(adj1.status);
+
+    const adj2 = await inventoryOpsPost(
+      makeReq('/api/inventory/operations', 'POST', {
+        operationType: 'ADJUSTMENT',
+        opDate: '2026-12-02',
+        fromWarehouseId: warehouseId,
+        reason: 'Opening stock count WAC',
+        lines: [{ productId: wacProductId, qty: 10, unitCostBase: 200 }],
+      })
+    );
+    expect([200, 201]).toContain(adj2.status);
+
+    // 6. Purchasing Flow: PO -> Convert to Supplier Invoice -> Supplier Payment
+    const poRes = await purchaseDocsPost(
+      makeReq('/api/purchasing/documents', 'POST', {
+        docType: 'PURCHASE_ORDER',
+        docDate: '2026-12-05',
+        branchId,
+        warehouseId,
+        supplierId,
+        currencyCode: 'USD',
+        pricingMode: 'EXCLUSIVE',
+        postImmediately: true,
+        lines: [
+          {
+            productId: fifoProductId,
+            itemCode: 'PNL-FIFO',
+            description: '550W Solar Panel (FIFO)',
+            qtyOrdered: 10,
+            unitCostForeign: 60,
+            taxRate: 15,
+          },
+        ],
+      })
+    );
+    expect(poRes.status).toBe(201);
+    const poId = (await poRes.json()).document.id;
+
+    const pinvRes = await purchaseDocsPost(
+      makeReq('/api/purchasing/documents', 'POST', {
+        action: 'CONVERT',
+        sourceDocumentId: poId,
+        targetDocType: 'SUPPLIER_INVOICE',
+      })
+    );
+    expect(pinvRes.status).toBe(201);
+    const pinvBody = await pinvRes.json();
+    purchaseInvId = pinvBody.document.id;
+    expect(Number(pinvBody.document.totalForeign)).toBeCloseTo(690, 2); // 600 + 90 VAT
+
+    // Pay supplier in full ($690)
+    const paySupRes = await supplierPayPost(
+      makeReq('/api/purchasing/payments', 'POST', {
+        supplierId,
+        paymentDate: '2026-12-06',
+        bankAccountId,
+        paymentMethod: 'BANK_TRANSFER',
+        currencyCode: 'USD',
+        amountForeign: 690,
+        reference: 'EFT-SUP-01',
+        allocations: [{ purchaseDocumentId: purchaseInvId, amountForeign: 690 }],
+      })
+    );
+    expect(paySupRes.status).toBe(201);
+
+    // Verify FIFO stock increased from 20 -> 30
+    const slAfterBuy = await prisma.stockLevel.findUniqueOrThrow({
+      where: { productId_warehouseId: { productId: fifoProductId, warehouseId } },
+    });
+    expect(toNum(slAfterBuy.onHand)).toBe(30);
+
+    // 7. Sales Flow: Quotation -> Convert to Tax Invoice -> Receipt
+    const qtRes = await salesDocsPost(
+      makeReq('/api/sales/documents', 'POST', {
+        docType: 'QUOTATION',
+        docDate: '2026-12-08',
+        branchId,
+        warehouseId,
+        customerId,
+        currencyCode: 'USD',
+        pricingMode: 'EXCLUSIVE',
+        postImmediately: true,
+        lines: [
+          {
+            productId: fifoProductId,
+            itemCode: 'PNL-FIFO',
+            description: '550W Solar Panel (FIFO)',
+            qty: 5,
+            unitPriceForeign: 100,
+            taxRate: 15,
+          },
+        ],
+      })
+    );
+    expect(qtRes.status).toBe(201);
+    quotationId = (await qtRes.json()).document.id;
+
+    // Convert quotation -> Tax Invoice ($500 + $75 VAT = $575)
+    const invRes = await salesDocsPost(
+      makeReq('/api/sales/documents', 'POST', {
+        action: 'CONVERT',
+        sourceDocumentId: quotationId,
+        targetDocType: 'TAX_INVOICE',
+      })
+    );
+    expect(invRes.status).toBe(201);
+    const invBody = await invRes.json();
+    taxInvoiceId = invBody.document.id;
+    expect(Number(invBody.document.totalForeign)).toBeCloseTo(575, 2);
+
+    // Posted invoice immutability: PATCH and DELETE must return 403!
+    const editPosted = await salesDocsPatch(
+      makeReq('/api/sales/documents', 'PATCH', { id: taxInvoiceId, notes: 'Tamper' })
+    );
+    expect(editPosted.status).toBe(403);
+    const delPosted = await salesDocsDelete(
+      makeReq(`/api/sales/documents?id=${taxInvoiceId}`, 'DELETE')
+    );
+    expect(delPosted.status).toBe(403);
+
+    // Receive Customer Payment ($575)
+    const recRes = await receiptsPost(
+      makeReq('/api/sales/receipts', 'POST', {
+        customerId,
+        paymentDate: '2026-12-09',
+        bankAccountId,
+        paymentMethod: 'BANK_TRANSFER',
+        currencyCode: 'USD',
+        amountForeign: 575,
+        reference: 'REC-CUST-01',
+        allocations: [{ salesDocumentId: taxInvoiceId, amountForeign: 575 }],
+      })
+    );
+    expect(recRes.status).toBe(201);
+
+    const paidDoc = await prisma.salesDocument.findUniqueOrThrow({ where: { id: taxInvoiceId } });
+    expect(paidDoc.status).toBe('PAID');
+    expect(toNum(paidDoc.balanceForeign)).toBe(0);
+  });
+
+  it('Accounts Step 9-20: Expense, Journal Reversal, Credit Note, Bank Recon, Balanced Financials & VAT Report', async () => {
+    // 9. Operating Expense ($100 + 15% VAT = $115)
+    const expRes = await expensesPost(
+      makeReq('/api/expenses', 'POST', {
+        expenseDate: '2026-12-10',
+        branchId,
+        accountId: customGlId,
+        bankAccountId,
+        payee: 'Zim Legal Services',
+        description: 'Company tax return filing',
+        currencyCode: 'USD',
+        subtotal: 100,
+        taxRate: 15,
+        paymentMethod: 'BANK_TRANSFER',
+        reference: 'EXP-01',
+      })
+    );
+    expect(expRes.status).toBe(201);
+
+    // Once customGlId has journal history, deleting it must fail (409)
+    const delUsedGl = await accountsDelete(
+      makeReq(`/api/accounting/accounts?id=${customGlId}`, 'DELETE')
+    );
+    expect(delUsedGl.status).toBe(409);
+
+    // 10. Manual Journal + Reversal
+    const jnlRes = await journalsPost(
+      makeReq('/api/accounting/journals', 'POST', {
+        action: 'POST',
+        entryDate: '2026-12-11',
+        reference: 'JNL-ACCRUAL',
+        description: 'Accrued courier fee',
+        currencyCode: 'USD',
+        lines: [
+          { accountId: expenseGlId, debitForeign: 200, creditForeign: 0 },
+          { accountId: bankGlId, debitForeign: 0, creditForeign: 200 },
+        ],
+      })
+    );
+    expect(jnlRes.status).toBe(201);
+    const jnlId = (await jnlRes.json()).entry.id;
+
+    const revRes = await journalsPost(
+      makeReq('/api/accounting/journals', 'POST', {
+        action: 'REVERSE',
+        journalEntryId: jnlId,
+        reason: 'Entered in error',
+      })
+    );
+    expect([200, 201]).toContain(revRes.status);
+
+    // 11. Partial Credit Note (return 1 FIFO panel, restockItems = true)
+    const cnRes = await salesDocsPost(
+      makeReq('/api/sales/documents', 'POST', {
+        docType: 'CREDIT_NOTE',
+        docDate: '2026-12-12',
+        branchId,
+        warehouseId,
+        customerId,
+        sourceDocumentId: taxInvoiceId,
+        reason: 'Damaged outer carton returned',
+        restockItems: true,
+        currencyCode: 'USD',
+        pricingMode: 'EXCLUSIVE',
+        postImmediately: true,
+        lines: [
+          {
+            productId: fifoProductId,
+            itemCode: 'PNL-FIFO',
+            description: '550W Solar Panel (FIFO)',
+            qty: 1,
+            unitPriceForeign: 100,
+            taxRate: 15,
+          },
+        ],
+      })
+    );
+    expect(cnRes.status).toBe(201);
+
+    // Verify FIFO stock moved: 30 - 5 (invoice) + 1 (credit note) = 26
+    const slNow = await prisma.stockLevel.findUniqueOrThrow({
+      where: { productId_warehouseId: { productId: fifoProductId, warehouseId } },
+    });
+    expect(toNum(slNow.onHand)).toBe(26);
+
+    // 12. Bank Reconciliation
+    const stmtAdd = await bankingPost(
+      makeReq('/api/accounting/banking', 'POST', {
+        action: 'ADD_STATEMENT_LINE',
+        bankAccountId,
+        txDate: '2026-12-09',
+        description: 'EFT Customer Payment REC-CUST-01',
+        reference: 'REC-CUST-01',
+        amount: 575,
+      })
+    );
+    expect(stmtAdd.status).toBe(201);
+    const stmtLineId = (await stmtAdd.json()).statementLine.id;
+
+    const reconRes = await bankingPost(
+      makeReq('/api/accounting/banking', 'POST', {
+        action: 'RECONCILE',
+        statementLineId: stmtLineId,
+      })
+    );
+    expect(reconRes.status).toBe(200);
+    expect((await reconRes.json()).statementLine.isReconciled).toBe(true);
+
+    // 13. Financial Reports & Accounting Equation Check (Assets = Liabilities + Equity)
+    const finRes = await financialsGet(makeReq('/api/reports/financials?from=2026-01-01&to=2026-12-31'));
+    expect(finRes.status).toBe(200);
+    const fin = await finRes.json();
+
+    expect(
+      Math.abs(fin.trialBalance.totals.debit - fin.trialBalance.totals.credit)
+    ).toBeLessThan(0.02);
+    expect(fin.trialBalance.totals.debit).toBeGreaterThan(0);
+
+    expect(
+      Math.abs(fin.balanceSheet.totalAssets - fin.balanceSheet.totalLiabilitiesAndEquity)
+    ).toBeLessThan(0.02);
+
+    // Output VAT = 75 (invoice) - 15 (credit note) = 60
+    expect(fin.vatReport.vatOutputTotal).toBeCloseTo(60, 2);
+    // Input VAT = 90 (supplier invoice) + 15 (expense) = 105
+    expect(fin.vatReport.vatInputTotal).toBeCloseTo(105, 2);
+    expect(fin.vatReport.netVatPayable).toBeCloseTo(-45, 2);
+
+    // Verify new operational reports (creditor-ageing, debtor-ageing, purchase-journal, stock-valuation)
+    for (const rpt of ['creditor-ageing', 'debtor-ageing', 'purchase-journal', 'purchases-by-supplier', 'stock-valuation']) {
+      const rRes = await opsReportsGet(
+        makeReq(`/api/reports/operations?report=${rpt}&from=2026-01-01&to=2026-12-31`)
+      );
+      expect(rRes.status).toBe(200);
+    }
+  });
+
+  it('263 POS End-to-End: Cashier permissions, Salesman restrictions, Split Tenders, Offline Idempotency, Concurrency Lock, Void, Refund & Shift SoD', async () => {
+    // 1. Weak password must be rejected
+    const weakRes = await usersPost(
+      makeReq('/api/users', 'POST', {
+        username: cashierUsername,
+        email: `${cashierUsername}@263test.co.zw`,
+        name: 'Audit Cashier',
+        password: 'weak',
+        role: 'CASHIER',
+      })
+    );
+    expect(weakRes.status).toBe(400);
+
+    // Create Cashier + Auditor
+    const cashUserRes = await usersPost(
+      makeReq('/api/users', 'POST', {
+        username: cashierUsername,
+        email: `${cashierUsername}@263test.co.zw`,
+        name: 'Audit Cashier',
+        password: cashierPassword,
+        role: 'CASHIER',
+        salesCode: 'SALES1',
+      })
+    );
+    expect(cashUserRes.status).toBe(201);
+    createdUserIds.push((await cashUserRes.json()).user.id);
+
+    const audUserRes = await usersPost(
+      makeReq('/api/users', 'POST', {
+        username: auditorUsername,
+        email: `${auditorUsername}@263test.co.zw`,
+        name: 'Audit Auditor',
+        password: auditorPassword,
+        role: 'AUDITOR',
+      })
+    );
+    expect(audUserRes.status).toBe(201);
+    createdUserIds.push((await audUserRes.json()).user.id);
+
+    // Restrict wacProductId from SALES1 via manager
+    const restRes = await posPost(
+      makeReq('/api/pos', 'POST', {
+        action: 'SAVE_SALESMAN_SETTINGS',
+        salesmanSettings: {
+          SALES1: {
+            name: 'Cashier One',
+            restrictedProductIds: [wacProductId],
+          },
+        },
+      })
+    );
+    expect(restRes.status).toBe(200);
+
+    // 2. Switch to Cashier session
+    const loginCashier = await loginAs(cashierUsername, cashierPassword);
+    expect(loginCashier.status).toBe(200);
+
+    // Cashier must be blocked from Inventory cost price visibility & Accounting journals
+    const cashJnlTry = await journalsPost(
+      makeReq('/api/accounting/journals', 'POST', {
+        action: 'POST',
+        entryDate: '2026-12-15',
+        description: 'Unauthorized cashier journal',
+        currencyCode: 'USD',
+        lines: [
+          { accountId: bankGlId, debitForeign: 10, creditForeign: 0 },
+          { accountId: capitalGlId, debitForeign: 0, creditForeign: 10 },
+        ],
+      })
+    );
+    expect(cashJnlTry.status).toBe(403);
+
+    const cashProds = await productsGet(makeReq('/api/inventory/products'));
+    expect(cashProds.status).toBe(200);
+    const prodData = await cashProds.json();
+    // Cost prices must be redacted to 0 for Cashier
+    expect(prodData.products[0].buyingPrice).toBe(0);
+    expect(prodData.products[0].totalValuation).toBe(0);
+
+    // 3. Cashier Opens Shift
+    const shiftRes = await posPost(
+      makeReq('/api/pos', 'POST', {
+        action: 'OPEN_SHIFT',
+        branchId,
+        warehouseId,
+        openingFloatBase: 200,
+      })
+    );
+    expect(shiftRes.status).toBe(201);
+    openShiftId = (await shiftRes.json()).shift.id;
+
+    // Restricted item attempt must be blocked
+    const blockedSale = await posPost(
+      makeReq('/api/pos', 'POST', {
+        action: 'SALE',
+        shiftId: openShiftId,
+        salesmanCode: 'SALES1',
+        salesmanName: 'Cashier One',
+        currencyCode: 'USD',
+        pricingMode: 'INCLUSIVE',
+        tenderedForeign: 345,
+        lines: [{ productId: wacProductId, qty: 1, unitPriceForeign: 345, taxRate: 15 }],
+        payments: [{ paymentMethod: 'CASH', amountForeign: 345 }],
+      })
+    );
+    expect(blockedSale.status).toBe(400);
+
+    // 4. Split-tender POS Sale (CASH + ECOCASH + ZIPIT + INNBUCKS + ONEMONEY + CARD)
+    // 2 units * $115 incl = $230 total
+    const splitRes = await posPost(
+      makeReq('/api/pos', 'POST', {
+        action: 'SALE',
+        shiftId: openShiftId,
+        customerId,
+        salesmanCode: 'SALES1',
+        salesmanName: 'Cashier One',
+        currencyCode: 'USD',
+        pricingMode: 'INCLUSIVE',
+        tenderedForeign: 230,
+        lines: [{ productId: fifoProductId, qty: 2, unitPriceForeign: 115, taxRate: 15 }],
+        payments: [
+          { paymentMethod: 'CASH', amountForeign: 50 },
+          { paymentMethod: 'ECOCASH', amountForeign: 40, reference: 'ECO-123' },
+          { paymentMethod: 'ZIPIT', amountForeign: 40, reference: 'ZIP-123' },
+          { paymentMethod: 'INNBUCKS', amountForeign: 40, reference: 'INN-123' },
+          { paymentMethod: 'ONEMONEY', amountForeign: 30, reference: 'ONE-123' },
+          { paymentMethod: 'CARD', amountForeign: 30, reference: 'CRD-123' },
+        ],
+      })
+    );
+    expect(splitRes.status).toBe(201);
+    const splitBody = await splitRes.json();
+    posSaleId = splitBody.sale.id;
+    expect(splitBody.sale.totalForeign).toBeCloseTo(230, 2);
+
+    // Verify separate Cash (1000), Bank/Card/ZIPIT (1010), and Mobile Money Clearing (1030) GL postings
+    const splitJournalLines = await prisma.journalLine.findMany({
+      where: { journalEntryId: splitBody.sale.journalEntryId },
+      include: { account: { select: { code: true, systemRole: true } } },
+    });
+    expect(Number(splitJournalLines.find((l) => l.account.systemRole === 'CASH_ON_HAND')?.debitBase ?? 0)).toBeCloseTo(50, 2);
+    const bankDebits = splitJournalLines
+      .filter((l) => l.account.systemRole === 'BANK_DEFAULT')
+      .reduce((s, l) => s + Number(l.debitBase), 0);
+    expect(bankDebits).toBeCloseTo(70, 2);
+    const mobDebits = splitJournalLines
+      .filter((l) => l.account.systemRole === 'MOBILE_MONEY_CLEARING')
+      .reduce((s, l) => s + Number(l.debitBase), 0);
+    expect(mobDebits).toBeCloseTo(110, 2);
+
+    // 5. Offline Queue Sync + Duplicate Idempotency (1 qty @ $115)
+    posOfflineTxId = `off_${suffix}_001`;
+    const offlinePayload = {
+      clientTxId: posOfflineTxId,
+      shiftId: openShiftId,
+      salesmanCode: 'SALES1',
+      salesmanName: 'Cashier One',
+      currencyCode: 'USD',
+      pricingMode: 'INCLUSIVE' as const,
+      tenderedForeign: 115,
+      lines: [{ productId: fifoProductId, qty: 1, unitPriceForeign: 115, taxRate: 15 }],
+      payments: [{ paymentMethod: 'CASH' as const, amountForeign: 115 }],
+    };
+    const sync1 = await posPost(
+      makeReq('/api/pos', 'POST', { action: 'SYNC_OFFLINE', transactions: [offlinePayload] })
+    );
+    expect(sync1.status).toBe(200);
+    const s1Results = (await sync1.json()).results;
+    expect(s1Results[0].ok).toBe(true);
+    expect(s1Results[0].deduplicated).toBeFalsy();
+
+    // Replay same offline queue -> deduplicated, zero double stock deduction!
+    const sync2 = await posPost(
+      makeReq('/api/pos', 'POST', { action: 'SYNC_OFFLINE', transactions: [offlinePayload] })
+    );
+    expect(sync2.status).toBe(200);
+    const s2Results = (await sync2.json()).results;
+    expect(s2Results[0].ok).toBe(true);
+    expect(s2Results[0].deduplicated).toBe(true);
+
+    // Stock should be 26 - 2 - 1 = 23
+    const slBeforeConcurrency = await prisma.stockLevel.findUniqueOrThrow({
+      where: { productId_warehouseId: { productId: fifoProductId, warehouseId } },
+    });
+    expect(toNum(slBeforeConcurrency.onHand)).toBe(23);
+
+    // 6. Concurrent row-level FOR UPDATE protection: 2 concurrent issues of 15 from 23 available -> one succeeds, one fails!
+    const concurrentResults = await Promise.allSettled([
+      prisma.$transaction((tx) =>
+        issueStock(tx, {
+          companyId,
+          productId: fifoProductId,
+          warehouseId,
+          qty: 15,
+          movementType: 'POS_OUT',
+          referenceNumber: `CONC1-${suffix}`,
+          sourceType: 'CONC_TEST',
+          sourceId: 'c1',
+          userId: createdUserIds[0],
+        })
+      ),
+      prisma.$transaction((tx) =>
+        issueStock(tx, {
+          companyId,
+          productId: fifoProductId,
+          warehouseId,
+          qty: 15,
+          movementType: 'POS_OUT',
+          referenceNumber: `CONC2-${suffix}`,
+          sourceType: 'CONC_TEST',
+          sourceId: 'c2',
+          userId: createdUserIds[0],
+        })
+      ),
+    ]);
+    const fulfilled = concurrentResults.filter((r) => r.status === 'fulfilled').length;
+    const rejected = concurrentResults.filter((r) => r.status === 'rejected').length;
+    expect(fulfilled).toBe(1);
+    expect(rejected).toBe(1);
+
+    // Restore that test issue of 15 using receiveStock / adjustment so qty stays exact, OR check refund on posSaleId!
+    // Stock is now 23 - 15 = 8; do Partial Refund of 1 unit from split sale -> stock moves 8 -> 9
+    const refRes = await posPost(
+      makeReq('/api/pos', 'POST', {
+        action: 'REFUND',
+        shiftId: openShiftId,
+        originalSaleId: posSaleId,
+        reason: 'Customer changed mind on 1 panel',
+        lines: [{ productId: fifoProductId, qty: 1 }],
+      })
+    );
+    expect(refRes.status).toBe(201);
+
+    // 7. Supervisor VOIDs offline sale while shift is OPEN -> restocks & posts GL reversal
+    await loginAs(ownerUsername, ownerPassword);
+    const offlineSale = await prisma.posSale.findFirstOrThrow({
+      where: { companyId, clientTxId: posOfflineTxId },
+    });
+    const voidRes = await posPost(
+      makeReq('/api/pos', 'POST', {
+        action: 'VOID',
+        originalSaleId: offlineSale.id,
+        reason: 'Supervisor test void',
+      })
+    );
+    expect(voidRes.status).toBe(200);
+    expect((await voidRes.json()).sale.status).toBe('VOIDED');
+
+    // 8. Switch to Cashier -> Cash Paid Out ($20) & Close Shift -> Self-Approval SoD MUST reject (403)
+    await loginAs(cashierUsername, cashierPassword);
+    const paidOutRes = await posPost(
+      makeReq('/api/pos', 'POST', {
+        action: 'CASH_PAID_OUT',
+        shiftId: openShiftId,
+        amountBase: 20,
+        reason: 'POS thermal rolls purchase',
+        kind: 'PAID_OUT',
+      })
+    );
+    expect([200, 201]).toContain(paidOutRes.status);
+
+    const closeRes = await posPost(
+      makeReq('/api/pos', 'POST', {
+        action: 'CLOSE_SHIFT',
+        shiftId: openShiftId,
+        countedCashBase: 225, // variance triggers alert!
+        notes: 'End of day Z-reading',
+      })
+    );
+    expect(closeRes.status).toBe(200);
+
+    // Cashier trying to approve own shift -> 403 Segregation of Duties!
+    const selfApprove = await posPost(
+      makeReq('/api/pos', 'POST', {
+        action: 'APPROVE_SHIFT',
+        shiftId: openShiftId,
+      })
+    );
+    expect(selfApprove.status).toBe(403);
+
+    // Switch back to Owner -> Supervisor APPROVE_SHIFT succeeds & closed-shift VOID is blocked (400)
+    await loginAs(ownerUsername, ownerPassword);
+    const mgrApprove = await posPost(
+      makeReq('/api/pos', 'POST', {
+        action: 'APPROVE_SHIFT',
+        shiftId: openShiftId,
+        notes: 'Count verified',
+      })
+    );
+    expect(mgrApprove.status).toBe(200);
+
+    const closedShiftVoid = await posPost(
+      makeReq('/api/pos', 'POST', {
+        action: 'VOID',
+        originalSaleId: posSaleId,
+        reason: 'Cannot void closed shift receipt',
+      })
+    );
+    expect(closedShiftVoid.status).toBe(400);
+
+    // Verify Daily POS & Sales reports & Dashboard succeed
+    for (const rpt of ['daily-sales', 'daily-payments', 'daily-cashup', 'daily-cashiers']) {
+      const r = await opsReportsGet(makeReq(`/api/reports/operations?report=${rpt}&from=2026-12-01&to=2026-12-31`));
+      expect(r.status).toBe(200);
+    }
+    const salesDisc = await salesReportsGet(makeReq('/api/reports/sales?report=discounts&from=2026-12-01&to=2026-12-31'));
+    expect(salesDisc.status).toBe(200);
+    const dash = await dashboardGet(makeReq('/api/dashboard?preset=month'));
+    expect(dash.status).toBe(200);
+  }, 30000);
+
+  it('Security Audit & POS-to-Accounts Integration Bridge: Auditor read-only, Closed period failed sync -> Retry recovery, Reconciliation, Backups & Lockout', async () => {
+    // 1. Auditor cannot create journal or invoice or POS sale
+    await loginAs(auditorUsername, auditorPassword);
+    const audFin = await financialsGet(makeReq('/api/reports/financials'));
+    expect(audFin.status).toBe(200);
+    const audJnl = await journalsPost(
+      makeReq('/api/accounting/journals', 'POST', {
+        action: 'POST',
+        entryDate: '2026-12-15',
+        description: 'Auditor attempt',
+        currencyCode: 'USD',
+        lines: [
+          { accountId: bankGlId, debitForeign: 50, creditForeign: 0 },
+          { accountId: capitalGlId, debitForeign: 0, creditForeign: 50 },
+        ],
+      })
+    );
+    expect(audJnl.status).toBe(403);
+
+    // 2. Owner locks period -> journal AND POS bridge sale inside closed period fail -> Failed PosIntegrationEvent logged -> Reopen period -> Safe Retry!
+    await loginAs(ownerUsername, ownerPassword);
+    const lockRes = await periodsPatch(
+      makeReq('/api/accounting/periods', 'PATCH', { periodId: fyPeriodId, status: 'CLOSED' })
+    );
+    expect(lockRes.status).toBe(200);
+
+    const closedPost = await journalsPost(
+      makeReq('/api/accounting/journals', 'POST', {
+        action: 'POST',
+        entryDate: '2026-12-15',
+        description: 'Closed period attempt',
+        currencyCode: 'USD',
+        lines: [
+          { accountId: bankGlId, debitForeign: 50, creditForeign: 0 },
+          { accountId: capitalGlId, debitForeign: 0, creditForeign: 50 },
+        ],
+      })
+    );
+    expect(closedPost.status).toBe(400);
+
+    const shift2Res = await posPost(
+      makeReq('/api/pos', 'POST', {
+        action: 'OPEN_SHIFT',
+        branchId,
+        warehouseId,
+        openingFloatBase: 100,
+      })
+    );
+    expect(shift2Res.status).toBe(201);
+    const shift2Id = (await shift2Res.json()).shift.id;
+
+    const failClientTxId = `int_fail_${suffix}`;
+    const bridgeFail = await integrationsPost(
+      makeReq('/api/integrations/pos', 'POST', {
+        action: 'POST_POS_TRANSACTION',
+        sale: {
+          clientTxId: failClientTxId,
+          shiftId: shift2Id,
+          customerId,
+          salesmanCode: 'SALES2',
+          salesmanName: 'Supervisor',
+          currencyCode: 'USD',
+          pricingMode: 'INCLUSIVE',
+          tenderedForeign: 115,
+          lines: [{ productId: fifoProductId, qty: 1, unitPriceForeign: 115, taxRate: 15 }],
+          payments: [{ paymentMethod: 'ECOCASH', amountForeign: 115, reference: 'ECO-RETRY-1' }],
+        },
+      })
+    );
+    expect(bridgeFail.status).toBe(400);
+
+    const failedEv = await prisma.posIntegrationEvent.findUniqueOrThrow({
+      where: { companyId_clientTxId: { companyId, clientTxId: failClientTxId } },
+    });
+    expect(failedEv.status).toBe('FAILED');
+    expect(failedEv.lastError).toMatch(/closed/i);
+
+    const unlockRes = await periodsPatch(
+      makeReq('/api/accounting/periods', 'PATCH', { periodId: fyPeriodId, status: 'OPEN' })
+    );
+    expect(unlockRes.status).toBe(200);
+
+    // Safe Retry now succeeds once period is reopened!
+    const retry1 = await integrationsPost(
+      makeReq('/api/integrations/pos', 'POST', {
+        action: 'RETRY_EVENT',
+        eventId: failedEv.id,
+      })
+    );
+    expect(retry1.status).toBe(200);
+    const retry1Data = await retry1.json();
+    expect(retry1Data.ok).toBe(true);
+    expect(retry1Data.sale.receiptNumber).toBeTruthy();
+
+    // Second retry / duplicate submission is blocked safely without double posting
+    const retry2 = await integrationsPost(
+      makeReq('/api/integrations/pos', 'POST', {
+        action: 'RETRY_EVENT',
+        eventId: failedEv.id,
+      })
+    );
+    expect(retry2.status).toBe(200);
+    expect((await retry2.json()).deduplicated).toBe(true);
+
+    // Reconciliation Backfill + Integration Dashboard verification: zero variance & zero unbalanced journals!
+    const reconRun = await integrationsPost(
+      makeReq('/api/integrations/pos', 'POST', { action: 'RECONCILE_BACKFILL' })
+    );
+    expect(reconRun.status).toBe(200);
+
+    const intDash = await integrationsGet(
+      makeReq('/api/integrations/pos?from=2026-01-01&to=2026-12-31')
+    );
+    expect(intDash.status).toBe(200);
+    const intData = await intDash.json();
+    // Expect exactly 1 FAILED event captured earlier when restricted item INV-WAC was blocked for SALES1
+    expect(intData.summary.failedCount).toBe(1);
+    const restrictedEv = (intData.events as { id: string; status: string; lastError: string | null }[]).find(
+      (e) => e.status === 'FAILED'
+    );
+    expect(restrictedEv).toBeTruthy();
+    expect(restrictedEv?.lastError).toMatch(/restricted/i);
+
+    // Investigate and RESOLVE the captured integration error via authorised Manager/Owner
+    const resolveRes = await integrationsPost(
+      makeReq('/api/integrations/pos', 'POST', {
+        action: 'RESOLVE_EVENT',
+        eventId: restrictedEv!.id,
+        resolutionNotes: 'Confirmed salesman restriction blocked restricted SKU at till; no stock or GL impact.',
+      })
+    );
+    expect(resolveRes.status).toBe(200);
+
+    const intDashAfter = await integrationsGet(
+      makeReq('/api/integrations/pos?from=2026-01-01&to=2026-12-31')
+    );
+    expect(intDashAfter.status).toBe(200);
+    const intAfter = await intDashAfter.json();
+    expect(intAfter.summary.failedCount).toBe(0);
+    expect(intAfter.summary.resolvedCount).toBe(1);
+    expect(intAfter.summary.unlinkedPosCount).toBe(0);
+    expect(intAfter.summary.unbalancedJournalCount).toBe(0);
+    expect(Math.abs(intAfter.summary.reconciliationVarianceBase)).toBeLessThan(0.02);
+    expect(intAfter.summary.mobileMoneyTotalBase).toBeCloseTo(225, 2);
+    expect(intAfter.summary.cashTotalBase).toBeCloseTo(-65, 2);
+    expect(intAfter.summary.bankTotalBase).toBeCloseTo(70, 2);
+
+    // 3. Notifications Center + Daily Summary trigger
+    const notifGet = await notificationsGet(makeReq('/api/notifications'));
+    expect(notifGet.status).toBe(200);
+    const notifData = await notifGet.json();
+    expect(Array.isArray(notifData.notifications)).toBe(true);
+    const putDaily = await notificationsPut(
+      makeReq('/api/notifications', 'PUT', { action: 'SEND_DAILY_SUMMARY' })
+    );
+    expect(putDaily.status).toBe(200);
+    const markAll = await notificationsPatch(
+      makeReq('/api/notifications', 'PATCH', { markAllRead: true })
+    );
+    expect(markAll.status).toBe(200);
+
+    // 4. AES-256-GCM Encrypted Backup CREATE + RESTORE integrity check
+    const bkCreate = await backupsPost(
+      makeReq('/api/security/backups', 'POST', { action: 'CREATE', label: 'Pre-Year-End Audit Snapshot' })
+    );
+    expect(bkCreate.status).toBe(201);
+    const backupId = (await bkCreate.json()).backup.id;
+
+    const bkList = await backupsGet();
+    expect(bkList.status).toBe(200);
+    expect((await bkList.json()).health.encryption).toBe('AES-256-GCM');
+
+    const bkRestore = await backupsPost(
+      makeReq('/api/security/backups', 'POST', { action: 'RESTORE', backupId })
+    );
+    expect(bkRestore.status).toBe(200);
+
+    // 5. Cross-company tenant isolation: Register Company B and verify postJournalEntry rejects Company A's GL account!
+    const regB = await registerPost(
+      makeReq('/api/auth/register', 'POST', {
+        companyName: `Audit Corp B ${suffix}`,
+        fullName: 'Audit Owner B',
+        username: companyBUsername,
+        email: `${companyBUsername}@263test.co.zw`,
+        password: companyBPassword,
+        baseCurrencyCode: 'USD',
+      })
+    );
+    const bodyB = await regB.json();
+    if (bodyB?.companyId) createdCompanyIds.push(bodyB.companyId);
+    if (bodyB?.user?.id) createdUserIds.push(bodyB.user.id);
+    expect(regB.status).toBe(201);
+    companyBId = bodyB.companyId;
+
+    const compBCapital = await prisma.account.findFirstOrThrow({
+      where: { companyId: companyBId, code: '3000' },
+    });
+
+    await expect(
+      prisma.$transaction((tx) =>
+        postJournalEntry(tx, {
+          companyId: companyBId,
+          entryDate: new Date('2026-12-15'),
+          description: 'Cross-tenant leak test',
+          sourceType: 'MANUAL',
+          lines: [
+            { accountId: bankGlId, debitBase: 100, creditBase: 0 }, // belongs to Company A!
+            { accountId: compBCapital.id, debitBase: 0, creditBase: 100 },
+          ],
+        })
+      )
+    ).rejects.toThrow(/company/i);
+
+    // 6. Account lockout after repeated wrong passwords
+    let lockedStatus = 0;
+    for (let i = 0; i < 6; i++) {
+      const attempt = await loginAs(companyBUsername, 'WrongPassword!999');
+      lockedStatus = attempt.status;
+      if (lockedStatus === 423) break;
+    }
+    expect(lockedStatus).toBe(423);
+  }, 30000);
+});

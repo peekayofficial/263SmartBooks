@@ -2,24 +2,47 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { PaymentMethod, PricingMode, SalesDocType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { assertBranchAccess, hasModulePermission, requireModuleAuth } from '@/lib/auth';
+import { checkRequiresApproval, createNotification } from '@/lib/security';
 import { createOrPostSalesDocument } from '@/lib/accounting/sales-posting';
 import { peekNextDocumentNumbers } from '@/lib/sequence';
+import { recordAudit } from '@/lib/audit';
 import { toNum } from '@/lib/money';
 import { handleApiError } from '@/lib/api-utils';
 
 export async function GET(req: NextRequest) {
   try {
-    const ctx = await requireAuth();
+    const ctx = await requireModuleAuth('TAX_INVOICES', 'VIEW', { allowReadOnlyLookup: true });
+    const allowedToView =
+      hasModulePermission(ctx, 'TAX_INVOICES', 'VIEW') ||
+      hasModulePermission(ctx, 'QUOTATIONS', 'VIEW') ||
+      hasModulePermission(ctx, 'SALES_ORDERS', 'VIEW') ||
+      hasModulePermission(ctx, 'CREDIT_NOTES', 'VIEW') ||
+      hasModulePermission(ctx, 'RECEIPTS', 'VIEW') ||
+      hasModulePermission(ctx, 'POS', 'VIEW');
+    if (!allowedToView) {
+      return NextResponse.json(
+        { error: 'Access denied: sales documents are not permitted for your role.' },
+        { status: 403 }
+      );
+    }
+
     const docType = req.nextUrl.searchParams.get('docType');
     const customerId = req.nextUrl.searchParams.get('customerId');
     const includePos =
       !docType || docType === 'TAX_INVOICE' || docType === 'CREDIT_NOTE';
+    const branchScope =
+      ctx.branchAccessMode === 'RESTRICTED' &&
+      ctx.role !== 'SYSTEM_ADMIN' &&
+      ctx.role !== 'BUSINESS_OWNER'
+        ? { branchId: { in: ctx.allowedBranchIds } }
+        : {};
 
     const [documents, posSales, nextNumbers] = await Promise.all([
       prisma.salesDocument.findMany({
         where: {
           companyId: ctx.company.id,
+          ...branchScope,
           ...(docType ? { docType: docType as SalesDocType } : {}),
           ...(customerId ? { customerId } : {}),
         },
@@ -43,6 +66,8 @@ export async function GET(req: NextRequest) {
         ? prisma.posSale.findMany({
             where: {
               companyId: ctx.company.id,
+              ...branchScope,
+              status: { not: 'VOIDED' },
               ...(docType === 'TAX_INVOICE' ? { saleType: 'SALE' } : {}),
               ...(docType === 'CREDIT_NOTE' ? { saleType: 'REFUND' } : {}),
               ...(customerId ? { customerId } : {}),
@@ -255,9 +280,15 @@ export async function POST(req: NextRequest) {
     // Support quick conversion: { action: 'CONVERT', sourceDocumentId, targetDocType }
     if (raw?.action === 'CONVERT') {
       const targetType = raw.targetDocType as SalesDocType;
-      const ctx = await requireAuth(
-        targetType === 'CREDIT_NOTE' ? 'canProcessCreditNotes' : 'canCreateInvoice'
-      );
+      const modMap: Record<SalesDocType, 'QUOTATIONS' | 'SALES_ORDERS' | 'TAX_INVOICES' | 'CREDIT_NOTES'> = {
+        QUOTATION: 'QUOTATIONS',
+        PROFORMA: 'QUOTATIONS',
+        SALES_ORDER: 'SALES_ORDERS',
+        DELIVERY_NOTE: 'SALES_ORDERS',
+        TAX_INVOICE: 'TAX_INVOICES',
+        CREDIT_NOTE: 'CREDIT_NOTES',
+      };
+      const ctx = await requireModuleAuth(modMap[targetType] ?? 'TAX_INVOICES', 'CREATE');
       const source = await prisma.salesDocument.findFirst({
         where: { id: raw.sourceDocumentId, companyId: ctx.company.id },
         include: { lines: true },
@@ -265,6 +296,7 @@ export async function POST(req: NextRequest) {
       if (!source) {
         return NextResponse.json({ error: 'Source document not found.' }, { status: 404 });
       }
+      await assertBranchAccess(ctx, source.branchId);
       const doc = await prisma.$transaction((tx) =>
         createOrPostSalesDocument(tx, {
           companyId: ctx.company.id,
@@ -307,15 +339,113 @@ export async function POST(req: NextRequest) {
     }
 
     const body = createSalesSchema.parse(raw);
-    const ctx = await requireAuth(
-      body.docType === 'CREDIT_NOTE' ? 'canProcessCreditNotes' : 'canCreateInvoice'
-    );
+    const modKey =
+      body.docType === 'QUOTATION' || body.docType === 'PROFORMA'
+        ? 'QUOTATIONS'
+        : body.docType === 'SALES_ORDER' || body.docType === 'DELIVERY_NOTE'
+        ? 'SALES_ORDERS'
+        : body.docType === 'CREDIT_NOTE'
+        ? 'CREDIT_NOTES'
+        : 'TAX_INVOICES';
+    const ctx = await requireModuleAuth(modKey, body.postImmediately ? 'POST' : 'CREATE');
+    await assertBranchAccess(ctx, body.branchId);
 
     if (body.overrideExchangeRate && !ctx.permissions.canChangeExchangeRates) {
       return NextResponse.json(
         { error: 'Permission denied: cannot override exchange rates.' },
         { status: 403 }
       );
+    }
+
+    const maxDiscountPct = Math.max(
+      body.overallDiscountPct,
+      ...body.lines.map((l) => l.discountPct)
+    );
+    if (
+      maxDiscountPct > ctx.maxDiscountPct &&
+      ctx.role !== 'SYSTEM_ADMIN' &&
+      ctx.role !== 'BUSINESS_OWNER'
+    ) {
+      return NextResponse.json(
+        { error: `Discount ${maxDiscountPct}% exceeds your limit of ${ctx.maxDiscountPct}%.` },
+        { status: 403 }
+      );
+    }
+
+    const estForeign = body.lines.reduce((s, l) => s + l.qty * l.unitPriceForeign, 0);
+    if (body.docType === 'CREDIT_NOTE' && body.postImmediately) {
+      const creditCheck = await checkRequiresApproval({
+        companyId: ctx.company.id,
+        actionType: 'CREDIT_NOTE',
+        amountBase: estForeign,
+        userRole: ctx.role,
+      });
+      if (creditCheck.required) {
+        const approval = await prisma.approvalRequest.create({
+          data: {
+            companyId: ctx.company.id,
+            module: 'CREDIT_NOTES',
+            actionType: 'CREDIT_NOTE',
+            entityType: 'SalesDocument',
+            reference: body.reference ?? 'CREDIT_NOTE',
+            branchId: body.branchId,
+            amountBase: estForeign,
+            summary: `Credit Note (${body.currencyCode} ${estForeign.toFixed(2)}) awaiting approval`,
+            payloadJson: {
+              ...body,
+              userName: ctx.user.name,
+              salespersonId: ctx.user.id,
+              salesCode: body.salesCode ?? ctx.user.salesCode,
+            } as object,
+            requestedById: ctx.user.id,
+            requestedByName: ctx.user.name,
+          },
+        });
+        await createNotification({
+          companyId: ctx.company.id,
+          branchId: body.branchId,
+          category: 'UNAPPROVED_TX',
+          severity: 'WARN',
+          title: 'Credit Note Pending Approval',
+          message: `${ctx.user.name} submitted Credit Note (${body.currencyCode} ${estForeign.toFixed(2)}) for approval.`,
+          entityType: 'ApprovalRequest',
+          entityId: approval.id,
+        });
+        return NextResponse.json({ pendingApproval: true, approvalRequest: approval }, { status: 202 });
+      }
+    }
+
+    if (body.docType === 'TAX_INVOICE' && body.postImmediately && maxDiscountPct > 0) {
+      const discCheck = await checkRequiresApproval({
+        companyId: ctx.company.id,
+        actionType: 'EXCESS_DISCOUNT',
+        discountPct: maxDiscountPct,
+        amountBase: estForeign,
+        userRole: ctx.role,
+      });
+      if (discCheck.required) {
+        const approval = await prisma.approvalRequest.create({
+          data: {
+            companyId: ctx.company.id,
+            module: 'TAX_INVOICES',
+            actionType: 'EXCESS_DISCOUNT',
+            entityType: 'SalesDocument',
+            reference: body.reference ?? 'EXCESS_DISCOUNT',
+            branchId: body.branchId,
+            amountBase: estForeign,
+            summary: `Tax Invoice with ${maxDiscountPct}% discount (${body.currencyCode} ${estForeign.toFixed(2)}) awaiting approval`,
+            payloadJson: {
+              ...body,
+              userName: ctx.user.name,
+              salespersonId: ctx.user.id,
+              salesCode: body.salesCode ?? ctx.user.salesCode,
+            } as object,
+            requestedById: ctx.user.id,
+            requestedByName: ctx.user.name,
+          },
+        });
+        return NextResponse.json({ pendingApproval: true, approvalRequest: approval }, { status: 202 });
+      }
     }
 
     if (body.salesCode) {
@@ -371,6 +501,90 @@ export async function POST(req: NextRequest) {
     );
 
     return NextResponse.json({ document: doc }, { status: 201 });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const ctx = await requireModuleAuth('TAX_INVOICES', 'EDIT');
+    const body = (await req.json()) as { id?: string; notes?: string; status?: string };
+    if (!body.id) {
+      return NextResponse.json({ error: 'Document ID required.' }, { status: 400 });
+    }
+    const existing = await prisma.salesDocument.findFirst({
+      where: { id: body.id, companyId: ctx.company.id },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: 'Sales document not found.' }, { status: 404 });
+    }
+    if (['POSTED', 'PARTIALLY_PAID', 'PAID'].includes(existing.status)) {
+      await recordAudit({
+        companyId: ctx.company.id,
+        userId: ctx.user.id,
+        username: ctx.user.username,
+        userName: ctx.user.name,
+        sessionId: ctx.sessionId,
+        ipAddress: ctx.ipAddress,
+        module: 'TAX_INVOICES',
+        action: 'SECURITY_POSTED_DOC_EDIT_BLOCKED',
+        entityType: 'SalesDocument',
+        entityId: existing.id,
+        reference: existing.docNumber,
+      });
+      return NextResponse.json(
+        {
+          error:
+            'Posted financial documents cannot be modified directly. Issue a Credit Note or Reversal Journal instead.',
+        },
+        { status: 403 }
+      );
+    }
+    const updated = await prisma.salesDocument.update({
+      where: { id: existing.id },
+      data: { notes: body.notes ?? existing.notes },
+    });
+    return NextResponse.json({ document: updated });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const ctx = await requireModuleAuth('TAX_INVOICES', 'DELETE');
+    const id = req.nextUrl.searchParams.get('id');
+    if (!id) {
+      return NextResponse.json({ error: 'Document ID required.' }, { status: 400 });
+    }
+    const existing = await prisma.salesDocument.findFirst({
+      where: { id, companyId: ctx.company.id },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: 'Sales document not found.' }, { status: 404 });
+    }
+    if (['POSTED', 'PARTIALLY_PAID', 'PAID'].includes(existing.status)) {
+      await recordAudit({
+        companyId: ctx.company.id,
+        userId: ctx.user.id,
+        username: ctx.user.username,
+        userName: ctx.user.name,
+        sessionId: ctx.sessionId,
+        ipAddress: ctx.ipAddress,
+        module: 'TAX_INVOICES',
+        action: 'SECURITY_POSTED_DOC_DELETE_BLOCKED',
+        entityType: 'SalesDocument',
+        entityId: existing.id,
+        reference: existing.docNumber,
+      });
+      return NextResponse.json(
+        { error: 'Posted financial documents cannot be deleted. Issue a Credit Note or Reversal.' },
+        { status: 403 }
+      );
+    }
+    await prisma.salesDocument.update({ where: { id: existing.id }, data: { status: 'CANCELLED' } });
+    return NextResponse.json({ ok: true });
   } catch (err) {
     return handleApiError(err);
   }

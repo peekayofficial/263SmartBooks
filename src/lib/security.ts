@@ -271,3 +271,135 @@ export async function logSecurityEvent(params: {
     // Non-blocking error telemetry
   }
 }
+
+export async function getNotificationSetting(companyId: string) {
+  let setting = await prisma.notificationSetting.findUnique({ where: { companyId } });
+  if (!setting) {
+    setting = await prisma.notificationSetting.create({ data: { companyId } });
+  }
+  return setting;
+}
+
+export async function createNotification(params: {
+  companyId: string;
+  branchId?: string | null;
+  category: string;
+  severity?: 'INFO' | 'WARN' | 'CRITICAL';
+  title: string;
+  message: string;
+  entityType?: string | null;
+  entityId?: string | null;
+  dedupeKey?: string | null;
+}) {
+  try {
+    if (params.dedupeKey) {
+      await prisma.notification.upsert({
+        where: { companyId_dedupeKey: { companyId: params.companyId, dedupeKey: params.dedupeKey } },
+        update: { title: params.title, message: params.message, severity: params.severity ?? 'INFO' },
+        create: {
+          companyId: params.companyId,
+          branchId: params.branchId ?? null,
+          category: params.category,
+          severity: params.severity ?? 'INFO',
+          title: params.title,
+          message: params.message,
+          entityType: params.entityType ?? null,
+          entityId: params.entityId ?? null,
+          dedupeKey: params.dedupeKey,
+        },
+      });
+      return;
+    }
+    await prisma.notification.create({
+      data: {
+        companyId: params.companyId,
+        branchId: params.branchId ?? null,
+        category: params.category,
+        severity: params.severity ?? 'INFO',
+        title: params.title,
+        message: params.message,
+        entityType: params.entityType ?? null,
+        entityId: params.entityId ?? null,
+      },
+    });
+  } catch {
+    // Non-blocking notification
+  }
+}
+
+export async function evaluateOperationalAlerts(companyId: string) {
+  const setting = await getNotificationSetting(companyId);
+  const todayKey = new Date().toISOString().slice(0, 10);
+
+  if (setting.enableLowStock || setting.enableOutOfStock) {
+    const products = await prisma.product.findMany({
+      where: { companyId, isActive: true, isService: false },
+      include: { stockLevels: true },
+    });
+    for (const p of products) {
+      const onHand = p.stockLevels.reduce((s, l) => s + Number(l.onHand), 0);
+      const min = Number(p.minStockLevel);
+      if (onHand <= 0 && setting.enableOutOfStock) {
+        await createNotification({
+          companyId,
+          category: 'OUT_OF_STOCK',
+          severity: 'CRITICAL',
+          title: `Out of Stock: ${p.code}`,
+          message: `${p.name} has 0 ${p.unit} remaining across warehouses.`,
+          entityType: 'Product',
+          entityId: p.id,
+          dedupeKey: `OUT_OF_STOCK:${p.id}:${todayKey}`,
+        });
+      } else if (onHand > 0 && onHand <= min && setting.enableLowStock) {
+        await createNotification({
+          companyId,
+          category: 'LOW_STOCK',
+          severity: 'WARN',
+          title: `Low Stock Alert: ${p.code}`,
+          message: `${p.name} is at ${onHand} ${p.unit} (reorder min ${min}).`,
+          entityType: 'Product',
+          entityId: p.id,
+          dedupeKey: `LOW_STOCK:${p.id}:${todayKey}`,
+        });
+      }
+    }
+  }
+
+  if (setting.enableUnclosedShift) {
+    const cutoff = new Date(Date.now() - 1000 * 60 * 60 * 14); // Open > 14h
+    const staleShifts = await prisma.posShift.findMany({
+      where: { companyId, status: 'OPEN', openedAt: { lt: cutoff } },
+      include: { cashier: { select: { name: true } } },
+    });
+    for (const sh of staleShifts) {
+      await createNotification({
+        companyId,
+        branchId: sh.branchId,
+        category: 'UNCLOSED_SHIFT',
+        severity: 'WARN',
+        title: `Unclosed POS Shift: ${sh.shiftNumber}`,
+        message: `Shift opened by ${sh.cashier.name} on ${sh.openedAt.toISOString().slice(0, 10)} is still OPEN.`,
+        entityType: 'PosShift',
+        entityId: sh.id,
+        dedupeKey: `UNCLOSED_SHIFT:${sh.id}:${todayKey}`,
+      });
+    }
+  }
+
+  if (setting.enableApprovals) {
+    const pendingCount = await prisma.approvalRequest.count({
+      where: { companyId, status: 'PENDING' },
+    });
+    if (pendingCount > 0) {
+      await createNotification({
+        companyId,
+        category: 'UNAPPROVED_TX',
+        severity: 'WARN',
+        title: `${pendingCount} Pending Approval Request(s)`,
+        message: `There are ${pendingCount} financial/inventory approval requests awaiting manager review.`,
+        entityType: 'ApprovalRequest',
+        dedupeKey: `PENDING_APPROVALS:${pendingCount}:${todayKey}`,
+      });
+    }
+  }
+}

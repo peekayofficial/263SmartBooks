@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { requireModuleAuth } from '@/lib/auth';
 import { getAccountBalances } from '@/lib/accounting/ledger';
 import { round2, toNum } from '@/lib/money';
 import { handleApiError } from '@/lib/api-utils';
 
 export async function GET(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canViewFinancialReports');
+    const ctx = await requireModuleAuth('FINANCIAL_REPORTS', 'VIEW');
     const fromStr = req.nextUrl.searchParams.get('from') ?? '2026-01-01';
     const toStr = req.nextUrl.searchParams.get('to') ?? '2026-12-31';
 

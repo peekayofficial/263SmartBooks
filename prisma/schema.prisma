@@ -46,6 +46,7 @@ enum SystemAccountRole {
   SALES_REVENUE
   CASH_ON_HAND
   BANK_DEFAULT
+  MOBILE_MONEY_CLEARING
   RETAINED_EARNINGS
   OPENING_BALANCE_EQUITY
   FX_GAIN_LOSS
@@ -175,6 +176,10 @@ enum PurchaseDocStatus {
 enum PaymentMethod {
   CASH
   BANK_TRANSFER
+  ZIPIT
+  ECOCASH
+  ONEMONEY
+  INNBUCKS
   CARD
   MOBILE_MONEY
   CHEQUE
@@ -189,6 +194,7 @@ enum PosShiftStatus {
 enum PosSaleType {
   SALE
   REFUND
+  VOID
 }
 
 enum PayFrequency {
@@ -288,6 +294,9 @@ model Company {
   approvalRequests       ApprovalRequest[]
   backups                CompanyBackup[]
   systemErrorLogs        SystemErrorLog[]
+  notifications          Notification[]
+  notificationSetting    NotificationSetting?
+  posIntegrationEvents   PosIntegrationEvent[]
 }
 
 model Branch {
@@ -803,6 +812,7 @@ model Product {
   name           String
   description    String?
   categoryId     String?
+  subcategory    String?
   unit           String        @default("Each")
   buyingPrice    Decimal       @default(0) @db.Decimal(18, 2)
   sellingPrice   Decimal       @default(0) @db.Decimal(18, 2)
@@ -967,6 +977,7 @@ model Customer {
   taxNumber          String?
   vatNumber          String?
   categoryName       String?
+  priceLevel         String   @default("RETAIL") // RETAIL | WHOLESALE
   currencyCode       String   @default("USD")
   creditLimit        Decimal  @default(0) @db.Decimal(18, 2)
   paymentTermsDays   Int      @default(30)
@@ -1000,6 +1011,7 @@ model SalesDocument {
   salespersonId      String?
   salesCode          String?
   reference          String?
+  clientTxId         String?
   sourceDocumentId   String?
   reason             String?
   currencyCode       String         @default("USD")
@@ -1038,7 +1050,9 @@ model SalesDocument {
   paymentAllocations CustomerPaymentAllocation[]
 
   @@unique([companyId, docNumber])
+  @@unique([companyId, clientTxId])
   @@index([companyId, docType, docDate])
+  @@index([companyId, branchId, docDate])
   @@index([companyId, customerId])
 }
 
@@ -1253,22 +1267,28 @@ model SupplierPaymentAllocation {
 // ============================================================================
 
 model PosShift {
-  id               String         @id @default(cuid())
-  companyId        String
-  shiftNumber      String
-  branchId         String
-  warehouseId      String
-  cashierId        String
-  openedAt         DateTime       @default(now())
-  closedAt         DateTime?
-  openingFloatBase Decimal        @default(0) @db.Decimal(18, 2)
-  expectedCashBase Decimal        @default(0) @db.Decimal(18, 2)
-  countedCashBase  Decimal?       @db.Decimal(18, 2)
-  cashVarianceBase Decimal?       @db.Decimal(18, 2)
-  totalSalesBase   Decimal        @default(0) @db.Decimal(18, 2)
-  totalRefundsBase Decimal        @default(0) @db.Decimal(18, 2)
-  status           PosShiftStatus @default(OPEN)
-  notes            String?
+  id                       String         @id @default(cuid())
+  companyId                String
+  shiftNumber              String
+  branchId                 String
+  warehouseId              String
+  cashierId                String
+  openedAt                 DateTime       @default(now())
+  closedAt                 DateTime?
+  openingFloatBase         Decimal        @default(0) @db.Decimal(18, 2)
+  expectedCashBase         Decimal        @default(0) @db.Decimal(18, 2)
+  countedCashBase          Decimal?       @db.Decimal(18, 2)
+  cashVarianceBase         Decimal?       @db.Decimal(18, 2)
+  totalSalesBase           Decimal        @default(0) @db.Decimal(18, 2)
+  totalRefundsBase         Decimal        @default(0) @db.Decimal(18, 2)
+  cashPaidOutBase          Decimal        @default(0) @db.Decimal(18, 2)
+  cashMovementsJson        Json?
+  status                   PosShiftStatus @default(OPEN)
+  supervisorApprovedById   String?
+  supervisorApprovedByName String?
+  supervisorApprovedAt     DateTime?
+  supervisorNotes          String?
+  notes                    String?
 
   company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
   branch    Branch    @relation(fields: [branchId], references: [id])
@@ -1277,12 +1297,14 @@ model PosShift {
   sales     PosSale[]
 
   @@unique([companyId, shiftNumber])
+  @@index([companyId, branchId, status])
 }
 
 model PosSale {
   id              String      @id @default(cuid())
   companyId       String
   receiptNumber   String
+  clientTxId      String?
   shiftId         String
   saleDate        DateTime    @default(now())
   saleType        PosSaleType @default(SALE)
@@ -1304,6 +1326,9 @@ model PosSale {
   tenderedForeign Decimal     @default(0) @db.Decimal(18, 2)
   changeForeign   Decimal     @default(0) @db.Decimal(18, 2)
   status          String      @default("COMPLETED")
+  voidedAt        DateTime?
+  voidedById      String?
+  voidReason      String?
   journalEntryId  String?
   salesDocumentId String?
   notes           String?
@@ -1319,6 +1344,8 @@ model PosSale {
   payments  PosPayment[]
 
   @@unique([companyId, receiptNumber])
+  @@unique([companyId, clientTxId])
+  @@index([companyId, branchId, saleDate])
 }
 
 model PosSaleLine {
@@ -1599,4 +1626,97 @@ model SystemErrorLog {
   company Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([companyId, createdAt])
+}
+
+// ============================================================================
+// AUTOMATED NOTIFICATIONS & ALERT PREFERENCES
+// ============================================================================
+
+model Notification {
+  id         String   @id @default(cuid())
+  companyId  String
+  branchId   String?
+  category   String   // LOW_STOCK | OUT_OF_STOCK | SHIFT_VARIANCE | UNCLOSED_SHIFT | UNAPPROVED_TX | UNUSUAL_SALE | REFUND_VOID | STOCK_ADJUSTMENT | SYSTEM_ERROR | BACKUP_FAILURE | DAILY_SUMMARY
+  severity   String   @default("INFO") // INFO | WARN | CRITICAL
+  title      String
+  message    String
+  entityType String?
+  entityId   String?
+  dedupeKey  String?
+  isRead     Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, dedupeKey])
+  @@index([companyId, isRead, createdAt])
+}
+
+model NotificationSetting {
+  id                       String    @id @default(cuid())
+  companyId                String    @unique
+  enableLowStock           Boolean   @default(true)
+  enableOutOfStock         Boolean   @default(true)
+  enableShiftVariance      Boolean   @default(true)
+  enableUnclosedShift      Boolean   @default(true)
+  enableApprovals          Boolean   @default(true)
+  enableRefundsVoids       Boolean   @default(true)
+  enableStockAdjustments   Boolean   @default(true)
+  enableSystemErrors       Boolean   @default(true)
+  enableDailySummaryEmail  Boolean   @default(false)
+  unusualSaleThresholdBase Decimal   @default(2500) @db.Decimal(18, 2)
+  dailyEmailRecipients     String?
+  lastDailySummarySentAt   DateTime?
+  updatedAt                DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+// ============================================================================
+// 263 POS <-> 263 ACCOUNTS INTEGRATION TRACKING
+// ============================================================================
+
+enum PosIntegrationStatus {
+  SYNCED
+  PENDING
+  FAILED
+  RESOLVED
+}
+
+model PosIntegrationEvent {
+  id                 String               @id @default(cuid())
+  companyId          String
+  branchId           String?
+  posSaleId          String?
+  receiptNumber      String?
+  clientTxId         String?
+  eventType          String               // POS_SALE | POS_REFUND | POS_DIRECT_RETURN | POS_VOID
+  status             PosIntegrationStatus @default(PENDING)
+  sourceModule       String               @default("263 POS")
+  targetModule       String               @default("263 Accounts")
+  journalEntryId     String?
+  journalEntryNumber String?
+  totalBase          Decimal              @default(0) @db.Decimal(18, 2)
+  taxBase            Decimal              @default(0) @db.Decimal(18, 2)
+  cashBase           Decimal              @default(0) @db.Decimal(18, 2)
+  bankBase           Decimal              @default(0) @db.Decimal(18, 2)
+  mobileMoneyBase    Decimal              @default(0) @db.Decimal(18, 2)
+  creditBase         Decimal              @default(0) @db.Decimal(18, 2)
+  attempts           Int                  @default(1)
+  lastError          String?
+  payloadJson        Json?
+  resolutionNotes    String?
+  resolvedById       String?
+  resolvedByName     String?
+  resolvedAt         DateTime?
+  syncedAt           DateTime?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, clientTxId])
+  @@index([companyId, status, createdAt])
+  @@index([companyId, receiptNumber])
+  @@index([companyId, posSaleId])
 }

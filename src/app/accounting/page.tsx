@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Plus, RotateCcw, Lock, Unlock } from 'lucide-react';
+import { Plus, RotateCcw, Lock, Unlock, Pencil, Trash2, ListFilter } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
@@ -14,6 +14,8 @@ interface AccountRow {
   type: string;
   subType: string | null;
   systemRole: string;
+  isControlAccount?: boolean;
+  isActive?: boolean;
   totalDebit: number;
   totalCredit: number;
   netBalance: number;
@@ -58,6 +60,7 @@ export default function AccountingPage() {
   const [queryLoading, setQueryLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [showAccForm, setShowAccForm] = useState(false);
+  const [editingAccId, setEditingAccId] = useState<string | null>(null);
   const [showJnlForm, setShowJnlForm] = useState(false);
 
   const [accForm, setAccForm] = useState({ code: '', name: '', type: 'EXPENSE', subType: 'Operating Expense' });
@@ -123,20 +126,44 @@ export default function AccountingPage() {
 
   const handleAddAccount = async (e: React.FormEvent) => {
     e.preventDefault();
+    const isEdit = Boolean(editingAccId);
     const res = await fetch('/api/accounting/accounts', {
-      method: 'POST',
+      method: isEdit ? 'PATCH' : 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(accForm),
+      body: JSON.stringify(
+        isEdit ? { id: editingAccId, name: accForm.name, subType: accForm.subType } : accForm
+      ),
     });
     const d = await res.json();
     if (!res.ok) {
-      notify(d.error ?? 'Failed to add GL account', 'error');
+      notify(d.error ?? `Failed to ${isEdit ? 'update' : 'add'} GL account`, 'error');
       return;
     }
-    notify(`GL Account ${d.account.code} created.`);
+    notify(`GL Account ${d.account.code} ${isEdit ? 'updated' : 'created'}.`);
     setShowAccForm(false);
+    setEditingAccId(null);
     setAccForm({ code: '', name: '', type: 'EXPENSE', subType: 'Operating Expense' });
     await loadData();
+  };
+
+  const handleDeleteAccount = async (a: AccountRow) => {
+    const res = await fetch(`/api/accounting/accounts?id=${encodeURIComponent(a.id)}`, {
+      method: 'DELETE',
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      notify(d.error ?? 'Cannot delete account', 'error');
+      return;
+    }
+    notify(`Deleted GL account ${a.code}.`);
+    await loadData();
+  };
+
+  const startEditAccount = (a: AccountRow) => {
+    setEditingAccId(a.id);
+    setAccForm({ code: a.code, name: a.name, type: a.type, subType: a.subType ?? '' });
+    setTab('coa');
+    setShowAccForm(true);
   };
 
   const handlePostJournal = async (e: React.FormEvent) => {
@@ -160,6 +187,11 @@ export default function AccountingPage() {
     const d = await res.json();
     if (!res.ok) {
       notify(d.error ?? 'Failed to post journal', 'error');
+      return;
+    }
+    if (d.pendingApproval) {
+      notify('Journal exceeded approval threshold and was sent to the Security Approvals queue.', 'info');
+      setShowJnlForm(false);
       return;
     }
     notify(`Journal ${d.entry.entryNumber} posted.`);
@@ -208,12 +240,26 @@ export default function AccountingPage() {
           <button
             type="button"
             onClick={() => {
+              setEditingAccId(null);
+              setAccForm({ code: '', name: '', type: 'EXPENSE', subType: 'Operating Expense' });
               setTab('coa');
               setShowAccForm((v) => !v);
             }}
             className="px-3 py-1.5 rounded-md text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
           >
             + GL Account
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('journals');
+              setJnlDesc('Opening Balances');
+              setJnlRef('OB-START');
+              setShowJnlForm(true);
+            }}
+            className="px-3 py-1.5 rounded-md text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+          >
+            Opening Balances
           </button>
           <button
             type="button"
@@ -253,9 +299,9 @@ export default function AccountingPage() {
 
       {showAccForm && (
         <form onSubmit={handleAddAccount} className="mb-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
-          <input required placeholder="Code (e.g. 6600)" value={accForm.code} onChange={(e) => setAccForm({ ...accForm, code: e.target.value })} className="px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
+          <input required disabled={Boolean(editingAccId)} placeholder="Code (e.g. 6600)" value={accForm.code} onChange={(e) => setAccForm({ ...accForm, code: e.target.value })} className="px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60" />
           <input required placeholder="Account Name" value={accForm.name} onChange={(e) => setAccForm({ ...accForm, name: e.target.value })} className="px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-          <select value={accForm.type} onChange={(e) => setAccForm({ ...accForm, type: e.target.value })} className="px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+          <select disabled={Boolean(editingAccId)} value={accForm.type} onChange={(e) => setAccForm({ ...accForm, type: e.target.value })} className="px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60">
             <option value="ASSET">Asset</option>
             <option value="LIABILITY">Liability</option>
             <option value="EQUITY">Equity</option>
@@ -264,7 +310,9 @@ export default function AccountingPage() {
             <option value="EXPENSE">Expense</option>
           </select>
           <input placeholder="Sub-Type" value={accForm.subType} onChange={(e) => setAccForm({ ...accForm, subType: e.target.value })} className="px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-          <button type="submit" className="px-4 py-2 rounded bg-slate-900 text-white dark:bg-blue-600 font-semibold">Add Account</button>
+          <button type="submit" className="px-4 py-2 rounded bg-slate-900 text-white dark:bg-blue-600 font-semibold">
+            {editingAccId ? 'Update Account' : 'Add Account'}
+          </button>
         </form>
       )}
 
@@ -421,6 +469,7 @@ export default function AccountingPage() {
                 <th className="p-3 text-right">Total Debit</th>
                 <th className="p-3 text-right">Total Credit</th>
                 <th className="p-3 text-right">Net Balance</th>
+                <th className="p-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -442,6 +491,39 @@ export default function AccountingPage() {
                   <td className="p-3 text-right font-mono-num">{formatMoney(a.totalDebit, baseCurr)}</td>
                   <td className="p-3 text-right font-mono-num">{formatMoney(a.totalCredit, baseCurr)}</td>
                   <td className="p-3 text-right font-mono-num font-bold">{formatMoney(a.netBalance, baseCurr)}</td>
+                  <td className="p-3 text-right">
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        title="View GL Activity"
+                        onClick={() => {
+                          setSearch(a.code);
+                          setTab('journals');
+                        }}
+                        className="p-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        <ListFilter className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Edit Account"
+                        onClick={() => startEditAccount(a)}
+                        className="p-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      {!a.isControlAccount && a.systemRole === 'NONE' && (
+                        <button
+                          type="button"
+                          title="Delete Account"
+                          onClick={() => void handleDeleteAccount(a)}
+                          className="p-1 rounded border border-red-200 text-red-600 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -454,7 +536,12 @@ export default function AccountingPage() {
           {journals
             .filter((j) => {
               const q = search.trim().toLowerCase();
-              return !q || j.entryNumber.toLowerCase().includes(q) || j.description.toLowerCase().includes(q);
+              return (
+                !q ||
+                j.entryNumber.toLowerCase().includes(q) ||
+                j.description.toLowerCase().includes(q) ||
+                j.lines.some((l) => l.account.code.toLowerCase().includes(q) || l.account.name.toLowerCase().includes(q))
+              );
             })
             .map((j) => (
             <div key={j.id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 text-xs">

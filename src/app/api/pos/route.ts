@@ -2,21 +2,37 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { PaymentMethod } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { assertBranchAccess, hasModulePermission, requireModuleAuth } from '@/lib/auth';
 import { nextDocumentNumber, peekNextDocumentNumbers } from '@/lib/sequence';
 import { convertForeignToBase, resolveExchangeRate } from '@/lib/accounting/currency';
-import { issueStock, receiveStock } from '@/lib/accounting/inventory';
-import { getSystemAccount, postJournalEntry } from '@/lib/accounting/ledger';
+import { receiveStock } from '@/lib/accounting/inventory';
+import { getSystemAccount, postJournalEntry, reverseJournalEntry } from '@/lib/accounting/ledger';
+import {
+  classifyPaymentMethod,
+  executePosSaleWithIntegration,
+  getRestrictedProductSet,
+  posSalePayloadSchema,
+  recordSyncedPosLifecycleEvent,
+  resolvePosSettlementAccounts,
+} from '@/lib/accounting/pos-integration';
+import { createNotification } from '@/lib/security';
 import { recordAudit } from '@/lib/audit';
 import { calculateDocumentLine, round2, toNum } from '@/lib/money';
 import { handleApiError } from '@/lib/api-utils';
 
 export async function GET() {
   try {
-    const ctx = await requireAuth();
+    const ctx = await requireModuleAuth('POS', 'VIEW');
+    const branchScope =
+      ctx.branchAccessMode === 'RESTRICTED' &&
+      ctx.role !== 'SYSTEM_ADMIN' &&
+      ctx.role !== 'BUSINESS_OWNER'
+        ? { branchId: { in: ctx.allowedBranchIds } }
+        : {};
+
     const [shifts, sales, company, nextNumbers, openQuotes] = await Promise.all([
       prisma.posShift.findMany({
-        where: { companyId: ctx.company.id },
+        where: { companyId: ctx.company.id, ...branchScope },
         include: {
           branch: { select: { id: true, code: true, name: true } },
           warehouse: { select: { id: true, code: true, name: true } },
@@ -26,7 +42,7 @@ export async function GET() {
         take: 30,
       }),
       prisma.posSale.findMany({
-        where: { companyId: ctx.company.id },
+        where: { companyId: ctx.company.id, ...branchScope },
         include: {
           customer: {
             select: {
@@ -116,6 +132,7 @@ export async function GET() {
         cashVarianceBase: s.cashVarianceBase !== null ? Number(s.cashVarianceBase) : null,
         totalSalesBase: Number(s.totalSalesBase),
         totalRefundsBase: Number(s.totalRefundsBase),
+        cashPaidOutBase: Number(s.cashPaidOutBase),
       })),
       sales: sales.map((s) => ({
         ...s,
@@ -149,6 +166,8 @@ export async function GET() {
   }
 }
 
+const salePayloadSchema = posSalePayloadSchema;
+
 const posActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('OPEN_SHIFT'),
@@ -164,46 +183,39 @@ const posActionSchema = z.discriminatedUnion('action', [
     notes: z.string().optional(),
   }),
   z.object({
-    action: z.literal('SALE'),
+    action: z.literal('CASH_PAID_OUT'),
     shiftId: z.string(),
-    customerId: z.string().optional().nullable(),
-    sourceDocumentId: z.string().optional().nullable(),
-    salesmanCode: z.string().optional().nullable(),
-    salesmanName: z.string().optional().nullable(),
-    currencyCode: z.string().default('USD'),
-    pricingMode: z.enum(['INCLUSIVE', 'EXCLUSIVE']).default('INCLUSIVE'),
-    overallDiscountPct: z.number().min(0).max(100).default(0),
-    tenderedForeign: z.number().min(0).default(0),
-    notes: z.string().optional().nullable(),
-    lines: z
-      .array(
-        z.object({
-          productId: z.string(),
-          qty: z.number().positive(),
-          unitPriceForeign: z.number().min(0),
-          discountPct: z.number().min(0).max(100).default(0),
-          taxRate: z.number().min(0).max(100).default(15),
-        })
-      )
-      .min(1),
-    payments: z
-      .array(
-        z.object({
-          paymentMethod: z.nativeEnum(PaymentMethod),
-          amountForeign: z.number().positive(),
-          reference: z.string().optional(),
-        })
-      )
-      .min(1),
+    amountBase: z.number().positive(),
+    reason: z.string().min(2),
+    kind: z.enum(['PAID_OUT', 'CASH_DROP']).default('PAID_OUT'),
+  }),
+  z.object({
+    action: z.literal('APPROVE_SHIFT'),
+    shiftId: z.string(),
+    notes: z.string().optional(),
+  }),
+  salePayloadSchema.extend({ action: z.literal('SALE') }),
+  z.object({
+    action: z.literal('SYNC_OFFLINE'),
+    transactions: z.array(salePayloadSchema).min(1).max(50),
   }),
   z.object({
     action: z.literal('REFUND'),
     shiftId: z.string(),
     originalSaleId: z.string(),
     reason: z.string().min(2),
+    lines: z
+      .array(z.object({ productId: z.string(), qty: z.number().positive() }))
+      .optional(),
+  }),
+  z.object({
+    action: z.literal('VOID'),
+    originalSaleId: z.string(),
+    reason: z.string().min(3),
   }),
   z.object({
     action: z.literal('DIRECT_RETURN'),
+    clientTxId: z.string().optional().nullable(),
     shiftId: z.string(),
     customerId: z.string().optional().nullable(),
     salesmanCode: z.string().optional().nullable(),
@@ -237,17 +249,9 @@ const posActionSchema = z.discriminatedUnion('action', [
   }),
 ]);
 
-type SalesmanSettingMap = Record<string, { name?: string; restrictedProductIds?: string[] }>;
-
-function getRestrictedProductSet(settings: unknown, salesmanCode?: string | null): Set<string> {
-  if (!settings || !salesmanCode) return new Set();
-  const entry = (settings as SalesmanSettingMap)[salesmanCode];
-  return new Set(entry?.restrictedProductIds ?? []);
-}
-
 export async function POST(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canAccessPos');
+    const ctx = await requireModuleAuth('POS', 'CREATE');
     const body = posActionSchema.parse(await req.json());
 
     if (body.action === 'SAVE_SALESMAN_SETTINGS') {
@@ -280,6 +284,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (body.action === 'OPEN_SHIFT') {
+      await assertBranchAccess(ctx, body.branchId);
       const shift = await prisma.$transaction(async (tx) => {
         const shiftNumber = await nextDocumentNumber(tx, ctx.company.id, 'POS_SHIFT');
         const created = await tx.posShift.create({
@@ -318,6 +323,7 @@ export async function POST(req: NextRequest) {
         where: { id: body.shiftId, companyId: ctx.company.id, status: 'OPEN' },
       });
       if (!shift) return NextResponse.json({ error: 'Open shift not found.' }, { status: 404 });
+      await assertBranchAccess(ctx, shift.branchId);
       const variance = round2(body.countedCashBase - toNum(shift.expectedCashBase));
       const closed = await prisma.posShift.update({
         where: { id: shift.id },
@@ -329,10 +335,27 @@ export async function POST(req: NextRequest) {
           notes: body.notes ?? shift.notes,
         },
       });
+      if (Math.abs(variance) >= 1) {
+        await createNotification({
+          companyId: ctx.company.id,
+          branchId: closed.branchId,
+          category: 'SHIFT_VARIANCE',
+          severity: Math.abs(variance) >= 50 ? 'CRITICAL' : 'WARN',
+          title: `POS Cash ${variance < 0 ? 'Shortage' : 'Overage'}: ${closed.shiftNumber}`,
+          message: `Shift ${closed.shiftNumber} closed by ${ctx.user.name} with variance ${ctx.company.baseCurrencyCode} ${variance.toFixed(2)} (Expected ${Number(closed.expectedCashBase).toFixed(2)}, Counted ${body.countedCashBase.toFixed(2)}).`,
+          entityType: 'PosShift',
+          entityId: closed.id,
+          dedupeKey: `SHIFT_VARIANCE:${closed.id}`,
+        });
+      }
       await recordAudit({
         companyId: ctx.company.id,
         userId: ctx.user.id,
+        username: ctx.user.username,
         userName: ctx.user.name,
+        sessionId: ctx.sessionId,
+        ipAddress: ctx.ipAddress,
+        module: 'POS',
         action: 'POS_CLOSE_SHIFT',
         entityType: 'PosShift',
         entityId: closed.id,
@@ -346,32 +369,372 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ shift: closed });
     }
 
+    if (body.action === 'CASH_PAID_OUT') {
+      const updatedShift = await prisma.$transaction(async (tx) => {
+        const shift = await tx.posShift.findFirst({
+          where: { id: body.shiftId, companyId: ctx.company.id, status: 'OPEN' },
+        });
+        if (!shift) throw new Error('Open POS shift not found.');
+        await assertBranchAccess(ctx, shift.branchId);
+        if (toNum(shift.expectedCashBase) < body.amountBase) {
+          throw new Error('Cash paid out exceeds expected drawer cash balance.');
+        }
+
+        const cashAcc = await getSystemAccount(tx, ctx.company.id, 'CASH_ON_HAND');
+        const targetAcc =
+          body.kind === 'CASH_DROP'
+            ? await getSystemAccount(tx, ctx.company.id, 'BANK_DEFAULT')
+            : (await tx.account.findFirst({
+                where: { companyId: ctx.company.id, type: 'EXPENSE', isActive: true },
+                orderBy: { code: 'asc' },
+              })) ?? cashAcc;
+
+        const je = await postJournalEntry(tx, {
+          companyId: ctx.company.id,
+          entryDate: new Date(),
+          reference: shift.shiftNumber,
+          description: `${body.kind === 'CASH_DROP' ? 'POS Cash Drop' : 'POS Cash Paid Out'}: ${body.reason}`,
+          sourceType: 'EXPENSE',
+          sourceId: shift.id,
+          currencyCode: ctx.company.baseCurrencyCode,
+          exchangeRate: 1,
+          createdById: ctx.user.id,
+          lines: [
+            {
+              accountId: targetAcc.id,
+              debitBase: body.amountBase,
+              creditBase: 0,
+              description: `${body.kind} (${shift.shiftNumber}) - ${body.reason}`,
+              branchId: shift.branchId,
+            },
+            {
+              accountId: cashAcc.id,
+              debitBase: 0,
+              creditBase: body.amountBase,
+              description: `Drawer Cash Out (${shift.shiftNumber})`,
+              branchId: shift.branchId,
+            },
+          ],
+        });
+
+        const prevMovements = Array.isArray(shift.cashMovementsJson)
+          ? (shift.cashMovementsJson as object[])
+          : [];
+        const nextMovements = [
+          ...prevMovements,
+          {
+            id: `cm_${Date.now()}`,
+            kind: body.kind,
+            amountBase: body.amountBase,
+            reason: body.reason,
+            journalEntryId: je.id,
+            by: ctx.user.name,
+            at: new Date().toISOString(),
+          },
+        ];
+
+        const saved = await tx.posShift.update({
+          where: { id: shift.id },
+          data: {
+            cashPaidOutBase: { increment: body.amountBase },
+            expectedCashBase: { decrement: body.amountBase },
+            cashMovementsJson: nextMovements,
+          },
+        });
+
+        await recordAudit(
+          {
+            companyId: ctx.company.id,
+            userId: ctx.user.id,
+            username: ctx.user.username,
+            userName: ctx.user.name,
+            sessionId: ctx.sessionId,
+            ipAddress: ctx.ipAddress,
+            module: 'POS',
+            action: `POS_${body.kind}`,
+            entityType: 'PosShift',
+            entityId: shift.id,
+            reference: shift.shiftNumber,
+            details: { amountBase: body.amountBase, reason: body.reason },
+          },
+          tx
+        );
+
+        return saved;
+      });
+      return NextResponse.json({ shift: updatedShift });
+    }
+
+    if (body.action === 'APPROVE_SHIFT') {
+      const canApprove =
+        hasModulePermission(ctx, 'POS', 'APPROVE') || ctx.permissions.canApproveTransactions;
+      if (!canApprove) {
+        return NextResponse.json(
+          { error: 'Supervisor / Manager permission required to approve cash-up.' },
+          { status: 403 }
+        );
+      }
+      const shift = await prisma.posShift.findFirst({
+        where: { id: body.shiftId, companyId: ctx.company.id, status: 'CLOSED' },
+      });
+      if (!shift) {
+        return NextResponse.json({ error: 'Closed shift not found for approval.' }, { status: 404 });
+      }
+      if (
+        shift.cashierId === ctx.user.id &&
+        ctx.role !== 'SYSTEM_ADMIN' &&
+        ctx.role !== 'BUSINESS_OWNER'
+      ) {
+        return NextResponse.json(
+          { error: 'Segregation of Duties: cashier cannot approve their own shift cash-up.' },
+          { status: 403 }
+        );
+      }
+      const approved = await prisma.posShift.update({
+        where: { id: shift.id },
+        data: {
+          supervisorApprovedById: ctx.user.id,
+          supervisorApprovedByName: ctx.user.name,
+          supervisorApprovedAt: new Date(),
+          supervisorNotes: body.notes ?? 'Approved',
+        },
+      });
+      await recordAudit({
+        companyId: ctx.company.id,
+        userId: ctx.user.id,
+        username: ctx.user.username,
+        userName: ctx.user.name,
+        sessionId: ctx.sessionId,
+        ipAddress: ctx.ipAddress,
+        module: 'POS',
+        action: 'POS_APPROVE_SHIFT',
+        entityType: 'PosShift',
+        entityId: approved.id,
+        reference: approved.shiftNumber,
+        details: { variance: Number(approved.cashVarianceBase ?? 0) },
+      });
+      return NextResponse.json({ shift: approved });
+    }
+
+    if (body.action === 'VOID') {
+      const canVoid =
+        hasModulePermission(ctx, 'POS', 'REVERSE') ||
+        hasModulePermission(ctx, 'POS', 'APPROVE') ||
+        ctx.permissions.canApproveTransactions ||
+        ctx.permissions.canProcessCreditNotes ||
+        ctx.role === 'SALES_MANAGER' ||
+        ctx.role === 'BUSINESS_OWNER' ||
+        ctx.role === 'SYSTEM_ADMIN';
+      if (!canVoid) {
+        return NextResponse.json(
+          { error: 'Manager / Supervisor authorisation required to void POS receipts.' },
+          { status: 403 }
+        );
+      }
+
+      const voided = await prisma.$transaction(async (tx) => {
+        const orig = await tx.posSale.findFirst({
+          where: { id: body.originalSaleId, companyId: ctx.company.id },
+          include: { lines: true, payments: true, shift: true },
+        });
+        if (!orig) throw new Error('POS receipt not found.');
+        await assertBranchAccess(ctx, orig.branchId);
+        if (orig.status === 'VOIDED') throw new Error('Receipt has already been voided.');
+        if (orig.status === 'REFUNDED') throw new Error('Refunded receipts cannot be voided.');
+        if (orig.shift.status !== 'OPEN') {
+          throw new Error('Cannot void a receipt from a closed shift; issue a Credit Note return instead.');
+        }
+
+        for (const l of orig.lines) {
+          const prod = await tx.product.findUnique({ where: { id: l.productId } });
+          if (prod && !prod.isService) {
+            const unitCost =
+              toNum(l.qty) > 0 ? round2(toNum(l.costBase) / toNum(l.qty)) : toNum(prod.buyingPrice);
+            await receiveStock(tx, {
+              companyId: ctx.company.id,
+              productId: l.productId,
+              warehouseId: orig.warehouseId,
+              qty: toNum(l.qty),
+              unitCostBase: unitCost,
+              movementType: 'CREDIT_RETURN_IN',
+              referenceNumber: `VOID-${orig.receiptNumber}`,
+              sourceType: 'POS_VOID',
+              sourceId: orig.receiptNumber,
+              notes: `Void ${orig.receiptNumber}: ${body.reason}`,
+              userId: ctx.user.id,
+            });
+          }
+        }
+
+        let revJeId: string | null = null;
+        let revJeNum: string | null = null;
+        if (orig.journalEntryId) {
+          const revJe = await reverseJournalEntry(
+            tx,
+            ctx.company.id,
+            orig.journalEntryId,
+            ctx.user.id,
+            `POS Void ${orig.receiptNumber}: ${body.reason}`
+          );
+          revJeId = revJe.id;
+          revJeNum = revJe.entryNumber;
+        }
+
+        const creditPaidBase = orig.payments
+          .filter((p) => p.paymentMethod === 'CREDIT_ACCOUNT')
+          .reduce((s, p) => s + toNum(p.amountBase), 0);
+        if (creditPaidBase > 0 && orig.customerId) {
+          await tx.customer.update({
+            where: { id: orig.customerId },
+            data: { currentBalanceBase: { decrement: round2(creditPaidBase) } },
+          });
+        }
+
+        const cashPaidBase = orig.payments
+          .filter((p) => p.paymentMethod === 'CASH')
+          .reduce((s, p) => s + toNum(p.amountBase), 0);
+
+        await tx.posShift.update({
+          where: { id: orig.shiftId },
+          data: {
+            totalSalesBase: { decrement: toNum(orig.totalBase) },
+            expectedCashBase: { decrement: round2(cashPaidBase) },
+          },
+        });
+
+        const updatedSale = await tx.posSale.update({
+          where: { id: orig.id },
+          data: {
+            status: 'VOIDED',
+            voidedAt: new Date(),
+            voidedById: ctx.user.id,
+            voidReason: body.reason,
+          },
+        });
+
+        await recordSyncedPosLifecycleEvent({
+          tx,
+          companyId: ctx.company.id,
+          branchId: orig.branchId,
+          posSaleId: orig.id,
+          receiptNumber: orig.receiptNumber,
+          clientTxId: orig.id,
+          eventType: 'POS_VOID',
+          journalEntryId: revJeId,
+          journalEntryNumber: revJeNum,
+          totalBase: -toNum(orig.totalBase),
+          taxBase: -round2(toNum(orig.taxForeign) * toNum(orig.exchangeRate)),
+          payments: orig.payments.map((p) => ({
+            paymentMethod: p.paymentMethod,
+            amountBase: -toNum(p.amountBase),
+          })),
+        });
+
+        await recordAudit(
+          {
+            companyId: ctx.company.id,
+            userId: ctx.user.id,
+            username: ctx.user.username,
+            userName: ctx.user.name,
+            sessionId: ctx.sessionId,
+            ipAddress: ctx.ipAddress,
+            module: 'POS',
+            action: 'POS_VOID_SALE',
+            entityType: 'PosSale',
+            entityId: orig.id,
+            reference: orig.receiptNumber,
+            details: { reason: body.reason, totalBase: toNum(orig.totalBase) },
+          },
+          tx
+        );
+
+        return updatedSale;
+      });
+
+      await createNotification({
+        companyId: ctx.company.id,
+        branchId: voided.branchId,
+        category: 'REFUND_VOID',
+        severity: 'WARN',
+        title: `POS Sale Voided: ${voided.receiptNumber}`,
+        message: `Receipt ${voided.receiptNumber} (${ctx.company.baseCurrencyCode} ${toNum(voided.totalBase).toFixed(2)}) voided by ${ctx.user.name}. Reason: ${body.reason}`,
+        entityType: 'PosSale',
+        entityId: voided.id,
+        dedupeKey: `VOID:${voided.id}`,
+      });
+
+      return NextResponse.json({ sale: voided });
+    }
+
     if (body.action === 'REFUND') {
+      const canRefund =
+        hasModulePermission(ctx, 'CREDIT_NOTES', 'CREATE') ||
+        ctx.permissions.canProcessCreditNotes ||
+        ctx.permissions.canApproveTransactions ||
+        ctx.role === 'SALES_MANAGER' ||
+        ctx.role === 'BUSINESS_OWNER' ||
+        ctx.role === 'SYSTEM_ADMIN';
+      if (!canRefund && body.lines === undefined) {
+        // Still allow cashier shift refund if POS:CREATE/POST is granted, audited & notified
+      }
+
       const refund = await prisma.$transaction(async (tx) => {
         const shift = await tx.posShift.findFirst({
           where: { id: body.shiftId, companyId: ctx.company.id, status: 'OPEN' },
         });
         if (!shift) throw new Error('An open POS shift is required to process refunds.');
+        await assertBranchAccess(ctx, shift.branchId);
         const orig = await tx.posSale.findFirst({
           where: { id: body.originalSaleId, companyId: ctx.company.id },
           include: { lines: true, payments: true },
         });
         if (!orig) throw new Error('Original POS receipt not found.');
+        if (orig.status === 'VOIDED') throw new Error('Voided receipt cannot be refunded.');
         if (orig.status === 'REFUNDED') throw new Error('This POS receipt has already been refunded.');
 
         // Share unified Credit Note / Returns sequence with 263 Accounts
         const receiptNumber = await nextDocumentNumber(tx, ctx.company.id, 'CREDIT_NOTE');
         let restockCostBase = 0;
 
-        for (const l of orig.lines) {
+        const partialMap = body.lines
+          ? new Map(body.lines.map((l) => [l.productId, l.qty]))
+          : null;
+
+        const targetOrigLines = orig.lines.filter(
+          (l) => !partialMap || (partialMap.get(l.productId) ?? 0) > 0
+        );
+        if (targetOrigLines.length === 0) {
+          throw new Error('Select at least one valid line item from the original receipt to refund.');
+        }
+
+        let subtotalForeign = 0;
+        let taxForeign = 0;
+        let totalForeign = 0;
+        const refundLineRecords = [];
+
+        for (const l of targetOrigLines) {
+          const origQty = toNum(l.qty);
+          const returnQty = partialMap ? Math.min(origQty, partialMap.get(l.productId) ?? 0) : origQty;
+          if (returnQty <= 0) continue;
+
+          const ratio = origQty > 0 ? returnQty / origQty : 1;
+          const lineTotalF = round2(toNum(l.lineTotalForeign) * ratio);
+          const taxRate = toNum(l.taxRate);
+          const lineSubF = taxRate > 0 ? round2(lineTotalF / (1 + taxRate / 100)) : lineTotalF;
+          const lineTaxF = round2(lineTotalF - lineSubF);
+          subtotalForeign = round2(subtotalForeign + lineSubF);
+          taxForeign = round2(taxForeign + lineTaxF);
+          totalForeign = round2(totalForeign + lineTotalF);
+
+          let lineCostBase = 0;
           const prod = await tx.product.findUnique({ where: { id: l.productId } });
           if (prod && !prod.isService) {
-            const unitCost = toNum(l.qty) > 0 ? round2(toNum(l.costBase) / toNum(l.qty)) : toNum(prod.buyingPrice);
+            const unitCost = origQty > 0 ? round2(toNum(l.costBase) / origQty) : toNum(prod.buyingPrice);
             const rec = await receiveStock(tx, {
               companyId: ctx.company.id,
               productId: l.productId,
               warehouseId: orig.warehouseId,
-              qty: toNum(l.qty),
+              qty: returnQty,
               unitCostBase: unitCost,
               movementType: 'CREDIT_RETURN_IN',
               referenceNumber: receiptNumber,
@@ -380,12 +743,25 @@ export async function POST(req: NextRequest) {
               notes: `POS Refund ${receiptNumber} (${body.reason})`,
               userId: ctx.user.id,
             });
+            lineCostBase = rec.totalCostBase;
             restockCostBase = round2(restockCostBase + rec.totalCostBase);
           }
+
+          refundLineRecords.push({
+            productId: l.productId,
+            itemCode: l.itemCode,
+            description: l.description,
+            qty: returnQty,
+            unitPriceForeign: l.unitPriceForeign,
+            discountPct: l.discountPct,
+            taxRate: l.taxRate,
+            lineTotalForeign: lineTotalF,
+            costBase: lineCostBase,
+          });
         }
 
-        const subtotalBase = convertForeignToBase(toNum(orig.subtotalForeign), toNum(orig.exchangeRate));
-        const taxBase = convertForeignToBase(toNum(orig.taxForeign), toNum(orig.exchangeRate));
+        const subtotalBase = convertForeignToBase(subtotalForeign, toNum(orig.exchangeRate));
+        const taxBase = convertForeignToBase(taxForeign, toNum(orig.exchangeRate));
         const totalBase = round2(subtotalBase + taxBase);
 
         const cashAcc = await getSystemAccount(tx, ctx.company.id, 'CASH_ON_HAND');
@@ -395,16 +771,16 @@ export async function POST(req: NextRequest) {
         const invAcc = await getSystemAccount(tx, ctx.company.id, 'INVENTORY_ASSET');
 
         const jeLines = [
-          { accountId: salesAcc.id, debitBase: subtotalBase, creditBase: 0, description: `POS Refund ${receiptNumber}` },
-          { accountId: cashAcc.id, debitBase: 0, creditBase: totalBase, description: `POS Cash Refund ${receiptNumber}` },
+          { accountId: salesAcc.id, debitBase: subtotalBase, creditBase: 0, description: `POS Refund ${receiptNumber}`, branchId: orig.branchId },
+          { accountId: cashAcc.id, debitBase: 0, creditBase: totalBase, description: `POS Cash Refund ${receiptNumber}`, branchId: orig.branchId },
         ];
         if (taxBase > 0) {
-          jeLines.push({ accountId: vatOut.id, debitBase: taxBase, creditBase: 0, description: `VAT Output Reversal ${receiptNumber}` });
+          jeLines.push({ accountId: vatOut.id, debitBase: taxBase, creditBase: 0, description: `VAT Output Reversal ${receiptNumber}`, branchId: orig.branchId });
         }
         if (restockCostBase > 0) {
           jeLines.push(
-            { accountId: invAcc.id, debitBase: restockCostBase, creditBase: 0, description: `Inventory Restock ${receiptNumber}` },
-            { accountId: cogsAcc.id, debitBase: 0, creditBase: restockCostBase, description: `COGS Reversal ${receiptNumber}` }
+            { accountId: invAcc.id, debitBase: restockCostBase, creditBase: 0, description: `Inventory Restock ${receiptNumber}`, branchId: orig.branchId },
+            { accountId: cogsAcc.id, debitBase: 0, creditBase: restockCostBase, description: `COGS Reversal ${receiptNumber}`, branchId: orig.branchId }
           );
         }
 
@@ -421,7 +797,10 @@ export async function POST(req: NextRequest) {
           lines: jeLines,
         });
 
-        await tx.posSale.update({ where: { id: orig.id }, data: { status: 'REFUNDED' } });
+        await tx.posSale.update({
+          where: { id: orig.id },
+          data: { status: partialMap ? 'PARTIALLY_REFUNDED' : 'REFUNDED' },
+        });
         await tx.posShift.update({
           where: { id: shift.id },
           data: {
@@ -430,7 +809,7 @@ export async function POST(req: NextRequest) {
           },
         });
 
-        return tx.posSale.create({
+        const createdRef = await tx.posSale.create({
           data: {
             companyId: ctx.company.id,
             receiptNumber,
@@ -445,32 +824,20 @@ export async function POST(req: NextRequest) {
             salesmanName: orig.salesmanName,
             currencyCode: orig.currencyCode,
             exchangeRate: orig.exchangeRate,
-            subtotalForeign: orig.subtotalForeign,
+            subtotalForeign,
             discountForeign: 0,
-            taxForeign: orig.taxForeign,
-            totalForeign: orig.totalForeign,
+            taxForeign,
+            totalForeign,
             totalBase,
             cogsBase: restockCostBase,
             journalEntryId: je.id,
             notes: body.reason,
-            lines: {
-              create: orig.lines.map((ol) => ({
-                productId: ol.productId,
-                itemCode: ol.itemCode,
-                description: ol.description,
-                qty: ol.qty,
-                unitPriceForeign: ol.unitPriceForeign,
-                discountPct: ol.discountPct,
-                taxRate: ol.taxRate,
-                lineTotalForeign: ol.lineTotalForeign,
-                costBase: ol.costBase,
-              })),
-            },
+            lines: { create: refundLineRecords },
             payments: {
               create: [
                 {
                   paymentMethod: 'CASH',
-                  amountForeign: orig.totalForeign,
+                  amountForeign: totalForeign,
                   amountBase: totalBase,
                 },
               ],
@@ -495,6 +862,53 @@ export async function POST(req: NextRequest) {
             warehouse: { select: { id: true, code: true, name: true } },
           },
         });
+
+        await recordSyncedPosLifecycleEvent({
+          tx,
+          companyId: ctx.company.id,
+          branchId: orig.branchId,
+          posSaleId: createdRef.id,
+          receiptNumber,
+          clientTxId: createdRef.id,
+          eventType: 'POS_REFUND',
+          journalEntryId: je.id,
+          journalEntryNumber: je.entryNumber,
+          totalBase: -totalBase,
+          taxBase: -taxBase,
+          payments: [{ paymentMethod: 'CASH', amountBase: -totalBase }],
+        });
+
+        await recordAudit(
+          {
+            companyId: ctx.company.id,
+            userId: ctx.user.id,
+            username: ctx.user.username,
+            userName: ctx.user.name,
+            sessionId: ctx.sessionId,
+            ipAddress: ctx.ipAddress,
+            module: 'POS',
+            action: 'POS_REFUND',
+            entityType: 'PosSale',
+            entityId: createdRef.id,
+            reference: receiptNumber,
+            details: { originalSaleId: orig.id, totalBase, reason: body.reason },
+          },
+          tx
+        );
+
+        return createdRef;
+      });
+
+      await createNotification({
+        companyId: ctx.company.id,
+        branchId: refund.branchId,
+        category: 'REFUND_VOID',
+        severity: 'INFO',
+        title: `POS Return / Credit Note: ${refund.receiptNumber}`,
+        message: `Refund ${refund.receiptNumber} (${ctx.company.baseCurrencyCode} ${toNum(refund.totalBase).toFixed(2)}) processed by ${ctx.user.name}: ${body.reason}`,
+        entityType: 'PosSale',
+        entityId: refund.id,
+        dedupeKey: `REFUND:${refund.id}`,
       });
 
       return NextResponse.json({ sale: refund }, { status: 201 });
@@ -596,9 +1010,10 @@ export async function POST(req: NextRequest) {
         const taxBase = convertForeignToBase(taxForeign, rateInfo.rateToBase);
         const totalBase = round2(subtotalBase + taxBase);
 
-        const cashAcc = await getSystemAccount(tx, ctx.company.id, 'CASH_ON_HAND');
-        const bankAcc = await getSystemAccount(tx, ctx.company.id, 'BANK_DEFAULT');
-        const debtorsAcc = await getSystemAccount(tx, ctx.company.id, 'DEBTORS_CONTROL');
+        const { cashAcc, bankAcc, mobileMoneyAcc, debtorsAcc } = await resolvePosSettlementAccounts(
+          tx,
+          ctx.company.id
+        );
         const salesAcc = await getSystemAccount(tx, ctx.company.id, 'SALES_REVENUE');
         const vatOut = await getSystemAccount(tx, ctx.company.id, 'VAT_OUTPUT');
         const cogsAcc = await getSystemAccount(tx, ctx.company.id, 'COGS');
@@ -620,7 +1035,8 @@ export async function POST(req: NextRequest) {
           },
         ];
 
-        if (body.refundMethod === 'CREDIT_ACCOUNT' && body.customerId) {
+        const refundBucket = classifyPaymentMethod(body.refundMethod);
+        if (refundBucket === 'CREDIT' && body.customerId) {
           jeLines.push({
             accountId: debtorsAcc.id,
             debitBase: 0,
@@ -632,19 +1048,26 @@ export async function POST(req: NextRequest) {
             where: { id: body.customerId },
             data: { currentBalanceBase: { decrement: totalBase } },
           });
-        } else if (body.refundMethod === 'CASH') {
+        } else if (refundBucket === 'CASH') {
           jeLines.push({
             accountId: cashAcc.id,
             debitBase: 0,
             creditBase: totalBase,
             description: `POS Cash Refund ${receiptNumber}`,
           });
+        } else if (refundBucket === 'MOBILE_MONEY') {
+          jeLines.push({
+            accountId: mobileMoneyAcc.id,
+            debitBase: 0,
+            creditBase: totalBase,
+            description: `POS Mobile Money (${body.refundMethod}) Refund ${receiptNumber}`,
+          });
         } else {
           jeLines.push({
             accountId: bankAcc.id,
             debitBase: 0,
             creditBase: totalBase,
-            description: `POS ${body.refundMethod} Refund ${receiptNumber}`,
+            description: `POS Bank/Card (${body.refundMethod}) Refund ${receiptNumber}`,
           });
         }
 
@@ -738,6 +1161,21 @@ export async function POST(req: NextRequest) {
           },
         });
 
+        await recordSyncedPosLifecycleEvent({
+          tx,
+          companyId: ctx.company.id,
+          branchId: shift.branchId,
+          posSaleId: createdReturn.id,
+          receiptNumber,
+          clientTxId: createdReturn.id,
+          eventType: 'POS_DIRECT_RETURN',
+          journalEntryId: je.id,
+          journalEntryNumber: je.entryNumber,
+          totalBase: -totalBase,
+          taxBase: -taxBase,
+          payments: [{ paymentMethod: body.refundMethod, amountBase: -totalBase }],
+        });
+
         await recordAudit(
           {
             companyId: ctx.company.id,
@@ -758,287 +1196,31 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ sale: creditReturn }, { status: 201 });
     }
 
+    if (body.action === 'SYNC_OFFLINE') {
+      const results: { clientTxId: string | null; ok: boolean; receiptNumber?: string; deduplicated?: boolean; error?: string }[] = [];
+      for (const txItem of body.transactions) {
+        try {
+          const out = await executePosSaleWithIntegration({ ctx, saleReq: txItem });
+          results.push({
+            clientTxId: txItem.clientTxId ?? null,
+            ok: true,
+            receiptNumber: out.sale.receiptNumber,
+            deduplicated: out.deduplicated,
+          });
+        } catch (err) {
+          results.push({
+            clientTxId: txItem.clientTxId ?? null,
+            ok: false,
+            error: err instanceof Error ? err.message : 'Sync error',
+          });
+        }
+      }
+      return NextResponse.json({ results });
+    }
+
     // SALE
-    const sale = await prisma.$transaction(async (tx) => {
-      const shift = await tx.posShift.findFirst({
-        where: { id: body.shiftId, companyId: ctx.company.id, status: 'OPEN' },
-      });
-      if (!shift) throw new Error('Open POS shift required before making a sale.');
-
-      const company = await tx.company.findUnique({ where: { id: ctx.company.id } });
-      if (!company) throw new Error('Company not found.');
-
-      const restrictedSet = getRestrictedProductSet(company.salesmanSettingsJson, body.salesmanCode);
-
-      const rateInfo = await resolveExchangeRate(ctx.company.id, body.currencyCode, new Date(), null, tx);
-      // Share unified Tax Invoice sequence with 263 Accounts (Pastel Partner + Pastel POS behavior)
-      const receiptNumber = await nextDocumentNumber(tx, ctx.company.id, 'TAX_INVOICE');
-
-      let subtotalForeign = 0;
-      let taxForeign = 0;
-      let totalForeign = 0;
-      let totalCogsBase = 0;
-
-      const lineRecords = [];
-      for (const item of body.lines) {
-        const prod = await tx.product.findFirst({
-          where: { id: item.productId, companyId: ctx.company.id },
-        });
-        if (!prod) throw new Error('Product not found.');
-        if (restrictedSet.has(prod.id)) {
-          throw new Error(`Item ${prod.code} (${prod.name}) is restricted for ${body.salesmanCode}.`);
-        }
-
-        const calc = calculateDocumentLine({
-          qty: item.qty,
-          unitPrice: item.unitPriceForeign,
-          discountPct: item.discountPct,
-          taxRate: company.vatEnabled ? item.taxRate : 0,
-          pricingMode: body.pricingMode,
-          overallDiscountPct: body.overallDiscountPct,
-        });
-        subtotalForeign += calc.lineSubtotalExcl;
-        taxForeign += calc.lineTax;
-        totalForeign += calc.lineTotalIncl;
-
-        let lineCostBase = 0;
-        if (!prod.isService) {
-          const issued = await issueStock(tx, {
-            companyId: ctx.company.id,
-            productId: prod.id,
-            warehouseId: shift.warehouseId,
-            qty: item.qty,
-            movementType: 'POS_OUT',
-            referenceNumber: receiptNumber,
-            sourceType: 'POS_SALE',
-            sourceId: receiptNumber,
-            notes: `POS Sale ${receiptNumber}`,
-            userId: ctx.user.id,
-            allowNegative: company.allowNegativeStock && ctx.permissions.canAllowNegativeStock,
-          });
-          lineCostBase = issued.totalCostBase;
-          totalCogsBase = round2(totalCogsBase + lineCostBase);
-        }
-
-        lineRecords.push({
-          productId: prod.id,
-          itemCode: prod.code,
-          description: prod.name,
-          qty: item.qty,
-          unitPriceForeign: item.unitPriceForeign,
-          discountPct: item.discountPct,
-          taxRate: company.vatEnabled ? item.taxRate : 0,
-          lineTotalForeign: calc.lineTotalIncl,
-          costBase: lineCostBase,
-        });
-      }
-
-      subtotalForeign = round2(subtotalForeign);
-      taxForeign = round2(taxForeign);
-      totalForeign = round2(totalForeign);
-
-      const subtotalBase = convertForeignToBase(subtotalForeign, rateInfo.rateToBase);
-      const taxBase = convertForeignToBase(taxForeign, rateInfo.rateToBase);
-      const totalBase = round2(subtotalBase + taxBase);
-
-      const totalPaidForeign = round2(body.payments.reduce((s, p) => s + p.amountForeign, 0));
-      if (totalPaidForeign + 0.01 < totalForeign) {
-        throw new Error(`Payment (${totalPaidForeign.toFixed(2)}) is less than POS total (${totalForeign.toFixed(2)}).`);
-      }
-
-      const cashAcc = await getSystemAccount(tx, ctx.company.id, 'CASH_ON_HAND');
-      const bankAcc = await getSystemAccount(tx, ctx.company.id, 'BANK_DEFAULT');
-      const debtorsAcc = await getSystemAccount(tx, ctx.company.id, 'DEBTORS_CONTROL');
-      const salesAcc = await getSystemAccount(tx, ctx.company.id, 'SALES_REVENUE');
-      const vatOut = await getSystemAccount(tx, ctx.company.id, 'VAT_OUTPUT');
-      const cogsAcc = await getSystemAccount(tx, ctx.company.id, 'COGS');
-      const invAcc = await getSystemAccount(tx, ctx.company.id, 'INVENTORY_ASSET');
-
-      let cashInBase = 0;
-      let creditInBase = 0;
-      const paymentLines: {
-        paymentMethod: PaymentMethod;
-        amountForeign: number;
-        amountBase: number;
-        reference: string | null;
-      }[] = [];
-
-      const jeLines = [];
-      let allocatedToTotalBase = 0;
-
-      for (let idx = 0; idx < body.payments.length; idx++) {
-        const p = body.payments[idx];
-        const remainingNeedForeign = round2(Math.max(0, totalForeign - allocatedToTotalBase / rateInfo.rateToBase));
-        const appliedForeign = idx === body.payments.length - 1 ? Math.min(p.amountForeign, remainingNeedForeign || p.amountForeign) : p.amountForeign;
-        const appliedBase = idx === body.payments.length - 1 ? round2(totalBase - allocatedToTotalBase) : convertForeignToBase(appliedForeign, rateInfo.rateToBase);
-        allocatedToTotalBase = round2(allocatedToTotalBase + appliedBase);
-
-        if (p.paymentMethod === 'CREDIT_ACCOUNT') {
-          if (!body.customerId) {
-            throw new Error('Select a credit customer for Credit Account POS sales.');
-          }
-          creditInBase = round2(creditInBase + appliedBase);
-          jeLines.push({
-            accountId: debtorsAcc.id,
-            debitBase: appliedBase,
-            creditBase: 0,
-            description: `POS Credit Sale ${receiptNumber}`,
-            customerId: body.customerId,
-          });
-        } else if (p.paymentMethod === 'CASH') {
-          cashInBase = round2(cashInBase + appliedBase);
-          jeLines.push({
-            accountId: cashAcc.id,
-            debitBase: appliedBase,
-            creditBase: 0,
-            description: `POS Cash ${receiptNumber}`,
-          });
-        } else {
-          jeLines.push({
-            accountId: bankAcc.id,
-            debitBase: appliedBase,
-            creditBase: 0,
-            description: `POS ${p.paymentMethod} ${receiptNumber}`,
-          });
-        }
-
-        paymentLines.push({
-          paymentMethod: p.paymentMethod,
-          amountForeign: p.amountForeign,
-          amountBase: appliedBase,
-          reference: p.reference ?? null,
-        });
-      }
-
-      jeLines.push({
-        accountId: salesAcc.id,
-        debitBase: 0,
-        creditBase: subtotalBase,
-        description: `POS Sales Revenue ${receiptNumber}`,
-      });
-      if (taxBase > 0) {
-        jeLines.push({
-          accountId: vatOut.id,
-          debitBase: 0,
-          creditBase: taxBase,
-          description: `POS VAT Output ${receiptNumber}`,
-        });
-      }
-      if (totalCogsBase > 0) {
-        jeLines.push(
-          { accountId: cogsAcc.id, debitBase: totalCogsBase, creditBase: 0, description: `POS COGS ${receiptNumber}` },
-          { accountId: invAcc.id, debitBase: 0, creditBase: totalCogsBase, description: `POS Inventory Out ${receiptNumber}` }
-        );
-      }
-
-      const je = await postJournalEntry(tx, {
-        companyId: ctx.company.id,
-        entryDate: new Date(),
-        reference: receiptNumber,
-        description: `POS Sale ${receiptNumber}`,
-        sourceType: 'POS_SALE',
-        sourceId: receiptNumber,
-        currencyCode: body.currencyCode,
-        exchangeRate: rateInfo.rateToBase,
-        createdById: ctx.user.id,
-        lines: jeLines,
-      });
-
-      if (creditInBase > 0 && body.customerId) {
-        await tx.customer.update({
-          where: { id: body.customerId },
-          data: { currentBalanceBase: { increment: creditInBase } },
-        });
-      }
-
-      await tx.posShift.update({
-        where: { id: shift.id },
-        data: {
-          totalSalesBase: { increment: totalBase },
-          expectedCashBase: { increment: cashInBase },
-        },
-      });
-
-      const tenderedForeign = body.tenderedForeign > 0 ? body.tenderedForeign : totalPaidForeign;
-      const changeForeign = round2(Math.max(0, tenderedForeign - totalForeign));
-
-      const createdSale = await tx.posSale.create({
-        data: {
-          companyId: ctx.company.id,
-          receiptNumber,
-          shiftId: shift.id,
-          saleType: 'SALE',
-          customerId: body.customerId ?? null,
-          branchId: shift.branchId,
-          warehouseId: shift.warehouseId,
-          cashierId: ctx.user.id,
-          salesmanCode: body.salesmanCode ?? null,
-          salesmanName: body.salesmanName ?? null,
-          currencyCode: body.currencyCode,
-          exchangeRate: rateInfo.rateToBase,
-          subtotalForeign,
-          discountForeign: 0,
-          taxForeign,
-          totalForeign,
-          totalBase,
-          cogsBase: totalCogsBase,
-          tenderedForeign,
-          changeForeign,
-          journalEntryId: je.id,
-          notes: body.notes ?? null,
-          lines: { create: lineRecords },
-          payments: { create: paymentLines },
-        },
-        include: {
-          lines: true,
-          payments: true,
-          customer: {
-            select: {
-              id: true,
-              code: true,
-              name: true,
-              phone: true,
-              email: true,
-              taxNumber: true,
-              vatNumber: true,
-              billingAddress: true,
-            },
-          },
-          branch: { select: { id: true, code: true, name: true } },
-          warehouse: { select: { id: true, code: true, name: true } },
-        },
-      });
-
-      // Mark recalled Quote / Order from 263 Accounts or 263 POS as CONVERTED
-      if (body.sourceDocumentId) {
-        await tx.salesDocument.updateMany({
-          where: {
-            id: body.sourceDocumentId,
-            companyId: ctx.company.id,
-            docType: { in: ['QUOTATION', 'PROFORMA', 'SALES_ORDER'] },
-          },
-          data: { status: 'CONVERTED' },
-        });
-      }
-
-      await recordAudit(
-        {
-          companyId: ctx.company.id,
-          userId: ctx.user.id,
-          userName: ctx.user.name,
-          action: 'POS_SALE',
-          entityType: 'PosSale',
-          entityId: createdSale.id,
-          reference: receiptNumber,
-          details: { totalForeign, totalBase, cogsBase: totalCogsBase },
-        },
-        tx
-      );
-
-      return createdSale;
-    });
-
-    return NextResponse.json({ sale }, { status: 201 });
+    const result = await executePosSaleWithIntegration({ ctx, saleReq: body });
+    return NextResponse.json({ sale: result.sale, deduplicated: result.deduplicated }, { status: 201 });
   } catch (err) {
     return handleApiError(err);
   }

@@ -113,6 +113,11 @@ export default function InventoryOperationsPage() {
       notify(data.error ?? 'Operation failed', 'error');
       return;
     }
+    if (data.pendingApproval) {
+      notify('Stock adjustment exceeded approval limit and was queued in Security Center.', 'info');
+      setReason('');
+      return;
+    }
     notify(`${data.operation.docNumber} posted & stock ledger updated.`);
     setReason('');
     await loadData();

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useState } from 'react';
 import Link from 'next/link';
-import { Plus, Upload, Download, AlertTriangle, ArrowLeftRight } from 'lucide-react';
+import { Plus, Upload, Download, AlertTriangle, ArrowLeftRight, Pencil } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
@@ -24,6 +24,7 @@ interface ProductRow {
   costingMethod: 'FIFO' | 'WEIGHTED_AVERAGE';
   isService: boolean;
   isActive: boolean;
+  subcategory?: string | null;
   category: { id: string; name: string } | null;
   stockLevels: {
     warehouse: { id: string; code: string; name: string };
@@ -49,11 +50,13 @@ export default function InventoryPage() {
   const [queryLoading, setQueryLoading] = useState(false);
   const [query, setQuery] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({
     code: '',
     barcode: '',
     name: '',
     categoryId: '',
+    subcategory: '',
     newCategoryName: '',
     unit: 'Each',
     buyingPrice: 0,
@@ -98,12 +101,15 @@ export default function InventoryPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    const isEdit = Boolean(editingId);
     const res = await fetch('/api/inventory/products', {
-      method: 'POST',
+      method: isEdit ? 'PATCH' : 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        ...(isEdit ? { id: editingId } : {}),
         ...form,
         categoryId: form.categoryId || null,
+        subcategory: form.subcategory || null,
         wholesalePrice: form.wholesalePrice || form.sellingPrice,
         retailPrice: form.retailPrice || form.sellingPrice,
         imageUrl: form.imageUrl || null,
@@ -111,13 +117,43 @@ export default function InventoryPage() {
     });
     const data = await res.json();
     if (!res.ok) {
-      notify(data.error ?? 'Failed to create stock item', 'error');
+      notify(data.error ?? `Failed to ${isEdit ? 'update' : 'create'} stock item`, 'error');
       return;
     }
-    notify(`Stock item ${data.product.code} created.`);
+    if (data.pendingApproval) {
+      notify('Price change exceeded approval limit and was queued in Security Approvals.', 'info');
+      setShowForm(false);
+      setEditingId(null);
+      return;
+    }
+    notify(`Stock item ${data.product.code} ${isEdit ? 'updated' : 'created'}.`);
     setShowForm(false);
-    setForm({ ...form, code: '', barcode: '', name: '', imageUrl: '' });
+    setEditingId(null);
+    setForm({ ...form, code: '', barcode: '', name: '', subcategory: '', imageUrl: '' });
     await loadProducts();
+  };
+
+  const startEdit = (p: ProductRow) => {
+    setEditingId(p.id);
+    setForm({
+      code: p.code,
+      barcode: p.barcode ?? '',
+      name: p.name,
+      categoryId: p.category?.id ?? '',
+      subcategory: p.subcategory ?? '',
+      newCategoryName: '',
+      unit: p.unit,
+      buyingPrice: p.buyingPrice,
+      sellingPrice: p.sellingPrice,
+      wholesalePrice: p.wholesalePrice,
+      retailPrice: p.retailPrice,
+      minStockLevel: p.minStockLevel,
+      maxStockLevel: p.maxStockLevel,
+      costingMethod: p.costingMethod,
+      isService: p.isService,
+      imageUrl: '',
+    });
+    setShowForm(true);
   };
 
   const handleCsvImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -173,11 +209,14 @@ export default function InventoryPage() {
           </label>
           <button
             type="button"
-            onClick={() => setShowForm((v) => !v)}
+            onClick={() => {
+              setEditingId(null);
+              setShowForm((v) => !v);
+            }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700"
           >
             <Plus className="h-3.5 w-3.5" />
-            New Item
+            {editingId ? 'Edit Item' : 'New Item'}
           </button>
         </div>
       }
@@ -189,10 +228,11 @@ export default function InventoryPage() {
         >
           <input
             required
+            disabled={Boolean(editingId)}
             placeholder="Item Code (e.g. SOL-10KW)"
             value={form.code}
             onChange={(e) => setForm({ ...form, code: e.target.value })}
-            className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+            className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60"
           />
           <input
             placeholder="Barcode"
@@ -219,6 +259,12 @@ export default function InventoryPage() {
               </option>
             ))}
           </select>
+          <input
+            placeholder="Subcategory (Optional)"
+            value={form.subcategory}
+            onChange={(e) => setForm({ ...form, subcategory: e.target.value })}
+            className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+          />
           <input
             type="number"
             step="0.01"
@@ -273,7 +319,7 @@ export default function InventoryPage() {
             type="submit"
             className="px-4 py-2 rounded bg-slate-900 text-white dark:bg-blue-600 font-semibold"
           >
-            Save Stock Item
+            {editingId ? 'Update Stock Item' : 'Save Stock Item'}
           </button>
         </form>
       )}
@@ -359,6 +405,7 @@ export default function InventoryPage() {
                     <th className="p-3 font-semibold text-right">Retail / Wholesale</th>
                     <th className="p-3 font-semibold text-right">On Hand (By WH)</th>
                     <th className="p-3 font-semibold text-right">Valuation</th>
+                    <th className="p-3 font-semibold text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -378,7 +425,10 @@ export default function InventoryPage() {
                           )}
                         </div>
                       </td>
-                      <td className="p-3 text-slate-500">{p.category?.name ?? 'General'}</td>
+                      <td className="p-3 text-slate-500">
+                        <div>{p.category?.name ?? 'General'}</div>
+                        {p.subcategory && <div className="text-[10px] text-slate-400">{p.subcategory}</div>}
+                      </td>
                       <td className="p-3">
                         <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold">
                           {p.costingMethod === 'FIFO' ? 'FIFO' : 'WAC'}
@@ -403,6 +453,15 @@ export default function InventoryPage() {
                       </td>
                       <td className="p-3 text-right font-mono-num font-bold">
                         {formatMoney(p.totalValuation, baseCurr)}
+                      </td>
+                      <td className="p-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => startEdit(p)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px]"
+                        >
+                          <Pencil className="h-3 w-3" /> Edit
+                        </button>
                       </td>
                     </tr>
                   ))}

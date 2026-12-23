@@ -565,6 +565,13 @@ export async function postCustomerReceipt(
     });
   } else if (input.paymentMethod === 'CASH') {
     debitAccountId = (await getSystemAccount(tx, input.companyId, 'CASH_ON_HAND')).id;
+  } else if (
+    input.paymentMethod === 'MOBILE_MONEY' ||
+    input.paymentMethod === 'ECOCASH' ||
+    input.paymentMethod === 'ONEMONEY' ||
+    input.paymentMethod === 'INNBUCKS'
+  ) {
+    debitAccountId = (await getSystemAccount(tx, input.companyId, 'MOBILE_MONEY_CLEARING')).id;
   } else {
     debitAccountId = (await getSystemAccount(tx, input.companyId, 'BANK_DEFAULT')).id;
   }

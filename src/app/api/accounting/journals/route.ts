@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { JournalSource } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { requireModuleAuth } from '@/lib/auth';
+import { checkRequiresApproval } from '@/lib/security';
 import { postJournalEntry, reverseJournalEntry } from '@/lib/accounting/ledger';
 import { resolveExchangeRate, convertForeignToBase } from '@/lib/accounting/currency';
 import { recordAudit } from '@/lib/audit';
@@ -10,7 +11,7 @@ import { handleApiError } from '@/lib/api-utils';
 
 export async function GET(req: NextRequest) {
   try {
-    const ctx = await requireAuth();
+    const ctx = await requireModuleAuth('JOURNALS', 'VIEW');
     const accountId = req.nextUrl.searchParams.get('accountId');
     const sourceType = req.nextUrl.searchParams.get('sourceType');
     const from = req.nextUrl.searchParams.get('from');
@@ -94,8 +95,10 @@ const journalRequestSchema = z.discriminatedUnion('action', [
 
 export async function POST(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canPostJournals');
-    const body = journalRequestSchema.parse(await req.json());
+    const raw = await req.json();
+    const isReverse = raw?.action === 'REVERSE';
+    const ctx = await requireModuleAuth('JOURNALS', isReverse ? 'REVERSE' : 'POST');
+    const body = journalRequestSchema.parse(raw);
 
     if (body.action === 'REVERSE') {
       const reversal = await prisma.$transaction(async (tx) => {
@@ -125,6 +128,56 @@ export async function POST(req: NextRequest) {
     }
 
     const entryDate = new Date(body.entryDate);
+    const ratePreview = await resolveExchangeRate(
+      ctx.company.id,
+      body.currencyCode,
+      entryDate,
+      body.overrideExchangeRate
+    );
+    const totalBasePreview = body.lines.reduce(
+      (s, l) => s + convertForeignToBase(l.debitForeign, ratePreview.rateToBase),
+      0
+    );
+    const approvalCheck = await checkRequiresApproval({
+      companyId: ctx.company.id,
+      actionType: 'JOURNAL_ENTRY',
+      amountBase: totalBasePreview,
+      userRole: ctx.role,
+    });
+    if (approvalCheck.required) {
+      const approval = await prisma.approvalRequest.create({
+        data: {
+          companyId: ctx.company.id,
+          module: 'JOURNALS',
+          actionType: 'JOURNAL_ENTRY',
+          entityType: 'JournalEntry',
+          reference: body.reference ?? body.description.slice(0, 30),
+          amountBase: totalBasePreview,
+          summary: `Manual Journal (${body.currencyCode}) total ${totalBasePreview.toFixed(2)}: ${body.description}`,
+          payloadJson: body as object,
+          requestedById: ctx.user.id,
+          requestedByName: ctx.user.name,
+        },
+      });
+      await recordAudit({
+        companyId: ctx.company.id,
+        userId: ctx.user.id,
+        username: ctx.user.username,
+        userName: ctx.user.name,
+        sessionId: ctx.sessionId,
+        ipAddress: ctx.ipAddress,
+        module: 'JOURNALS',
+        action: 'JOURNAL_SUBMITTED_FOR_APPROVAL',
+        entityType: 'ApprovalRequest',
+        entityId: approval.id,
+        details: { amountBase: totalBasePreview },
+      });
+      return NextResponse.json(
+        { pendingApproval: true, approvalRequest: approval },
+        { status: 202 }
+      );
+    }
+
     const entry = await prisma.$transaction(async (tx) => {
       const rateInfo = await resolveExchangeRate(
         ctx.company.id,

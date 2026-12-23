@@ -1,16 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { requireModuleAuth } from '@/lib/auth';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
 
 export async function POST(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canAdjustStock');
-    const body = (await req.json()) as {
+    const raw = (await req.json()) as {
       entity: 'PRODUCTS' | 'CUSTOMERS';
       rows: Record<string, string | number>[];
     };
+    const ctx = await requireModuleAuth(
+      raw?.entity === 'CUSTOMERS' ? 'CUSTOMER_ACCOUNTS' : 'INVENTORY',
+      'CREATE'
+    );
+    const body = raw;
 
     if (!Array.isArray(body.rows) || body.rows.length === 0) {
       return NextResponse.json({ error: 'No rows provided for import.' }, { status: 400 });

@@ -1,13 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { hasModulePermission, requireModuleAuth } from '@/lib/auth';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
 
 export async function GET(req: NextRequest) {
   try {
-    const ctx = await requireAuth();
+    const ctx = await requireModuleAuth('SUPPLIER_ACCOUNTS', 'VIEW', { allowReadOnlyLookup: true });
+    if (
+      !hasModulePermission(ctx, 'SUPPLIER_ACCOUNTS', 'VIEW') &&
+      !hasModulePermission(ctx, 'PURCHASES', 'VIEW') &&
+      !hasModulePermission(ctx, 'SUPPLIER_INVOICES', 'VIEW') &&
+      !hasModulePermission(ctx, 'SUPPLIER_PAYMENTS', 'VIEW')
+    ) {
+      return NextResponse.json({ error: 'Access denied: Supplier Accounts.' }, { status: 403 });
+    }
     const supplierId = req.nextUrl.searchParams.get('id');
 
     if (supplierId) {
@@ -71,7 +79,7 @@ const supplierSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canAdjustStock');
+    const ctx = await requireModuleAuth('SUPPLIER_ACCOUNTS', 'CREATE');
     const body = supplierSchema.parse(await req.json());
 
     const supplier = await prisma.supplier.create({

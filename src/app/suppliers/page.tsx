@@ -108,6 +108,11 @@ export default function SuppliersPage() {
       notify(data.error ?? 'Payment failed', 'error');
       return;
     }
+    if (data.pendingApproval) {
+      notify('Supplier payment exceeded limit and was queued for Approval.', 'info');
+      setShowPayForm(false);
+      return;
+    }
     notify(`Supplier payment ${data.payment.paymentNumber} posted.`);
     setShowPayForm(false);
     await loadData();

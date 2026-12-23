@@ -163,6 +163,9 @@ export async function issueStock(
     return { unitCostBase: 0, totalCostBase: 0, newOnHand: 0 };
   }
 
+  // Acquire row-level lock on StockLevel inside the active transaction to prevent simultaneous overselling
+  await tx.$executeRaw`SELECT id FROM "StockLevel" WHERE "productId" = ${params.productId} AND "warehouseId" = ${params.warehouseId} FOR UPDATE`;
+
   let level = await tx.stockLevel.findUnique({
     where: {
       productId_warehouseId: {

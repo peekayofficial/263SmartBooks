@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth';
+import { requireModuleAuth } from '@/lib/auth';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
 
 export async function GET() {
   try {
-    const ctx = await requireAuth();
+    const ctx = await requireModuleAuth('SYSTEM_SETTINGS', 'VIEW');
     const [company, branches, warehouses, sequences, taxCodes, bankAccounts] =
       await Promise.all([
         prisma.company.findUnique({ where: { id: ctx.company.id } }),
@@ -30,7 +30,7 @@ const updateSettingsSchema = z.object({
 
 export async function PUT(req: NextRequest) {
   try {
-    const ctx = await requireAuth('canManageSettings');
+    const ctx = await requireModuleAuth('SYSTEM_SETTINGS', 'CONFIGURE');
     const body = updateSettingsSchema.parse(await req.json());
     const p = body.payload;
 

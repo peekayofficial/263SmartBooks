@@ -22,6 +22,7 @@ import {
   UserCheck,
   Coins,
   ShieldCheck,
+  ShieldAlert,
   Settings,
   Sun,
   Moon,
@@ -31,9 +32,12 @@ import {
   FileSpreadsheet,
   ChevronDown,
   EyeOff,
+  Bell,
+  KeyRound,
+  Link2,
 } from 'lucide-react';
 import { useApp } from './AppContext';
-import { ROLE_LABELS } from '@/lib/permissions';
+import { ROLE_LABELS, type ModuleKey } from '@/lib/permissions';
 import type { UserRole } from '@prisma/client';
 
 interface MenuGroup {
@@ -63,6 +67,68 @@ export function AppShell({
   const { session, loading, darkMode, toggleDarkMode, refreshSession, notify } = useApp();
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [showAlerts, setShowAlerts] = useState(false);
+  const [unreadAlerts, setUnreadAlerts] = useState(0);
+  const [alerts, setAlerts] = useState<
+    { id: string; category: string; severity: string; title: string; message: string; isRead: boolean; createdAt: string }[]
+  >([]);
+  const [showPwdModal, setShowPwdModal] = useState(false);
+  const [pwdForm, setPwdForm] = useState({ currentPassword: '', newPassword: '' });
+
+  React.useEffect(() => {
+    if (!session) return;
+    let active = true;
+    fetch('/api/notifications?evaluate=false', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!active || !d) return;
+        setUnreadAlerts(d.unreadCount ?? 0);
+        setAlerts(d.notifications ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [session]);
+
+  const loadNotifications = async () => {
+    const res = await fetch('/api/notifications?evaluate=true', { cache: 'no-store' });
+    if (res.ok) {
+      const d = await res.json();
+      setUnreadAlerts(d.unreadCount ?? 0);
+      setAlerts(d.notifications ?? []);
+    }
+  };
+
+  const markAllAlertsRead = async () => {
+    const res = await fetch('/api/notifications', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ markAllRead: true }),
+    });
+    if (res.ok) {
+      setUnreadAlerts(0);
+      setAlerts((prev) => prev.map((a) => ({ ...a, isRead: true })));
+    }
+  };
+
+  const handlePasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await fetch('/api/auth/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'CHANGE_PASSWORD', ...pwdForm }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      notify(d.error ?? 'Failed to change password', 'error');
+      return;
+    }
+    notify('Password updated cleanly.');
+    setPwdForm({ currentPassword: '', newPassword: '' });
+    setShowPwdModal(false);
+    await refreshSession();
+  };
 
   if (loading) {
     return (
@@ -83,30 +149,35 @@ export function AppShell({
   }
 
   const perms = session.permissions;
+  const matrix = session.moduleMatrix;
+  const canViewMod = (mod: ModuleKey, fallback = true) => {
+    if (session.role === 'SYSTEM_ADMIN' || session.role === 'BUSINESS_OWNER') return true;
+    return matrix ? Boolean(matrix[mod]?.VIEW) : fallback;
+  };
 
   const menuGroups: MenuGroup[] = [
     {
       id: 'process',
       label: 'Process',
       items: [
-        { label: '263 POS (Everyday Till)', href: '/pos', icon: ShoppingCart, hidden: !perms.canAccessPos },
-        { label: '263 Accounts (Quotes & Invoices)', href: '/sales', icon: FileText },
-        { label: 'Customer Receipts', href: '/sales/receipts', icon: Receipt },
-        { label: 'Suppliers & Purchasing', href: '/purchasing', icon: ClipboardList },
-        { label: 'Operating Expenses', href: '/expenses', icon: Wallet },
-        { label: 'General Ledger Journals', href: '/accounting', icon: BookOpen },
+        { label: '263 POS (Everyday Till)', href: '/pos', icon: ShoppingCart, hidden: !perms.canAccessPos || !canViewMod('POS', perms.canAccessPos) },
+        { label: '263 Accounts (Quotes & Invoices)', href: '/sales', icon: FileText, hidden: !canViewMod('TAX_INVOICES') && !canViewMod('QUOTATIONS') },
+        { label: 'Customer Receipts', href: '/sales/receipts', icon: Receipt, hidden: !canViewMod('RECEIPTS') },
+        { label: 'Suppliers & Purchasing', href: '/purchasing', icon: ClipboardList, hidden: !canViewMod('PURCHASES') },
+        { label: 'Operating Expenses', href: '/expenses', icon: Wallet, hidden: !canViewMod('JOURNALS') },
+        { label: 'General Ledger Journals', href: '/accounting', icon: BookOpen, hidden: !canViewMod('JOURNALS') && !canViewMod('GENERAL_LEDGER') },
       ],
     },
     {
       id: 'edit',
       label: 'Maintain',
       items: [
-        { label: 'Customers & Statements', href: '/customers', icon: Users },
-        { label: 'Suppliers & Payments', href: '/suppliers', icon: Truck },
-        { label: 'Inventory Items', href: '/inventory', icon: Package },
-        { label: 'Stock Transfers & Stock Take', href: '/inventory/operations', icon: ArrowLeftRight },
-        { label: 'Cashbook & Bank Recon', href: '/accounting/banking', icon: Landmark },
-        { label: 'Fixed Assets & Budgets', href: '/accounting/assets', icon: Building2 },
+        { label: 'Customers & Statements', href: '/customers', icon: Users, hidden: !canViewMod('CUSTOMER_ACCOUNTS') },
+        { label: 'Suppliers & Payments', href: '/suppliers', icon: Truck, hidden: !canViewMod('SUPPLIER_ACCOUNTS') },
+        { label: 'Inventory Items', href: '/inventory', icon: Package, hidden: !canViewMod('INVENTORY') },
+        { label: 'Stock Transfers & Stock Take', href: '/inventory/operations', icon: ArrowLeftRight, hidden: !canViewMod('STOCK_ADJUSTMENTS') && !canViewMod('STOCK_TRANSFERS') },
+        { label: 'Cashbook & Bank Recon', href: '/accounting/banking', icon: Landmark, hidden: !canViewMod('BANKING') },
+        { label: 'Fixed Assets & Budgets', href: '/accounting/assets', icon: Building2, hidden: !canViewMod('GENERAL_LEDGER') },
       ],
     },
     {
@@ -115,16 +186,16 @@ export function AppShell({
       items: [
         { label: 'Query Business Figures', href: '/', icon: Home },
         {
-          label: 'Sales Reports (10 Reports)',
+          label: 'Sales, Daily & Stock Reports',
           href: '/reports/sales',
           icon: BarChart3,
-          hidden: !perms.canViewFinancialReports,
+          hidden: !perms.canViewFinancialReports && !canViewMod('SALES_ANALYSIS', false),
         },
         {
           label: 'Financial Statements & VAT',
           href: '/reports/financials',
           icon: FileSpreadsheet,
-          hidden: !perms.canViewFinancialReports,
+          hidden: !perms.canViewFinancialReports && !canViewMod('FINANCIAL_REPORTS', false),
         },
       ],
     },
@@ -136,7 +207,7 @@ export function AppShell({
           label: 'Employees, PAYE, NSSA & Payslips',
           href: '/payroll',
           icon: UserCheck,
-          hidden: !perms.canAccessPayroll,
+          hidden: !perms.canAccessPayroll && !canViewMod('PAYROLL', false),
         },
       ],
     },
@@ -144,30 +215,33 @@ export function AppShell({
       id: 'setup',
       label: 'Setup',
       items: [
-        { label: 'Currencies & Exchange Rates', href: '/currencies', icon: Coins },
-        { label: 'Users, Roles & Audit Log', href: '/users', icon: ShieldCheck },
-        { label: 'Company & A4 Print Template', href: '/settings', icon: Settings },
+        { label: 'Currencies & Exchange Rates', href: '/currencies', icon: Coins, hidden: !canViewMod('TAX_MANAGEMENT') },
+        { label: 'Users, Roles & Audit Log', href: '/users', icon: ShieldCheck, hidden: !canViewMod('USER_MANAGEMENT', perms.canManageUsers) },
+        { label: 'Security, Approvals & Backups', href: '/security', icon: ShieldAlert, hidden: !canViewMod('USER_MANAGEMENT', perms.canManageUsers) && !perms.canApproveTransactions },
+        { label: '263 POS ↔ Accounts Sync', href: '/integrations', icon: Link2, hidden: !canViewMod('GENERAL_LEDGER') && !canViewMod('POS', false) },
+        { label: 'Company & A4 Print Template', href: '/settings', icon: Settings, hidden: !canViewMod('SYSTEM_SETTINGS', perms.canManageSettings) },
       ],
     },
   ];
 
   const toolbarIcons = [
     { label: 'Home', href: '/', icon: Home, show: true },
-    { label: '263 POS', href: '/pos', icon: ShoppingCart, show: perms.canAccessPos },
-    { label: '263 Accounts', href: '/sales', icon: FilePlus2, show: true },
-    { label: 'Receipts', href: '/sales/receipts', icon: Receipt, show: true },
-    { label: 'Customers', href: '/customers', icon: Users, show: true },
-    { label: 'Inventory', href: '/inventory', icon: Package, show: true },
-    { label: 'Stock Ops', href: '/inventory/operations', icon: ArrowLeftRight, show: true },
-    { label: 'Purchasing', href: '/purchasing', icon: ClipboardList, show: true },
-    { label: 'Suppliers', href: '/suppliers', icon: Truck, show: true },
-    { label: 'Expenses', href: '/expenses', icon: Wallet, show: true },
-    { label: 'Journals', href: '/accounting', icon: BookOpen, show: true },
-    { label: 'Banking', href: '/accounting/banking', icon: Landmark, show: true },
-    { label: 'Payroll', href: '/payroll', icon: UserCheck, show: perms.canAccessPayroll },
-    { label: 'Sales Query', href: '/reports/sales', icon: BarChart3, show: perms.canViewFinancialReports },
-    { label: 'Financials', href: '/reports/financials', icon: FileSpreadsheet, show: perms.canViewFinancialReports },
-    { label: 'Settings', href: '/settings', icon: Settings, show: true },
+    { label: '263 POS', href: '/pos', icon: ShoppingCart, show: perms.canAccessPos && canViewMod('POS', perms.canAccessPos) },
+    { label: '263 Accounts', href: '/sales', icon: FilePlus2, show: canViewMod('TAX_INVOICES') || canViewMod('QUOTATIONS') },
+    { label: 'Receipts', href: '/sales/receipts', icon: Receipt, show: canViewMod('RECEIPTS') },
+    { label: 'Customers', href: '/customers', icon: Users, show: canViewMod('CUSTOMER_ACCOUNTS') },
+    { label: 'Inventory', href: '/inventory', icon: Package, show: canViewMod('INVENTORY') },
+    { label: 'Stock Ops', href: '/inventory/operations', icon: ArrowLeftRight, show: canViewMod('STOCK_ADJUSTMENTS') || canViewMod('STOCK_TRANSFERS') },
+    { label: 'Purchasing', href: '/purchasing', icon: ClipboardList, show: canViewMod('PURCHASES') },
+    { label: 'Suppliers', href: '/suppliers', icon: Truck, show: canViewMod('SUPPLIER_ACCOUNTS') },
+    { label: 'Expenses', href: '/expenses', icon: Wallet, show: canViewMod('JOURNALS') },
+    { label: 'Journals', href: '/accounting', icon: BookOpen, show: canViewMod('JOURNALS') || canViewMod('GENERAL_LEDGER') },
+    { label: 'Banking', href: '/accounting/banking', icon: Landmark, show: canViewMod('BANKING') },
+    { label: 'Payroll', href: '/payroll', icon: UserCheck, show: perms.canAccessPayroll || canViewMod('PAYROLL', false) },
+    { label: 'Sales Query', href: '/reports/sales', icon: BarChart3, show: perms.canViewFinancialReports || canViewMod('SALES_ANALYSIS', false) },
+    { label: 'Financials', href: '/reports/financials', icon: FileSpreadsheet, show: perms.canViewFinancialReports || canViewMod('FINANCIAL_REPORTS', false) },
+    { label: 'Security', href: '/security', icon: ShieldAlert, show: canViewMod('USER_MANAGEMENT', perms.canManageUsers) || perms.canApproveTransactions },
+    { label: 'Settings', href: '/settings', icon: Settings, show: canViewMod('SYSTEM_SETTINGS', perms.canManageSettings) },
   ].filter((t) => t.show);
 
   const handleLogout = async () => {
@@ -192,7 +266,10 @@ export function AppShell({
   return (
     <div
       className="min-h-screen flex flex-col bg-[#e8ecf1] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100"
-      onClick={() => openMenu && setOpenMenu(null)}
+      onClick={() => {
+        if (openMenu) setOpenMenu(null);
+        if (showAlerts) setShowAlerts(false);
+      }}
     >
       {/* Top Application Menu Bar (Pastel-inspired clean menu + modern 263 badge) */}
       <header className="sticky top-0 z-40 no-print shadow-sm">
@@ -295,6 +372,92 @@ export function AppShell({
               {session.user.name} ({ROLE_LABELS[session.role as UserRole] ?? session.role})
             </span>
 
+            {/* Notification Centre Bell */}
+            <div className="relative" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showAlerts;
+                  setShowAlerts(next);
+                  if (next) void loadNotifications();
+                }}
+                title="Notification Centre"
+                className="relative p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white"
+              >
+                <Bell className="h-3.5 w-3.5" />
+                {unreadAlerts > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-red-600 text-[9px] font-bold text-white flex items-center justify-center">
+                    {unreadAlerts > 9 ? '9+' : unreadAlerts}
+                  </span>
+                )}
+              </button>
+
+              {showAlerts && (
+                <div className="absolute right-0 top-full mt-1.5 w-80 sm:w-96 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-lg border border-slate-200 dark:border-slate-700 shadow-2xl z-50 overflow-hidden">
+                  <div className="px-3 py-2 bg-[#0f172a] text-white flex items-center justify-between text-xs font-bold">
+                    <span>Notifications ({unreadAlerts} unread)</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void markAllAlertsRead()}
+                        className="text-[11px] text-blue-300 hover:underline font-medium"
+                      >
+                        Mark all read
+                      </button>
+                      <button type="button" onClick={() => setShowAlerts(false)}>
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                    {alerts.length === 0 ? (
+                      <div className="p-4 text-center text-xs text-slate-500">
+                        No system or inventory alerts right now.
+                      </div>
+                    ) : (
+                      alerts.slice(0, 15).map((a) => (
+                        <div
+                          key={a.id}
+                          className={`p-2.5 text-xs ${
+                            a.isRead ? 'opacity-70' : 'bg-blue-50/40 dark:bg-blue-950/20'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`font-bold ${
+                                a.severity === 'CRITICAL'
+                                  ? 'text-red-600'
+                                  : a.severity === 'WARN'
+                                  ? 'text-amber-600'
+                                  : 'text-slate-800 dark:text-slate-200'
+                              }`}
+                            >
+                              {a.title}
+                            </span>
+                            <span className="text-[10px] text-slate-400 font-mono-num">
+                              {new Date(a.createdAt).toLocaleDateString()}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                            {a.message}
+                          </p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowPwdModal(true)}
+              title="Change Password"
+              className="p-1.5 rounded hover:bg-slate-800 text-slate-300"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+            </button>
+
             <button
               type="button"
               onClick={toggleDarkMode}
@@ -390,6 +553,67 @@ export function AppShell({
         </div>
         {children}
       </main>
+
+      {(showPwdModal || session.user.mustChangePassword) && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print">
+          <form
+            onSubmit={handlePasswordChange}
+            className="w-full max-w-md bg-white dark:bg-slate-900 rounded-xl border border-slate-300 dark:border-slate-700 shadow-xl overflow-hidden text-xs"
+          >
+            <div className="px-4 py-3 bg-[#0f172a] text-white flex items-center justify-between font-bold">
+              <span>
+                {session.user.mustChangePassword ? 'Password Change Required' : 'Change Account Password'}
+              </span>
+              {!session.user.mustChangePassword && (
+                <button type="button" onClick={() => setShowPwdModal(false)}>
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+            <div className="p-4 space-y-3">
+              <div>
+                <label className="block font-semibold mb-1">Current Password</label>
+                <input
+                  type="password"
+                  required
+                  value={pwdForm.currentPassword}
+                  onChange={(e) => setPwdForm({ ...pwdForm, currentPassword: e.target.value })}
+                  className="w-full px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">
+                  New Password (8+ chars, upper, lower, number &amp; special char)
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={pwdForm.newPassword}
+                  onChange={(e) => setPwdForm({ ...pwdForm, newPassword: e.target.value })}
+                  className="w-full px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                {!session.user.mustChangePassword && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPwdModal(false)}
+                    className="px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 font-semibold"
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 rounded bg-blue-600 text-white font-bold"
+                >
+                  Update Password
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

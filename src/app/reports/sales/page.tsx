@@ -18,6 +18,20 @@ const SALES_REPORTS = [
   { id: 'by-payment-method', label: '8. Sales by Payment Method' },
   { id: 'returns', label: '9. Sales Returns & Credit Notes' },
   { id: 'profitability', label: '10. Sales & Profitability Analysis' },
+  { id: 'discounts', label: '11. Discounts Given Report', source: 'sales' as const },
+  { id: 'daily-sales', label: 'Daily Sales & Profit', source: 'ops' as const },
+  { id: 'daily-payments', label: 'Daily Payments & Cash-Up', source: 'ops' as const },
+  { id: 'daily-cashup', label: 'Shift Cash-Up Reconciliation', source: 'ops' as const },
+  { id: 'daily-cashiers', label: 'Cashier Performance', source: 'ops' as const },
+  { id: 'stock-on-hand', label: 'Stock On Hand & Valuation', source: 'ops' as const },
+  { id: 'low-stock', label: 'Low-Stock & Reorder Report', source: 'ops' as const },
+  { id: 'out-of-stock', label: 'Out-of-Stock Report', source: 'ops' as const },
+  { id: 'slow-moving', label: 'Slow-Moving Stock (30d)', source: 'ops' as const },
+  { id: 'stock-movement', label: 'Stock Movement & Transfers', source: 'ops' as const },
+  { id: 'debtor-ageing', label: 'Debtor Ageing (0-30/60/90+)', source: 'ops' as const },
+  { id: 'creditor-ageing', label: 'Creditor Ageing (0-30/60/90+)', source: 'ops' as const },
+  { id: 'purchase-journal', label: 'Purchase Journal', source: 'ops' as const },
+  { id: 'purchases-by-supplier', label: 'Purchases by Supplier', source: 'ops' as const },
 ];
 
 export default function SalesReportsPage() {
@@ -34,8 +48,8 @@ export default function SalesReportsPage() {
   const [data, setData] = useState<{
     columns: { key: string; label: string; align?: 'left' | 'right' }[];
     rows: Record<string, string | number>[];
-    summary: { netSalesBase: number; cogsBase: number; grossProfitBase: number; txCount: number };
-    comparison: { netSalesBase: number; cogsBase: number; grossProfitBase: number; txCount: number } | null;
+    summary?: { netSalesBase?: number; cogsBase?: number; grossProfitBase?: number; txCount?: number; [key: string]: string | number | undefined };
+    comparison?: { netSalesBase: number; cogsBase: number; grossProfitBase: number; txCount: number } | null;
   } | null>(null);
 
   const [querying, setQuerying] = useState(false);
@@ -43,13 +57,16 @@ export default function SalesReportsPage() {
   const loadReport = useCallback(async () => {
     setQuerying(true);
     try {
+      const selectedMeta = SALES_REPORTS.find((r) => r.id === report);
+      const isOps = selectedMeta && 'source' in selectedMeta && selectedMeta.source === 'ops';
       const qs = new URLSearchParams({ report, from, to, q });
       if (branchId) qs.set('branchId', branchId);
-      if (enableCompare) {
+      if (enableCompare && !isOps) {
         qs.set('compareFrom', compareFrom);
         qs.set('compareTo', compareTo);
       }
-      const res = await fetch(`/api/reports/sales?${qs.toString()}`, { cache: 'no-store' });
+      const endpoint = isOps ? '/api/reports/operations' : '/api/reports/sales';
+      const res = await fetch(`${endpoint}?${qs.toString()}`, { cache: 'no-store' });
       if (res.ok) setData(await res.json());
     } finally {
       setQuerying(false);
@@ -193,34 +210,47 @@ export default function SalesReportsPage() {
       )}
 
       {/* Summary & Comparison Strip */}
-      {data && (
+      {data && data.summary && (
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 mb-5">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3">
-            <div className="text-[11px] text-slate-500">Net Sales (Excl)</div>
-            <div className="text-base font-bold font-mono-num">{formatMoney(data.summary.netSalesBase, baseCurr)}</div>
-            {data.comparison && (
-              <div className="text-[11px] text-slate-500 font-mono-num">
-                Prior: {formatMoney(data.comparison.netSalesBase, baseCurr)}
+          {data.summary.netSalesBase !== undefined ? (
+            <>
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3">
+                <div className="text-[11px] text-slate-500">Net Sales (Excl)</div>
+                <div className="text-base font-bold font-mono-num">{formatMoney(Number(data.summary.netSalesBase ?? 0), baseCurr)}</div>
+                {data.comparison && (
+                  <div className="text-[11px] text-slate-500 font-mono-num">
+                    Prior: {formatMoney(data.comparison.netSalesBase, baseCurr)}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3">
-            <div className="text-[11px] text-slate-500">Cost of Goods Sold</div>
-            <div className="text-base font-bold font-mono-num">{formatMoney(data.summary.cogsBase, baseCurr)}</div>
-          </div>
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3">
-            <div className="text-[11px] text-slate-500">Gross Profit</div>
-            <div className="text-base font-bold font-mono-num text-emerald-600">{formatMoney(data.summary.grossProfitBase, baseCurr)}</div>
-            {data.comparison && (
-              <div className="text-[11px] text-slate-500 font-mono-num">
-                Prior: {formatMoney(data.comparison.grossProfitBase, baseCurr)}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3">
+                <div className="text-[11px] text-slate-500">Cost of Goods Sold</div>
+                <div className="text-base font-bold font-mono-num">{formatMoney(Number(data.summary.cogsBase ?? 0), baseCurr)}</div>
               </div>
-            )}
-          </div>
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3">
-            <div className="text-[11px] text-slate-500">Transactions</div>
-            <div className="text-base font-bold font-mono-num">{data.summary.txCount}</div>
-          </div>
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3">
+                <div className="text-[11px] text-slate-500">Gross Profit</div>
+                <div className="text-base font-bold font-mono-num text-emerald-600">{formatMoney(Number(data.summary.grossProfitBase ?? 0), baseCurr)}</div>
+                {data.comparison && (
+                  <div className="text-[11px] text-slate-500 font-mono-num">
+                    Prior: {formatMoney(data.comparison.grossProfitBase, baseCurr)}
+                  </div>
+                )}
+              </div>
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3">
+                <div className="text-[11px] text-slate-500">Transactions</div>
+                <div className="text-base font-bold font-mono-num">{data.summary.txCount ?? data.rows.length}</div>
+              </div>
+            </>
+          ) : (
+            Object.entries(data.summary).map(([k, v]) => (
+              <div key={k} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3">
+                <div className="text-[11px] text-slate-500 uppercase">{k.replace(/([A-Z])/g, ' $1')}</div>
+                <div className="text-base font-bold font-mono-num">
+                  {typeof v === 'number' && k.toLowerCase().includes('base') ? formatMoney(v, baseCurr) : String(v)}
+                </div>
+              </div>
+            ))
+          )}
         </div>
       )}
 
@@ -246,7 +276,7 @@ export default function SalesReportsPage() {
                         key={c.key}
                         className={`p-3 ${c.align === 'right' ? 'text-right font-mono-num font-semibold' : ''}`}
                       >
-                        {typeof row[c.key] === 'number' && !['qty', 'docs', 'txCount', 'count', 'marginPct'].includes(c.key)
+                        {typeof row[c.key] === 'number' && !['qty', 'docs', 'txCount', 'count', 'marginPct', 'discountPct', 'itemCount', 'totalUnits', 'movementCount', 'debtorsCount', 'salesCount', 'refundsCount', 'cashiersActive', 'totalShifts', 'onHand', 'minLevel', 'damaged', 'sold30d', 'qtyChange', 'balanceAfter'].includes(c.key)
                           ? formatMoney(row[c.key] as number, baseCurr)
                           : c.key === 'marginPct'
                           ? `${row[c.key]}%`

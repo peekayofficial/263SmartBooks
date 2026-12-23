@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import type { PermissionSet } from '@/lib/permissions';
+import type { ModulePermissionMatrix, PermissionSet } from '@/lib/permissions';
 
 export interface AppSessionData {
   authenticated: boolean;
@@ -11,6 +11,7 @@ export interface AppSessionData {
     email: string;
     name: string;
     salesCode: string | null;
+    mustChangePassword?: boolean;
   };
   company: {
     id: string;
@@ -42,7 +43,12 @@ export interface AppSessionData {
     } | null;
   };
   role: string;
+  customRoleId?: string | null;
   permissions: PermissionSet;
+  moduleMatrix?: ModulePermissionMatrix;
+  branchAccessMode?: string;
+  allowedBranchIds?: string[];
+  maxDiscountPct?: number;
   branches: { id: string; code: string; name: string; isDefault: boolean }[];
   warehouses: { id: string; code: string; name: string; branchId: string | null; isDefault: boolean }[];
   currencies: {
