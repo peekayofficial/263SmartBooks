@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
     const customerId = req.nextUrl.searchParams.get('id');
 
     if (customerId) {
-      const [customer, documents, payments] = await Promise.all([
+      const [customer, documents, posSales, payments] = await Promise.all([
         prisma.customer.findFirst({
           where: { id: customerId, companyId: ctx.company.id },
         }),
@@ -23,6 +23,11 @@ export async function GET(req: NextRequest) {
           },
           orderBy: { docDate: 'desc' },
         }),
+        prisma.posSale.findMany({
+          where: { companyId: ctx.company.id, customerId },
+          include: { payments: true },
+          orderBy: { saleDate: 'desc' },
+        }),
         prisma.customerPayment.findMany({
           where: { companyId: ctx.company.id, customerId },
           include: { allocations: true },
@@ -32,19 +37,39 @@ export async function GET(req: NextRequest) {
       if (!customer) {
         return NextResponse.json({ error: 'Customer not found.' }, { status: 404 });
       }
-      return NextResponse.json({
-        customer: {
-          ...customer,
-          creditLimit: Number(customer.creditLimit),
-          currentBalanceBase: Number(customer.currentBalanceBase),
-        },
-        documents: documents.map((d) => ({
+      const mappedDocs = [
+        ...documents.map((d) => ({
           ...d,
           totalForeign: Number(d.totalForeign),
           amountPaidForeign: Number(d.amountPaidForeign),
           balanceForeign: Number(d.balanceForeign),
           totalBase: Number(d.totalBase),
         })),
+        ...posSales.map((p) => {
+          const isCredit = p.payments.some((pay) => pay.paymentMethod === 'CREDIT_ACCOUNT');
+          const totalF = Number(p.totalForeign);
+          return {
+            id: `pos-${p.id}`,
+            docNumber: p.receiptNumber,
+            docType: p.saleType === 'REFUND' ? 'CREDIT_NOTE' : 'TAX_INVOICE',
+            docDate: p.saleDate,
+            totalForeign: totalF,
+            amountPaidForeign: isCredit ? 0 : totalF,
+            balanceForeign: isCredit ? totalF : 0,
+            totalBase: Number(p.totalBase),
+            currencyCode: p.currencyCode,
+            status: p.saleType === 'REFUND' ? 'POSTED' : isCredit ? 'POSTED' : 'PAID',
+          };
+        }),
+      ].sort((a, b) => new Date(b.docDate).getTime() - new Date(a.docDate).getTime());
+
+      return NextResponse.json({
+        customer: {
+          ...customer,
+          creditLimit: Number(customer.creditLimit),
+          currentBalanceBase: Number(customer.currentBalanceBase),
+        },
+        documents: mappedDocs,
         payments: payments.map((p) => ({
           ...p,
           amountForeign: Number(p.amountForeign),

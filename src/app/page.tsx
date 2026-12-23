@@ -117,9 +117,9 @@ export default function WorkspacePage() {
   const perms = session?.permissions;
 
   const quickActions = [
-    { label: 'Process Customer', desc: 'Quotes, Invoices & Credit Notes', href: '/sales', icon: FileText, show: true },
+    { label: '263 POS', desc: 'Everyday Till — Quotes, Sales & Returns (F2–F9)', href: '/pos', icon: ShoppingCart, show: Boolean(perms?.canAccessPos) },
+    { label: '263 Accounts', desc: 'Quotes, Tax Invoices & Credit Notes', href: '/sales', icon: FileText, show: true },
     { label: 'Customer Receipts', desc: 'Record & allocate payments', href: '/sales/receipts', icon: Receipt, show: true },
-    { label: 'Point of Sale', desc: 'Fast counter checkout (F2–F9)', href: '/pos', icon: ShoppingCart, show: Boolean(perms?.canAccessPos) },
     { label: 'Inventory Query', desc: 'Stock levels & transfers', href: '/inventory', icon: Package, show: true },
     { label: 'Purchasing & Bills', desc: 'POs, GRNs & Suppliers', href: '/purchasing', icon: Truck, show: true },
     { label: 'General Ledger', desc: 'Accounts, Journals & Banking', href: '/accounting', icon: BookOpen, show: true },

@@ -14,13 +14,16 @@ datasource db {
 enum UserRole {
   SYSTEM_ADMIN
   BUSINESS_OWNER
+  FINANCE_MANAGER
   ACCOUNTANT
   SALES_MANAGER
   SALESPERSON
   CASHIER
   STOREKEEPER
+  PURCHASING_OFFICER
   HR_PAYROLL_OFFICER
   AUDITOR
+  READ_ONLY_USER
 }
 
 enum AccountType {
@@ -239,6 +242,7 @@ model Company {
   invoiceTemplateJson  Json?
   zimraIntegrationMode String   @default("ARCHITECTURAL_READY")
   salesmanSettingsJson Json?
+  securitySettingsJson Json?
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
@@ -278,6 +282,12 @@ model Company {
   employeeLoans          EmployeeLoan[]
   leaveRequests          LeaveRequest[]
   attachments            DocumentAttachment[]
+  customRoles            CustomRole[]
+  userSessions           UserSession[]
+  approvalRules          ApprovalRule[]
+  approvalRequests       ApprovalRequest[]
+  backups                CompanyBackup[]
+  systemErrorLogs        SystemErrorLog[]
 }
 
 model Branch {
@@ -350,59 +360,130 @@ model DocumentSequence {
 // ============================================================================
 
 model User {
-  id           String    @id @default(cuid())
-  username     String?   @unique
-  email        String    @unique
-  name         String
-  passwordHash String
-  salesCode    String?
-  isActive     Boolean   @default(true)
-  lastLoginAt  DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id                      String    @id @default(cuid())
+  username                String?   @unique
+  email                   String    @unique
+  name                    String
+  passwordHash            String
+  salesCode               String?
+  isActive                Boolean   @default(true)
+  failedLoginAttempts     Int       @default(0)
+  lockedUntil             DateTime?
+  suspendedUntil          DateTime?
+  suspensionReason        String?
+  passwordChangedAt       DateTime?
+  mustChangePassword      Boolean   @default(false)
+  allowConcurrentSessions Boolean   @default(false)
+  lastLoginAt             DateTime?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
 
-  companyUsers     CompanyUser[]
-  auditLogs        AuditLog[]
-  journalCreated   JournalEntry[]   @relation("JournalCreatedBy")
-  journalApproved  JournalEntry[]   @relation("JournalApprovedBy")
-  salesCreated     SalesDocument[]  @relation("SalesDocCreatedBy")
-  salesAssigned    SalesDocument[]  @relation("SalesDocSalesperson")
-  posShifts        PosShift[]       @relation("PosShiftCashier")
-  posSales         PosSale[]        @relation("PosSaleCashier")
-  stockMovements   StockMovement[]
-  stockOperations  StockOperation[]
-  expenses         Expense[]
-  payrollRuns      PayrollRun[]
-  attachments      DocumentAttachment[]
-  customerPayments CustomerPayment[]
-  supplierPayments SupplierPayment[]
-  purchaseDocs     PurchaseDocument[]
+  companyUsers        CompanyUser[]
+  sessions            UserSession[]
+  passwordResetTokens PasswordResetToken[]
+  auditLogs           AuditLog[]
+  journalCreated      JournalEntry[]       @relation("JournalCreatedBy")
+  journalApproved     JournalEntry[]       @relation("JournalApprovedBy")
+  salesCreated        SalesDocument[]      @relation("SalesDocCreatedBy")
+  salesAssigned       SalesDocument[]      @relation("SalesDocSalesperson")
+  posShifts           PosShift[]           @relation("PosShiftCashier")
+  posSales            PosSale[]            @relation("PosSaleCashier")
+  stockMovements      StockMovement[]
+  stockOperations     StockOperation[]
+  expenses            Expense[]
+  payrollRuns         PayrollRun[]
+  attachments         DocumentAttachment[]
+  customerPayments    CustomerPayment[]
+  supplierPayments    SupplierPayment[]
+  purchaseDocs        PurchaseDocument[]
+}
+
+model CustomRole {
+  id               String   @id @default(cuid())
+  companyId        String
+  name             String
+  description      String?
+  baseRole         UserRole @default(ACCOUNTANT)
+  permissions      Json
+  moduleMatrixJson Json
+  isSystem         Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  company      Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  companyUsers CompanyUser[]
+
+  @@unique([companyId, name])
 }
 
 model CompanyUser {
-  id          String   @id @default(cuid())
-  companyId   String
-  userId      String
-  role        UserRole @default(ACCOUNTANT)
-  permissions Json
-  isDefault   Boolean  @default(false)
-  createdAt   DateTime @default(now())
+  id                   String   @id @default(cuid())
+  companyId            String
+  userId               String
+  role                 UserRole @default(ACCOUNTANT)
+  customRoleId         String?
+  permissions          Json
+  moduleMatrixJson     Json?
+  branchAccessMode     String   @default("ALL") // ALL | RESTRICTED
+  allowedBranchIdsJson Json?
+  maxDiscountPct       Decimal  @default(100) @db.Decimal(5, 2)
+  isDefault            Boolean  @default(false)
+  createdAt            DateTime @default(now())
+
+  company    Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  customRole CustomRole? @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, userId])
+}
+
+model UserSession {
+  id             String    @id @default(cuid())
+  companyId      String
+  userId         String
+  tokenId        String    @unique
+  ipAddress      String?
+  userAgent      String?
+  expiresAt      DateTime
+  lastActivityAt DateTime  @default(now())
+  revokedAt      DateTime?
+  revokedReason  String?
+  createdAt      DateTime  @default(now())
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([companyId, userId])
+  @@index([companyId, userId])
+  @@index([tokenId])
+}
+
+model PasswordResetToken {
+  id            String    @id @default(cuid())
+  userId        String
+  tokenHash     String    @unique
+  expiresAt     DateTime
+  usedAt        DateTime?
+  requestedById String?
+  createdAt     DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model AuditLog {
   id         String   @id @default(cuid())
   companyId  String
   userId     String?
+  username   String?
   userName   String
+  sessionId  String?
+  ipAddress  String?
+  module     String?
   action     String
   entityType String
   entityId   String
   reference  String?
+  oldValues  Json?
+  newValues  Json?
   details    Json?
   createdAt  DateTime @default(now())
 
@@ -410,6 +491,7 @@ model AuditLog {
   user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([companyId, createdAt])
+  @@index([companyId, module, createdAt])
   @@index([companyId, entityType, entityId])
 }
 
@@ -1431,4 +1513,90 @@ model DocumentAttachment {
   uploadedBy User?   @relation(fields: [uploadedById], references: [id])
 
   @@index([companyId, entityType, entityId])
+}
+
+// ============================================================================
+// ENTERPRISE APPROVAL WORKFLOWS, BACKUPS & HEALTH LOGS
+// ============================================================================
+
+model ApprovalRule {
+  id                  String   @id @default(cuid())
+  companyId           String
+  actionType          String
+  module              String
+  label               String
+  enabled             Boolean  @default(true)
+  thresholdBase       Decimal  @default(0) @db.Decimal(18, 2)
+  maxDiscountPct      Decimal? @db.Decimal(5, 2)
+  requiredLevel       Int      @default(1)
+  preventSelfApproval Boolean  @default(true)
+  approverRolesJson   Json?
+  updatedAt           DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, actionType])
+}
+
+model ApprovalRequest {
+  id              String    @id @default(cuid())
+  companyId       String
+  module          String
+  actionType      String
+  entityType      String
+  entityId        String?
+  reference       String?
+  branchId        String?
+  amountBase      Decimal   @default(0) @db.Decimal(18, 2)
+  summary         String
+  payloadJson     Json
+  status          String    @default("PENDING") // PENDING | APPROVED | REJECTED | EXECUTED
+  requestedById   String
+  requestedByName String
+  requestedAt     DateTime  @default(now())
+  reviewedById    String?
+  reviewedByName  String?
+  reviewedAt      DateTime?
+  reviewNotes     String?
+  executedAt      DateTime?
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, status, requestedAt])
+}
+
+model CompanyBackup {
+  id               String    @id @default(cuid())
+  companyId        String
+  version          Int
+  label            String
+  backupType       String    @default("MANUAL") // MANUAL | AUTO_DAILY
+  checksumSha256   String
+  encryptedPayload String    @db.Text
+  recordCountsJson Json
+  sizeBytes        Int
+  createdById      String?
+  createdByName    String?
+  createdAt        DateTime  @default(now())
+  restoredAt       DateTime?
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, createdAt])
+}
+
+model SystemErrorLog {
+  id        String   @id @default(cuid())
+  companyId String?
+  userId    String?
+  route     String
+  severity  String   @default("ERROR") // INFO | WARN | ERROR | SECURITY
+  message   String
+  details   Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  company Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, createdAt])
 }

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { PaymentMethod } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth';
-import { nextDocumentNumber } from '@/lib/sequence';
+import { nextDocumentNumber, peekNextDocumentNumbers } from '@/lib/sequence';
 import { convertForeignToBase, resolveExchangeRate } from '@/lib/accounting/currency';
 import { issueStock, receiveStock } from '@/lib/accounting/inventory';
 import { getSystemAccount, postJournalEntry } from '@/lib/accounting/ledger';
@@ -14,7 +14,7 @@ import { handleApiError } from '@/lib/api-utils';
 export async function GET() {
   try {
     const ctx = await requireAuth();
-    const [shifts, sales, company] = await Promise.all([
+    const [shifts, sales, company, nextNumbers, openQuotes] = await Promise.all([
       prisma.posShift.findMany({
         where: { companyId: ctx.company.id },
         include: {
@@ -28,7 +28,20 @@ export async function GET() {
       prisma.posSale.findMany({
         where: { companyId: ctx.company.id },
         include: {
-          customer: { select: { id: true, code: true, name: true } },
+          customer: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              phone: true,
+              email: true,
+              taxNumber: true,
+              vatNumber: true,
+              billingAddress: true,
+            },
+          },
+          branch: { select: { id: true, code: true, name: true } },
+          warehouse: { select: { id: true, code: true, name: true } },
           cashier: { select: { id: true, name: true } },
           lines: true,
           payments: true,
@@ -40,9 +53,60 @@ export async function GET() {
         where: { id: ctx.company.id },
         select: { salesmanSettingsJson: true },
       }),
+      peekNextDocumentNumbers(ctx.company.id, ['QUOTATION', 'TAX_INVOICE', 'CREDIT_NOTE']),
+      prisma.salesDocument.findMany({
+        where: {
+          companyId: ctx.company.id,
+          docType: { in: ['QUOTATION', 'SALES_ORDER', 'PROFORMA'] },
+          status: { in: ['DRAFT', 'SENT', 'ACCEPTED'] },
+        },
+        include: {
+          customer: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              phone: true,
+              taxNumber: true,
+              vatNumber: true,
+              billingAddress: true,
+            },
+          },
+          lines: {
+            include: { product: { select: { id: true, code: true, name: true } } },
+            orderBy: { lineNumber: 'asc' },
+          },
+        },
+        orderBy: { docDate: 'desc' },
+        take: 40,
+      }),
     ]);
 
     return NextResponse.json({
+      nextNumbers,
+      openQuotes: openQuotes.map((q) => ({
+        id: q.id,
+        docNumber: q.docNumber,
+        docType: q.docType,
+        docDate: q.docDate,
+        currencyCode: q.currencyCode,
+        overallDiscountPct: Number(q.overallDiscountPct),
+        totalForeign: Number(q.totalForeign),
+        reference: q.reference,
+        salesCode: q.salesCode,
+        customerId: q.customerId,
+        customer: q.customer,
+        customerSnapshotJson: q.customerSnapshotJson,
+        lines: q.lines.map((l) => ({
+          productId: l.productId,
+          itemCode: l.itemCode,
+          description: l.description,
+          qty: Number(l.qty),
+          unitPriceForeign: Number(l.unitPriceForeign),
+          discountPct: Number(l.discountPct),
+          taxRate: Number(l.taxRate),
+        })),
+      })),
       salesmanSettings: (company?.salesmanSettingsJson as Record<string, unknown> | null) ?? {},
       shifts: shifts.map((s) => ({
         ...s,
@@ -103,6 +167,7 @@ const posActionSchema = z.discriminatedUnion('action', [
     action: z.literal('SALE'),
     shiftId: z.string(),
     customerId: z.string().optional().nullable(),
+    sourceDocumentId: z.string().optional().nullable(),
     salesmanCode: z.string().optional().nullable(),
     salesmanName: z.string().optional().nullable(),
     currencyCode: z.string().default('USD'),
@@ -294,7 +359,8 @@ export async function POST(req: NextRequest) {
         if (!orig) throw new Error('Original POS receipt not found.');
         if (orig.status === 'REFUNDED') throw new Error('This POS receipt has already been refunded.');
 
-        const receiptNumber = await nextDocumentNumber(tx, ctx.company.id, 'POS_SALE');
+        // Share unified Credit Note / Returns sequence with 263 Accounts
+        const receiptNumber = await nextDocumentNumber(tx, ctx.company.id, 'CREDIT_NOTE');
         let restockCostBase = 0;
 
         for (const l of orig.lines) {
@@ -375,6 +441,8 @@ export async function POST(req: NextRequest) {
             branchId: orig.branchId,
             warehouseId: orig.warehouseId,
             cashierId: ctx.user.id,
+            salesmanCode: orig.salesmanCode,
+            salesmanName: orig.salesmanName,
             currencyCode: orig.currencyCode,
             exchangeRate: orig.exchangeRate,
             subtotalForeign: orig.subtotalForeign,
@@ -385,6 +453,46 @@ export async function POST(req: NextRequest) {
             cogsBase: restockCostBase,
             journalEntryId: je.id,
             notes: body.reason,
+            lines: {
+              create: orig.lines.map((ol) => ({
+                productId: ol.productId,
+                itemCode: ol.itemCode,
+                description: ol.description,
+                qty: ol.qty,
+                unitPriceForeign: ol.unitPriceForeign,
+                discountPct: ol.discountPct,
+                taxRate: ol.taxRate,
+                lineTotalForeign: ol.lineTotalForeign,
+                costBase: ol.costBase,
+              })),
+            },
+            payments: {
+              create: [
+                {
+                  paymentMethod: 'CASH',
+                  amountForeign: orig.totalForeign,
+                  amountBase: totalBase,
+                },
+              ],
+            },
+          },
+          include: {
+            lines: true,
+            payments: true,
+            customer: {
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                phone: true,
+                email: true,
+                taxNumber: true,
+                vatNumber: true,
+                billingAddress: true,
+              },
+            },
+            branch: { select: { id: true, code: true, name: true } },
+            warehouse: { select: { id: true, code: true, name: true } },
           },
         });
       });
@@ -409,7 +517,8 @@ export async function POST(req: NextRequest) {
         }
 
         const rateInfo = await resolveExchangeRate(ctx.company.id, body.currencyCode, new Date(), null, tx);
-        const receiptNumber = await nextDocumentNumber(tx, ctx.company.id, 'POS_SALE');
+        // Share unified Credit Note / Returns sequence with 263 Accounts
+        const receiptNumber = await nextDocumentNumber(tx, ctx.company.id, 'CREDIT_NOTE');
 
         let subtotalForeign = 0;
         let taxForeign = 0;
@@ -609,7 +718,24 @@ export async function POST(req: NextRequest) {
               ],
             },
           },
-          include: { lines: true, payments: true, customer: true },
+          include: {
+            lines: true,
+            payments: true,
+            customer: {
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                phone: true,
+                email: true,
+                taxNumber: true,
+                vatNumber: true,
+                billingAddress: true,
+              },
+            },
+            branch: { select: { id: true, code: true, name: true } },
+            warehouse: { select: { id: true, code: true, name: true } },
+          },
         });
 
         await recordAudit(
@@ -645,7 +771,8 @@ export async function POST(req: NextRequest) {
       const restrictedSet = getRestrictedProductSet(company.salesmanSettingsJson, body.salesmanCode);
 
       const rateInfo = await resolveExchangeRate(ctx.company.id, body.currencyCode, new Date(), null, tx);
-      const receiptNumber = await nextDocumentNumber(tx, ctx.company.id, 'POS_SALE');
+      // Share unified Tax Invoice sequence with 263 Accounts (Pastel Partner + Pastel POS behavior)
+      const receiptNumber = await nextDocumentNumber(tx, ctx.company.id, 'TAX_INVOICE');
 
       let subtotalForeign = 0;
       let taxForeign = 0;
@@ -862,8 +989,37 @@ export async function POST(req: NextRequest) {
           lines: { create: lineRecords },
           payments: { create: paymentLines },
         },
-        include: { lines: true, payments: true, customer: true },
+        include: {
+          lines: true,
+          payments: true,
+          customer: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              phone: true,
+              email: true,
+              taxNumber: true,
+              vatNumber: true,
+              billingAddress: true,
+            },
+          },
+          branch: { select: { id: true, code: true, name: true } },
+          warehouse: { select: { id: true, code: true, name: true } },
+        },
       });
+
+      // Mark recalled Quote / Order from 263 Accounts or 263 POS as CONVERTED
+      if (body.sourceDocumentId) {
+        await tx.salesDocument.updateMany({
+          where: {
+            id: body.sourceDocumentId,
+            companyId: ctx.company.id,
+            docType: { in: ['QUOTATION', 'PROFORMA', 'SALES_ORDER'] },
+          },
+          data: { status: 'CONVERTED' },
+        });
+      }
 
       await recordAudit(
         {

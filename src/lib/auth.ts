@@ -2,13 +2,24 @@ import { SignJWT, jwtVerify } from 'jose';
 import bcrypt from 'bcryptjs';
 import { cookies, headers } from 'next/headers';
 import { prisma } from './prisma';
-import { normalizePermissions, type PermissionSet } from './permissions';
+import {
+  normalizeModuleMatrix,
+  normalizePermissions,
+  type ModuleKey,
+  type ModulePermissionMatrix,
+  type OperationKey,
+  type PermissionSet,
+} from './permissions';
+import { normalizeSecuritySettings, logSecurityEvent } from './security';
+import { recordAudit } from './audit';
+import { generateSecureToken } from './crypto';
 import type { UserRole } from '@prisma/client';
 
 const COOKIE_NAME = 'sb263_session';
 
 function getJwtSecret(): Uint8Array {
-  const secret = process.env.AUTH_SECRET || '263smartbooks-dev-secret-change-in-production-min-32-chars';
+  const secret =
+    process.env.AUTH_SECRET || '263smartbooks-dev-secret-change-in-production-min-32-chars';
   return new TextEncoder().encode(secret);
 }
 
@@ -17,15 +28,20 @@ export interface SessionPayload {
   companyId: string;
   email: string;
   name: string;
+  username?: string | null;
+  tokenId?: string;
 }
 
 export interface AuthContext {
+  sessionId: string | null;
+  ipAddress: string | null;
   user: {
     id: string;
     username: string | null;
     email: string;
     name: string;
     salesCode: string | null;
+    mustChangePassword: boolean;
   };
   company: {
     id: string;
@@ -48,13 +64,19 @@ export interface AuthContext {
     zimraIntegrationMode: string;
     fiscalYearStartMonth: number;
     invoiceTemplateJson: unknown;
+    securitySettingsJson: unknown;
   };
   role: UserRole;
+  customRoleId: string | null;
   permissions: PermissionSet;
+  moduleMatrix: ModulePermissionMatrix;
+  branchAccessMode: string;
+  allowedBranchIds: string[];
+  maxDiscountPct: number;
 }
 
 export async function hashPassword(password: string): Promise<string> {
-  return bcrypt.hash(password, 10);
+  return bcrypt.hash(password, 12);
 }
 
 export async function verifyPassword(password: string, hash: string): Promise<boolean> {
@@ -80,17 +102,56 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
       companyId: payload.companyId,
       email: String(payload.email ?? ''),
       name: String(payload.name ?? ''),
+      username: typeof payload.username === 'string' ? payload.username : null,
+      tokenId: typeof payload.tokenId === 'string' ? payload.tokenId : undefined,
     };
   } catch {
     return null;
   }
 }
 
-export async function setSessionCookie(payload: SessionPayload): Promise<void> {
-  const token = await signSessionToken(payload);
+export async function getRequestMetadata() {
+  try {
+    const hdrs = await headers();
+    const fwd = hdrs.get('x-forwarded-for');
+    const ipAddress = fwd ? fwd.split(',')[0]?.trim() || null : hdrs.get('x-real-ip') || null;
+    const userAgent = hdrs.get('user-agent') || null;
+    const proto = hdrs.get('x-forwarded-proto') ?? '';
+    return { ipAddress, userAgent, proto };
+  } catch {
+    return { ipAddress: null, userAgent: null, proto: '' };
+  }
+}
+
+export async function setSessionCookie(
+  payload: SessionPayload,
+  options?: { createSessionRecord?: boolean; enforceSingleSession?: boolean }
+): Promise<string> {
+  const tokenId = payload.tokenId || generateSecureToken(16);
+  const { ipAddress, userAgent, proto } = await getRequestMetadata();
+
+  if (options?.createSessionRecord !== false) {
+    if (options?.enforceSingleSession) {
+      await prisma.userSession.updateMany({
+        where: { userId: payload.userId, revokedAt: null },
+        data: { revokedAt: new Date(), revokedReason: 'Replaced by new login (single-session policy)' },
+      });
+    }
+    await prisma.userSession.create({
+      data: {
+        companyId: payload.companyId,
+        userId: payload.userId,
+        tokenId,
+        ipAddress,
+        userAgent: userAgent?.slice(0, 250) ?? null,
+        expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 7),
+        lastActivityAt: new Date(),
+      },
+    });
+  }
+
+  const token = await signSessionToken({ ...payload, tokenId });
   const store = await cookies();
-  const hdrs = await headers();
-  const proto = hdrs.get('x-forwarded-proto') ?? '';
   const isHttps = proto.includes('https') || process.env.COOKIE_SECURE === 'true';
   store.set(COOKIE_NAME, token, {
     httpOnly: true,
@@ -99,10 +160,21 @@ export async function setSessionCookie(payload: SessionPayload): Promise<void> {
     path: '/',
     maxAge: 60 * 60 * 24 * 7,
   });
+  return tokenId;
 }
 
 export async function clearSessionCookie(): Promise<void> {
   const store = await cookies();
+  const token = store.get(COOKIE_NAME)?.value;
+  if (token) {
+    const parsed = await verifySessionToken(token);
+    if (parsed?.tokenId) {
+      await prisma.userSession.updateMany({
+        where: { tokenId: parsed.tokenId, revokedAt: null },
+        data: { revokedAt: new Date(), revokedReason: 'User logout' },
+      });
+    }
+  }
   store.delete(COOKIE_NAME);
 }
 
@@ -124,18 +196,68 @@ export async function getAuthContext(): Promise<AuthContext | null> {
     include: {
       user: true,
       company: true,
+      customRole: true,
     },
   });
 
   if (!membership || !membership.user.isActive) return null;
 
+  const now = new Date();
+  if (membership.user.lockedUntil && membership.user.lockedUntil > now) return null;
+  if (membership.user.suspendedUntil && membership.user.suspendedUntil > now) return null;
+
+  const sec = normalizeSecuritySettings(membership.company.securitySettingsJson);
+  let activeSessionId: string | null = null;
+
+  if (session.tokenId) {
+    const dbSession = await prisma.userSession.findUnique({
+      where: { tokenId: session.tokenId },
+    });
+    if (!dbSession || dbSession.revokedAt || dbSession.expiresAt < now) {
+      return null;
+    }
+    const idleMs = now.getTime() - dbSession.lastActivityAt.getTime();
+    if (idleMs > sec.sessionTimeoutMinutes * 60 * 1000) {
+      await prisma.userSession.update({
+        where: { id: dbSession.id },
+        data: { revokedAt: now, revokedReason: 'Automatic inactivity timeout' },
+      });
+      return null;
+    }
+    activeSessionId = dbSession.id;
+    // Slide inactivity window cleanly
+    if (idleMs > 60_000) {
+      await prisma.userSession.update({
+        where: { id: dbSession.id },
+        data: { lastActivityAt: now },
+      });
+    }
+  }
+
+  const baseRole = membership.customRole?.baseRole ?? membership.role;
+  const rawMatrix =
+    membership.moduleMatrixJson ?? membership.customRole?.moduleMatrixJson ?? null;
+  const moduleMatrix = normalizeModuleMatrix(rawMatrix, baseRole);
+  const permissions = normalizePermissions(
+    membership.customRole?.permissions ?? membership.permissions,
+    baseRole
+  );
+
+  const allowedBranchIds = Array.isArray(membership.allowedBranchIdsJson)
+    ? (membership.allowedBranchIdsJson as string[])
+    : [];
+  const { ipAddress } = await getRequestMetadata();
+
   return {
+    sessionId: activeSessionId,
+    ipAddress,
     user: {
       id: membership.user.id,
       username: membership.user.username,
       email: membership.user.email,
       name: membership.user.name,
       salesCode: membership.user.salesCode,
+      mustChangePassword: membership.user.mustChangePassword,
     },
     company: {
       id: membership.company.id,
@@ -158,21 +280,123 @@ export async function getAuthContext(): Promise<AuthContext | null> {
       zimraIntegrationMode: membership.company.zimraIntegrationMode,
       fiscalYearStartMonth: membership.company.fiscalYearStartMonth,
       invoiceTemplateJson: membership.company.invoiceTemplateJson,
+      securitySettingsJson: membership.company.securitySettingsJson,
     },
     role: membership.role,
-    permissions: normalizePermissions(membership.permissions, membership.role),
+    customRoleId: membership.customRoleId ?? null,
+    permissions,
+    moduleMatrix,
+    branchAccessMode: membership.branchAccessMode ?? 'ALL',
+    allowedBranchIds,
+    maxDiscountPct: Number(membership.maxDiscountPct ?? 100),
   };
+}
+
+export function hasModulePermission(
+  ctx: AuthContext,
+  mod: ModuleKey,
+  op: OperationKey
+): boolean {
+  if (ctx.role === 'SYSTEM_ADMIN' || ctx.role === 'BUSINESS_OWNER') {
+    return true;
+  }
+  return Boolean(ctx.moduleMatrix[mod]?.[op]);
 }
 
 export async function requireAuth(requiredPermission?: keyof PermissionSet): Promise<AuthContext> {
   const ctx = await getAuthContext();
   if (!ctx) {
-    throw new AuthError('Authentication required', 401);
+    throw new AuthError('Authentication required or session expired', 401);
   }
   if (requiredPermission && !ctx.permissions[requiredPermission]) {
+    await recordAudit({
+      companyId: ctx.company.id,
+      userId: ctx.user.id,
+      username: ctx.user.username,
+      userName: ctx.user.name,
+      sessionId: ctx.sessionId,
+      ipAddress: ctx.ipAddress,
+      module: 'SECURITY',
+      action: 'SECURITY_PERMISSION_DENIED',
+      entityType: 'Permission',
+      entityId: requiredPermission,
+      details: { requiredPermission, role: ctx.role },
+    });
+    await logSecurityEvent({
+      companyId: ctx.company.id,
+      userId: ctx.user.id,
+      route: requiredPermission,
+      message: `Unauthorized access attempt: missing ${requiredPermission}`,
+      details: { role: ctx.role },
+      ipAddress: ctx.ipAddress,
+    });
     throw new AuthError(`Permission denied: ${requiredPermission}`, 403);
   }
   return ctx;
+}
+
+export async function requireModuleAuth(
+  mod: ModuleKey,
+  op: OperationKey,
+  options?: { allowReadOnlyLookup?: boolean }
+): Promise<AuthContext> {
+  const ctx = await getAuthContext();
+  if (!ctx) {
+    throw new AuthError('Authentication required or session expired', 401);
+  }
+
+  const allowed = hasModulePermission(ctx, mod, op);
+  if (!allowed && !options?.allowReadOnlyLookup) {
+    await recordAudit({
+      companyId: ctx.company.id,
+      userId: ctx.user.id,
+      username: ctx.user.username,
+      userName: ctx.user.name,
+      sessionId: ctx.sessionId,
+      ipAddress: ctx.ipAddress,
+      module: mod,
+      action: 'SECURITY_MODULE_DENIED',
+      entityType: mod,
+      entityId: op,
+      details: { module: mod, operation: op, role: ctx.role },
+    });
+    await logSecurityEvent({
+      companyId: ctx.company.id,
+      userId: ctx.user.id,
+      route: `${mod}:${op}`,
+      message: `Module access denied (${mod} / ${op}) for ${ctx.user.username ?? ctx.user.email}`,
+      details: { role: ctx.role },
+      ipAddress: ctx.ipAddress,
+    });
+    throw new AuthError(`Access denied: ${mod} (${op}) is not permitted for your role.`, 403);
+  }
+
+  return ctx;
+}
+
+export async function assertBranchAccess(
+  ctx: AuthContext,
+  branchId?: string | null
+): Promise<void> {
+  if (!branchId) return;
+  if (ctx.role === 'SYSTEM_ADMIN' || ctx.role === 'BUSINESS_OWNER') return;
+  if (ctx.branchAccessMode !== 'RESTRICTED') return;
+  if (!ctx.allowedBranchIds.includes(branchId)) {
+    await recordAudit({
+      companyId: ctx.company.id,
+      userId: ctx.user.id,
+      username: ctx.user.username,
+      userName: ctx.user.name,
+      sessionId: ctx.sessionId,
+      ipAddress: ctx.ipAddress,
+      module: 'COMPANY_MANAGEMENT',
+      action: 'SECURITY_BRANCH_DENIED',
+      entityType: 'Branch',
+      entityId: branchId,
+      details: { allowedBranchIds: ctx.allowedBranchIds },
+    });
+    throw new AuthError('Access denied: you are not authorised for this branch.', 403);
+  }
 }
 
 export class AuthError extends Error {

@@ -40,6 +40,7 @@ interface SalesDoc {
   notes: string | null;
   terms: string | null;
   reference: string | null;
+  sourceModule?: '263 Accounts' | '263 POS';
   customer: {
     id: string;
     code: string;
@@ -132,6 +133,7 @@ export default function SalesPage() {
   const [previewDoc, setPreviewDoc] = useState<SalesDoc | null>(null);
 
   const [docType, setDocType] = useState('QUOTATION');
+  const [nextNumbers, setNextNumbers] = useState<Record<string, string>>({});
   const [customerId, setCustomerId] = useState('');
   const [branchId, setBranchId] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
@@ -164,10 +166,15 @@ export default function SalesPage() {
   >([]);
 
   const loadLookups = useCallback(async () => {
-    const [cRes, pRes] = await Promise.all([
+    const [cRes, pRes, seqRes] = await Promise.all([
       fetch('/api/sales/customers', { cache: 'no-store' }),
       fetch('/api/inventory/products', { cache: 'no-store' }),
+      fetch('/api/sales/documents?docType=QUOTATION', { cache: 'no-store' }),
     ]);
+    if (seqRes.ok) {
+      const seqData = await seqRes.json();
+      if (seqData.nextNumbers) setNextNumbers(seqData.nextNumbers);
+    }
     if (cRes.ok) {
       const custs = ((await cRes.json()).customers ?? []) as CustomerOption[];
       setCustomers(custs);
@@ -215,7 +222,9 @@ export default function SalesPage() {
           { cache: 'no-store' }
         );
         if (res.ok) {
-          const allDocs = ((await res.json()).documents ?? []) as SalesDoc[];
+          const resJson = await res.json();
+          if (resJson.nextNumbers) setNextNumbers(resJson.nextNumbers);
+          const allDocs = (resJson.documents ?? []) as SalesDoc[];
           const searchLower = querySearch.trim().toLowerCase();
           const filtered = allDocs.filter((d) => {
             const iso = new Date(d.docDate).toISOString().slice(0, 10);
@@ -429,6 +438,7 @@ export default function SalesPage() {
       }
       notify(`${data.document.docNumber} saved.`);
       setPreviewDoc(data.document);
+      void loadLookups();
       if (hasQueried) await runDocumentQuery();
     } finally {
       setSubmitting(false);
@@ -448,6 +458,7 @@ export default function SalesPage() {
     }
     notify(`Converted to ${data.document.docNumber}.`);
     setPreviewDoc(data.document);
+    void loadLookups();
     if (hasQueried) await runDocumentQuery();
   };
 
@@ -489,8 +500,8 @@ export default function SalesPage() {
 
   return (
     <AppShell
-      title="Process Customer"
-      subtitle="Color-coded customer document entry • Past documents hidden until queried"
+      title="263 Accounts"
+      subtitle="Color-coded customer documents • Shared Pastel sequence (QT / INV / CN) with 263 POS"
       actions={
         <div className="flex flex-wrap items-center gap-1.5 no-print">
           <button
@@ -565,13 +576,13 @@ export default function SalesPage() {
         </div>
       )}
 
-      {/* Process Customer Window (Short, Compact, Side-by-Side Layout) */}
+      {/* 263 Accounts Window (Short, Compact, Side-by-Side Layout) */}
       {showBuilder ? (
         <div className={`mb-5 border-2 rounded-lg shadow-md overflow-hidden no-print ${docTheme.surfaceBg}`}>
           <div className={`px-3.5 py-1.5 flex items-center justify-between ${docTheme.headerBg}`}>
             <div className="flex items-center gap-2">
               <span className="text-xs font-bold tracking-wide">
-                Process Customer
+                263 Accounts
               </span>
               <span className="px-2 py-0.5 rounded bg-white/15 text-[10px] font-semibold">
                 {docTheme.badge}
@@ -584,7 +595,7 @@ export default function SalesPage() {
               type="button"
               onClick={() => setShowBuilder(false)}
               className="p-0.5 rounded hover:bg-white/15"
-              title="Close Process Customer"
+              title="Close 263 Accounts"
             >
               <X className="h-4 w-4" />
             </button>
@@ -614,8 +625,9 @@ export default function SalesPage() {
                   <label className="font-bold text-black dark:text-slate-200 text-[11px]">No.</label>
                   <input
                     readOnly
-                    value="*Auto*"
-                    className="w-16 px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono-num text-center font-semibold text-[11px]"
+                    value={nextNumbers[docType] ?? '*Auto*'}
+                    title="Shared sequence with 263 POS"
+                    className="w-24 px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono-num text-center font-bold text-[11px]"
                   />
                 </div>
 
@@ -1146,7 +1158,7 @@ export default function SalesPage() {
             onClick={() => setShowBuilder(true)}
             className="px-3.5 py-2 rounded-lg bg-[#0f172a] text-white text-xs font-semibold"
           >
-            Open Process Customer Window
+            Open 263 Accounts Window
           </button>
         </div>
       )}
@@ -1267,7 +1279,14 @@ export default function SalesPage() {
                     key={doc.id}
                     className="border-b last:border-b-0 border-slate-100 dark:border-slate-800 hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                   >
-                    <td className="p-3.5 font-mono-num font-bold">{doc.docNumber}</td>
+                    <td className="p-3.5 font-mono-num font-bold">
+                      <span>{doc.docNumber}</span>
+                      {doc.sourceModule === '263 POS' && (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300 text-[10px] font-semibold">
+                          263 POS
+                        </span>
+                      )}
+                    </td>
                     <td className="p-3.5 text-slate-600 dark:text-slate-300">
                       {doc.docType.replace(/_/g, ' ')}
                     </td>
@@ -1300,9 +1319,10 @@ export default function SalesPage() {
                         >
                           <Eye className="h-3 w-3 text-blue-600" /> A4 View
                         </button>
-                        {(doc.docType === 'QUOTATION' ||
-                          doc.docType === 'PROFORMA' ||
-                          doc.docType === 'SALES_ORDER') &&
+                        {!doc.id.startsWith('pos-') &&
+                          (doc.docType === 'QUOTATION' ||
+                            doc.docType === 'PROFORMA' ||
+                            doc.docType === 'SALES_ORDER') &&
                           doc.status !== 'CONVERTED' && (
                             <button
                               type="button"
@@ -1312,15 +1332,17 @@ export default function SalesPage() {
                               <ArrowRightCircle className="h-3 w-3" /> Invoice
                             </button>
                           )}
-                        {doc.docType === 'TAX_INVOICE' && session?.permissions.canProcessCreditNotes && (
-                          <button
-                            type="button"
-                            onClick={() => openCreditNoteForInvoice(doc)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-amber-300 text-amber-700 dark:text-amber-300 text-[11px] font-semibold"
-                          >
-                            <RotateCcw className="h-3 w-3" /> Credit
-                          </button>
-                        )}
+                        {!doc.id.startsWith('pos-') &&
+                          doc.docType === 'TAX_INVOICE' &&
+                          session?.permissions.canProcessCreditNotes && (
+                            <button
+                              type="button"
+                              onClick={() => openCreditNoteForInvoice(doc)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-amber-300 text-amber-700 dark:text-amber-300 text-[11px] font-semibold"
+                            >
+                              <RotateCcw className="h-3 w-3" /> Credit
+                            </button>
+                          )}
                         <button
                           type="button"
                           onClick={() => session && void generateSalesDocumentPdf(doc, session.company)}

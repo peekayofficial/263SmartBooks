@@ -10,7 +10,7 @@ export async function GET() {
       return NextResponse.json({ authenticated: false }, { status: 401 });
     }
 
-    const [branches, warehouses, currencies, latestRates, taxCodes, bankAccounts, companies] =
+    const [allBranches, warehouses, currencies, latestRates, taxCodes, bankAccounts, companies] =
       await Promise.all([
         prisma.branch.findMany({
           where: { companyId: ctx.company.id, isActive: true },
@@ -41,6 +41,13 @@ export async function GET() {
           include: { company: { select: { id: true, name: true, baseCurrencyCode: true } } },
         }),
       ]);
+
+    const branches =
+      ctx.branchAccessMode === 'RESTRICTED' &&
+      ctx.role !== 'SYSTEM_ADMIN' &&
+      ctx.role !== 'BUSINESS_OWNER'
+        ? allBranches.filter((b) => ctx.allowedBranchIds.includes(b.id))
+        : allBranches;
 
     const rateByCode: Record<string, { unitsPerBase: number; rateToBase: number }> = {};
     for (const r of latestRates) {
@@ -89,6 +96,16 @@ export async function POST(req: NextRequest) {
       where: { companyId_userId: { companyId, userId: ctx.user.id } },
     });
     if (!membership) {
+      await prisma.systemErrorLog.create({
+        data: {
+          companyId: ctx.company.id,
+          userId: ctx.user.id,
+          route: '/api/auth/me',
+          severity: 'SECURITY',
+          message: `Blocked cross-company switch attempt to ${companyId}`,
+          ipAddress: ctx.ipAddress,
+        },
+      });
       return NextResponse.json({ error: 'No access to target company' }, { status: 403 });
     }
     await setSessionCookie({
@@ -96,6 +113,7 @@ export async function POST(req: NextRequest) {
       companyId,
       email: ctx.user.email,
       name: ctx.user.name,
+      username: ctx.user.username,
     });
     return NextResponse.json({ ok: true, companyId });
   } catch (err) {

@@ -76,16 +76,51 @@ interface PosSaleRow {
   saleDate: string;
   saleType: 'SALE' | 'REFUND';
   currencyCode: string;
+  subtotalForeign: number;
+  taxForeign: number;
   totalForeign: number;
   totalBase: number;
   tenderedForeign: number;
   changeForeign: number;
   salesmanCode?: string | null;
   salesmanName?: string | null;
+  notes?: string | null;
   status: string;
-  customer: { name: string } | null;
+  customer: PosCustomer | null;
   payments: { paymentMethod: string; amountForeign: number }[];
-  lines: { itemCode: string; description: string; qty: number; lineTotalForeign: number }[];
+  lines: {
+    productId?: string | null;
+    itemCode: string;
+    description: string;
+    qty: number;
+    unitPriceForeign: number;
+    discountPct: number;
+    taxRate: number;
+    lineTotalForeign: number;
+  }[];
+}
+
+interface OpenQuoteRow {
+  id: string;
+  docNumber: string;
+  docType: string;
+  docDate: string;
+  currencyCode: string;
+  overallDiscountPct: number;
+  totalForeign: number;
+  reference?: string | null;
+  salesCode?: string | null;
+  customerId: string;
+  customer: PosCustomer;
+  lines: {
+    productId: string | null;
+    itemCode: string;
+    description: string;
+    qty: number;
+    unitPriceForeign: number;
+    discountPct: number;
+    taxRate: number;
+  }[];
 }
 
 type SalesmanSettingMap = Record<string, { name?: string; restrictedProductIds?: string[] }>;
@@ -117,6 +152,10 @@ export default function PosPage() {
   const [customers, setCustomers] = useState<PosCustomer[]>([]);
   const [shifts, setShifts] = useState<PosShift[]>([]);
   const [sales, setSales] = useState<PosSaleRow[]>([]);
+  const [openQuotes, setOpenQuotes] = useState<OpenQuoteRow[]>([]);
+  const [nextNumbers, setNextNumbers] = useState<Record<string, string>>({});
+  const [recalledQuoteId, setRecalledQuoteId] = useState<string | null>(null);
+  const [showRecallQuotes, setShowRecallQuotes] = useState(false);
   const [salesmanSettings, setSalesmanSettings] = useState<SalesmanSettingMap>({});
 
   // Salesman 1..20 + Typed Salesperson Name
@@ -176,6 +215,8 @@ export default function PosPage() {
       const d = await posRes.json();
       setShifts(d.shifts ?? []);
       setSales(d.sales ?? []);
+      setOpenQuotes(d.openQuotes ?? []);
+      if (d.nextNumbers) setNextNumbers(d.nextNumbers);
       if (d.salesmanSettings) {
         setSalesmanSettings(d.salesmanSettings);
         const firstDefaultName = d.salesmanSettings['SALES1']?.name;
@@ -472,7 +513,9 @@ export default function PosPage() {
     setQuotePreview(data.document);
     setCart([]);
     setOrderNumber('');
-  }, [cart, customerId, customers, session, salesmanCode, salesmanName, orderNumber, overallDiscountPct, custDetails, selectedCustomer, notify]);
+    setRecalledQuoteId(null);
+    await loadPos();
+  }, [cart, customerId, customers, session, salesmanCode, salesmanName, orderNumber, overallDiscountPct, custDetails, selectedCustomer, notify, loadPos]);
 
   const submitSplitSale = useCallback(async () => {
     if (!openShift) {
@@ -508,6 +551,7 @@ export default function PosPage() {
         action: 'SALE',
         shiftId: openShift.id,
         customerId: customerId || null,
+        sourceDocumentId: recalledQuoteId || null,
         salesmanCode,
         salesmanName: salesmanName.trim() || null,
         currencyCode: session?.company.baseCurrencyCode ?? 'USD',
@@ -536,12 +580,13 @@ export default function PosPage() {
       notify(data.error ?? 'Split payment failed', 'error');
       return;
     }
-    notify(`Receipt ${data.sale.receiptNumber} completed.`);
+    notify(`Tax Invoice ${data.sale.receiptNumber} completed.`);
     setLastReceipt(data.sale);
     setCart([]);
+    setRecalledQuoteId(null);
     clearTenders();
     await loadPos();
-  }, [openShift, cart, enteredPayments, totalTenderedEntered, cartTotals.total, customerId, salesmanCode, salesmanName, session, overallDiscountPct, custDetails.name, orderNumber, notify, loadPos]);
+  }, [openShift, cart, enteredPayments, totalTenderedEntered, cartTotals.total, customerId, recalledQuoteId, salesmanCode, salesmanName, session, overallDiscountPct, custDetails.name, orderNumber, notify, loadPos]);
 
   const processTender = useCallback(
     async (method: TenderMethod) => {
@@ -627,6 +672,7 @@ export default function PosPage() {
           action: 'SALE',
           shiftId: openShift.id,
           customerId: customerId || null,
+          sourceDocumentId: recalledQuoteId || null,
           salesmanCode,
           salesmanName: salesmanName.trim() || null,
           currencyCode: session?.company.baseCurrencyCode ?? 'USD',
@@ -651,13 +697,14 @@ export default function PosPage() {
         notify(data.error ?? 'Checkout failed', 'error');
         return;
       }
-      notify(`Receipt ${data.sale.receiptNumber} completed (${method}).`);
+      notify(`Tax Invoice ${data.sale.receiptNumber} completed (${method}).`);
       setLastReceipt(data.sale);
       setCart([]);
+      setRecalledQuoteId(null);
       clearTenders();
       await loadPos();
     },
-    [openShift, cart, mode, customerId, cartTotals.total, enteredPayments.length, tenderAmounts, submitSplitSale, salesmanCode, salesmanName, session, overallDiscountPct, custDetails, orderNumber, notify, loadPos]
+    [openShift, cart, mode, customerId, recalledQuoteId, cartTotals.total, enteredPayments.length, tenderAmounts, submitSplitSale, salesmanCode, salesmanName, session, overallDiscountPct, custDetails, orderNumber, notify, loadPos]
   );
 
   const handleSaveRestrictions = async () => {
@@ -837,8 +884,8 @@ export default function PosPage() {
 
   return (
     <AppShell
-      title="263smartbooks Point of Sale"
-      subtitle="Color-coded Pastel POS Till • Search/Scan Entry • Sales 1–20 Item Restrictions"
+      title="263 POS"
+      subtitle="Everyday POS Till • Shared Pastel Sequence (QT / INV / CN) with 263 Accounts"
       actions={
         <div className="flex flex-wrap items-center gap-2 no-print">
           {canConfigureRestrictions && (
@@ -1028,12 +1075,12 @@ export default function PosPage() {
         </div>
       )}
 
-      {/* Quotation A4 Print Preview Modal */}
+      {/* Quotation / Tax Invoice / Credit Note A4 Print Preview Modal */}
       {quotePreview && session && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 overflow-y-auto p-4 sm:p-6">
           <div className="max-w-[820px] mx-auto mb-3 flex items-center justify-between bg-white dark:bg-slate-900 rounded-xl px-4 py-2.5 border border-slate-200 dark:border-slate-800 no-print">
             <span className="text-xs font-bold">
-              POS Quotation A4 Preview — {quotePreview.docNumber}
+              263 POS A4 Preview — {quotePreview.docNumber}
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -1116,6 +1163,7 @@ export default function PosPage() {
                     onClick={() => {
                       setMode(m.id);
                       setShowRecallReceipts(false);
+                      setShowRecallQuotes(false);
                     }}
                     className={`px-4 py-1.5 rounded border text-xs font-bold transition-colors ${
                       mode === m.id ? tillTheme.tabActive : tillTheme.tabIdle
@@ -1127,6 +1175,18 @@ export default function PosPage() {
               </div>
 
               <div className="flex items-center gap-2">
+                {mode === 'SALES' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowRecallQuotes((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-white/60 bg-white/90 text-[#1e1b4b] text-xs font-bold shadow-xs hover:bg-white"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>Recall Quote ({openQuotes.length})</span>
+                    <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showRecallQuotes ? 'rotate-180' : ''}`} />
+                  </button>
+                )}
+
                 {mode === 'RETURNS' && (
                   <button
                     type="button"
@@ -1278,6 +1338,88 @@ export default function PosPage() {
               </div>
             )}
 
+            {/* Recall Quote Pop-Down (Sales Mode Only, Shared with 263 Accounts) */}
+            {mode === 'SALES' && showRecallQuotes && (
+              <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-lg border-2 border-indigo-300 shadow-lg p-3 text-xs">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="font-bold text-black dark:text-white">
+                    Recall Open Quotation (from 263 Accounts or 263 POS) into Tax Invoice
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowRecallQuotes(false)}
+                    className="text-slate-500 font-semibold"
+                  >
+                    Close
+                  </button>
+                </div>
+                <div className="max-h-44 overflow-y-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 text-left">
+                      <tr>
+                        <th className="p-2">Quote #</th>
+                        <th className="p-2">Date</th>
+                        <th className="p-2">Customer</th>
+                        <th className="p-2 text-right">Total</th>
+                        <th className="p-2 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {openQuotes.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="p-4 text-center text-slate-500">
+                            No open quotations waiting for conversion.
+                          </td>
+                        </tr>
+                      ) : (
+                        openQuotes.map((q) => (
+                          <tr key={q.id} className="border-t border-slate-100 dark:border-slate-800">
+                            <td className="p-2 font-mono-num font-bold">{q.docNumber}</td>
+                            <td className="p-2 font-mono-num text-slate-500">
+                              {new Date(q.docDate).toLocaleDateString()}
+                            </td>
+                            <td className="p-2">{q.customer.name}</td>
+                            <td className="p-2 text-right font-mono-num font-semibold">
+                              {formatMoney(q.totalForeign, q.currencyCode)}
+                            </td>
+                            <td className="p-2 text-right">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  selectCustomer(q.customerId);
+                                  setOrderNumber(q.docNumber);
+                                  setOverallDiscountPct(q.overallDiscountPct || 0);
+                                  setRecalledQuoteId(q.id);
+                                  setCart(
+                                    q.lines
+                                      .filter((l) => l.productId)
+                                      .map((l) => ({
+                                        productId: l.productId!,
+                                        code: l.itemCode,
+                                        name: l.description,
+                                        qty: l.qty,
+                                        price: l.unitPriceForeign,
+                                        discountPct: l.discountPct,
+                                        taxRate: l.taxRate,
+                                      }))
+                                  );
+                                  setShowRecallQuotes(false);
+                                  notify(`Loaded ${q.docNumber} into 263 POS. Complete tender to issue next Tax Invoice.`);
+                                }}
+                                className="px-2.5 py-1 rounded bg-indigo-600 text-white text-[11px] font-semibold"
+                              >
+                                Load Quote
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
             {/* Recall Receipt Pop-Down (Returns Mode Only, Hidden until clicked) */}
             {mode === 'RETURNS' && showRecallReceipts && (
               <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-lg border-2 border-rose-300 shadow-lg p-3 text-xs">
@@ -1342,12 +1484,15 @@ export default function PosPage() {
               <div className="lg:col-span-4 bg-white/85 dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 rounded border border-black/25 p-2 space-y-1 text-[11px]">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-black dark:text-slate-300">Document Number</span>
-                  <span className="font-mono-num font-bold px-2 py-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded min-w-[115px] text-center">
+                  <span
+                    title="Shared sequence across 263 POS & 263 Accounts"
+                    className="font-mono-num font-bold px-2 py-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded min-w-[115px] text-center"
+                  >
                     {mode === 'QUOTATION'
-                      ? 'QTN-*Auto*'
+                      ? nextNumbers.QUOTATION || 'QT-*Auto*'
                       : mode === 'RETURNS'
-                      ? 'CRN-*Auto*'
-                      : openShift?.shiftNumber ?? 'POS-*Auto*'}
+                      ? nextNumbers.CREDIT_NOTE || 'CN-*Auto*'
+                      : nextNumbers.TAX_INVOICE || 'INV-*Auto*'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -1662,16 +1807,66 @@ export default function PosPage() {
                 {lastReceipt && (
                   <span className="inline-flex items-center gap-2 px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-black dark:text-white font-semibold">
                     <span>
-                      Last {lastReceipt.saleType === 'REFUND' ? 'Return' : 'Receipt'}:{' '}
+                      Last {lastReceipt.saleType === 'REFUND' ? 'Credit Note' : 'Tax Invoice'}:{' '}
                       <strong className="font-mono-num">{lastReceipt.receiptNumber}</strong> (
                       {formatMoney(lastReceipt.totalForeign, lastReceipt.currencyCode)})
                     </span>
                     <button
                       type="button"
-                      onClick={() => window.print()}
+                      onClick={() => {
+                        const docTypeMapped =
+                          lastReceipt.saleType === 'REFUND' ? 'CREDIT_NOTE' : 'TAX_INVOICE';
+                        const isCredit = lastReceipt.payments.some(
+                          (p) => p.paymentMethod === 'CREDIT_ACCOUNT'
+                        );
+                        setQuotePreview({
+                          docNumber: lastReceipt.receiptNumber,
+                          docType: docTypeMapped,
+                          docDate: lastReceipt.saleDate,
+                          currencyCode: lastReceipt.currencyCode,
+                          pricingMode: 'INCLUSIVE',
+                          subtotalForeign: lastReceipt.subtotalForeign,
+                          taxForeign: lastReceipt.taxForeign,
+                          totalForeign: lastReceipt.totalForeign,
+                          amountPaidForeign: isCredit ? 0 : lastReceipt.totalForeign,
+                          balanceForeign: isCredit ? lastReceipt.totalForeign : 0,
+                          notes: lastReceipt.notes,
+                          reference:
+                            lastReceipt.payments.map((p) => p.paymentMethod).join(' + ') || 'POS',
+                          salesCode: lastReceipt.salesmanCode ?? null,
+                          customerSnapshotJson: lastReceipt.salesmanName
+                            ? {
+                                salesRep: `${lastReceipt.salesmanCode ?? ''} ${lastReceipt.salesmanName}`.trim(),
+                              }
+                            : null,
+                          customer: lastReceipt.customer ?? {
+                            code: 'CASHUS',
+                            name: 'Walk-In POS Customer',
+                          },
+                          lines: lastReceipt.lines.map((l) => {
+                            const rate = l.taxRate ?? 15;
+                            const excl =
+                              rate > 0
+                                ? Number((l.lineTotalForeign / (1 + rate / 100)).toFixed(2))
+                                : l.lineTotalForeign;
+                            return {
+                              itemCode: l.itemCode,
+                              description: l.description,
+                              unit: 'Each',
+                              qty: l.qty,
+                              unitPriceForeign: l.unitPriceForeign,
+                              discountPct: l.discountPct ?? 0,
+                              taxRate: rate,
+                              lineSubtotalForeign: excl,
+                              lineTaxForeign: Number((l.lineTotalForeign - excl).toFixed(2)),
+                              lineTotalForeign: l.lineTotalForeign,
+                            };
+                          }),
+                        });
+                      }}
                       className="text-blue-600 hover:underline inline-flex items-center gap-0.5"
                     >
-                      <Printer className="h-3 w-3" /> Print
+                      <Printer className="h-3 w-3" /> A4 / PDF
                     </button>
                   </span>
                 )}

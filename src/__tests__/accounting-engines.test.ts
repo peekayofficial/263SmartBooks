@@ -6,6 +6,7 @@ import { calculateZimbabwePayroll, DEFAULT_ZIMBABWE_USD_TAX_BANDS } from '../lib
 import { postJournalEntry, AccountingError } from '../lib/accounting/ledger';
 import { issueStock, receiveStock, InventoryError } from '../lib/accounting/inventory';
 import { createOrPostSalesDocument } from '../lib/accounting/sales-posting';
+import { nextDocumentNumber, peekNextDocumentNumbers } from '../lib/sequence';
 
 const prisma = new PrismaClient();
 
@@ -230,5 +231,63 @@ describe('263smartbooks Core Accounting, Inventory, Sales & Payroll Engines', ()
         throw new Error('ROLLBACK_TEST_TRANSACTION');
       })
     ).rejects.toThrow('ROLLBACK_TEST_TRANSACTION');
+  });
+
+  it('Shares sequential QUOTATION, TAX_INVOICE, and CREDIT_NOTE numbering across 263 POS and 263 Accounts', async () => {
+    const company = await prisma.company.findFirst();
+    const user = await prisma.user.findFirst();
+    const branch = await prisma.branch.findFirst({ where: { companyId: company!.id } });
+    const wh = await prisma.warehouse.findFirst({ where: { companyId: company!.id } });
+    const customer = await prisma.customer.findFirst({ where: { companyId: company!.id } });
+    const prod = await prisma.product.findFirst({ where: { companyId: company!.id, isService: false } });
+
+    await expect(
+      prisma.$transaction(async (tx) => {
+        const beforePeek = await peekNextDocumentNumbers(
+          company!.id,
+          ['QUOTATION', 'TAX_INVOICE', 'CREDIT_NOTE'],
+          tx
+        );
+
+        // 1) Quotation from 263 Accounts followed by Quotation from 263 POS
+        const qt1 = await createOrPostSalesDocument(tx, {
+          companyId: company!.id,
+          userId: user!.id,
+          userName: user!.name,
+          docType: 'QUOTATION',
+          docDate: new Date('2026-12-23'),
+          branchId: branch!.id,
+          warehouseId: wh!.id,
+          customerId: customer!.id,
+          currencyCode: 'USD',
+          pricingMode: 'INCLUSIVE',
+          postImmediately: false,
+          lines: [
+            { productId: prod!.id, itemCode: prod!.code, description: prod!.name, qty: 1, unitPriceForeign: 10, taxRate: 15 },
+          ],
+        });
+        const qt2 = await nextDocumentNumber(tx, company!.id, 'QUOTATION');
+        expect(qt1.docNumber).toBe(beforePeek.QUOTATION);
+        expect(qt2).not.toBe(qt1.docNumber);
+
+        // 2) Tax Invoice from 263 Accounts followed immediately by Tax Invoice in 263 POS
+        const inv1 = await nextDocumentNumber(tx, company!.id, 'TAX_INVOICE');
+        const inv2 = await nextDocumentNumber(tx, company!.id, 'TAX_INVOICE');
+        expect(inv1).toBe(beforePeek.TAX_INVOICE);
+        const n1 = parseInt(inv1.replace(/\D+/g, ''), 10);
+        const n2 = parseInt(inv2.replace(/\D+/g, ''), 10);
+        expect(n2).toBe(n1 + 1);
+
+        // 3) Credit Note from 263 Accounts followed immediately by Return in 263 POS
+        const cn1 = await nextDocumentNumber(tx, company!.id, 'CREDIT_NOTE');
+        const cn2 = await nextDocumentNumber(tx, company!.id, 'CREDIT_NOTE');
+        expect(cn1).toBe(beforePeek.CREDIT_NOTE);
+        const c1 = parseInt(cn1.replace(/\D+/g, ''), 10);
+        const c2 = parseInt(cn2.replace(/\D+/g, ''), 10);
+        expect(c2).toBe(c1 + 1);
+
+        throw new Error('ROLLBACK_SEQ_TEST');
+      })
+    ).rejects.toThrow('ROLLBACK_SEQ_TEST');
   });
 });

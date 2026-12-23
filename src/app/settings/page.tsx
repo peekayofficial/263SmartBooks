@@ -31,6 +31,9 @@ export default function SettingsPage() {
   });
   const [branches, setBranches] = useState<{ id: string; code: string; name: string }[]>([]);
   const [warehouses, setWarehouses] = useState<{ id: string; code: string; name: string }[]>([]);
+  const [sequences, setSequences] = useState<
+    { id: string; docType: string; prefix: string; nextNumber: number; padding: number }[]
+  >([]);
   const [newBranch, setNewBranch] = useState({ code: '', name: '' });
   const [newWh, setNewWh] = useState({ code: '', name: '' });
 
@@ -65,6 +68,7 @@ export default function SettingsPage() {
     }
     setBranches(d.branches ?? []);
     setWarehouses(d.warehouses ?? []);
+    setSequences(d.sequences ?? []);
   }, []);
 
   useEffect(() => {
@@ -320,6 +324,95 @@ export default function SettingsPage() {
           </button>
         </div>
       </form>
+
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 mb-6 space-y-3 text-xs">
+        <div>
+          <h2 className="text-sm font-bold">
+            Shared Document Number Sequences (263 POS &amp; 263 Accounts)
+          </h2>
+          <p className="text-slate-500">
+            Quotations, Tax Invoices, and Credit Notes / Returns share one continuous Pastel-style sequence across 263 POS and 263 Accounts.
+          </p>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {sequences
+            .filter((s) =>
+              ['QUOTATION', 'TAX_INVOICE', 'CREDIT_NOTE', 'PROFORMA', 'SALES_ORDER', 'DELIVERY_NOTE'].includes(
+                s.docType
+              )
+            )
+            .map((seq) => (
+              <div
+                key={seq.id}
+                className="p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-800 dark:text-slate-100">
+                    {seq.docType.replace(/_/g, ' ')}
+                  </span>
+                  <span className="font-mono-num text-[11px] font-bold text-blue-600 dark:text-blue-400">
+                    Next: {seq.prefix}
+                    {String(seq.nextNumber).padStart(seq.padding, '0')}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    value={seq.prefix}
+                    onChange={(e) =>
+                      setSequences((prev) =>
+                        prev.map((x) => (x.id === seq.id ? { ...x, prefix: e.target.value } : x))
+                      )
+                    }
+                    className="w-20 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-num"
+                    placeholder="Prefix"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={seq.nextNumber}
+                    onChange={(e) =>
+                      setSequences((prev) =>
+                        prev.map((x) =>
+                          x.id === seq.id ? { ...x, nextNumber: Math.max(1, Number(e.target.value) || 1) } : x
+                        )
+                      )
+                    }
+                    className="flex-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-num"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      fetch('/api/settings', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          action: 'UPDATE_SEQUENCE',
+                          payload: {
+                            docType: seq.docType,
+                            prefix: seq.prefix,
+                            nextNumber: seq.nextNumber,
+                            padding: seq.padding,
+                          },
+                        }),
+                      }).then(async (r) => {
+                        if (r.ok) {
+                          notify(`Updated ${seq.docType} sequence.`);
+                          await loadSettings();
+                        } else {
+                          const err = await r.json();
+                          notify(err.error ?? 'Failed to update sequence', 'error');
+                        }
+                      })
+                    }
+                    className="px-2.5 py-1 rounded bg-slate-900 text-white font-semibold"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+            ))}
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">

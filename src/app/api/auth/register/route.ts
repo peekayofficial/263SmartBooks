@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AccountType, SystemAccountRole, UserRole } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { hashPassword, setSessionCookie } from '@/lib/auth';
+import { validateStrongPassword } from '@/lib/security';
 import { getDefaultPermissionsForRole } from '@/lib/permissions';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
@@ -16,7 +17,7 @@ const registerSchema = z.object({
     .max(40)
     .regex(/^[a-zA-Z0-9._-]+$/, 'Username may contain letters, numbers, dots, underscores, or hyphens.'),
   email: z.string().email(),
-  password: z.string().min(6).max(128),
+  password: z.string().min(8).max(128),
   baseCurrencyCode: z.enum(['USD', 'ZIG', 'ZAR', 'GBP', 'EUR']).default('USD'),
 });
 
@@ -32,6 +33,13 @@ function slugifyCompany(name: string): string {
 export async function POST(req: NextRequest) {
   try {
     const body = registerSchema.parse(await req.json());
+    const pwdCheck = validateStrongPassword(body.password);
+    if (!pwdCheck.valid) {
+      return NextResponse.json(
+        { error: `Weak password: ${pwdCheck.errors.join(', ')}` },
+        { status: 400 }
+      );
+    }
     const email = body.email.toLowerCase().trim();
     const username = body.username.toLowerCase().trim();
 

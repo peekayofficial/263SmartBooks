@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { prisma } from './prisma';
 
 const DEFAULT_PREFIXES: Record<string, string> = {
   QUOTATION: 'QT-',
@@ -26,6 +27,34 @@ const DEFAULT_PREFIXES: Record<string, string> = {
   LOAN: 'LN-',
 };
 
+export function formatSequenceNumber(prefix: string, num: number, padding = 5): string {
+  return `${prefix}${String(num).padStart(padding, '0')}`;
+}
+
+/**
+ * Peeks the next formatted document numbers for a list of docTypes without incrementing.
+ */
+export async function peekNextDocumentNumbers(
+  companyId: string,
+  docTypes: string[],
+  db?: Prisma.TransactionClient
+): Promise<Record<string, string>> {
+  const client = db ?? prisma;
+  const rows = await client.documentSequence.findMany({
+    where: { companyId, docType: { in: docTypes } },
+  });
+  const byType = new Map(rows.map((r) => [r.docType, r]));
+  const result: Record<string, string> = {};
+  for (const dt of docTypes) {
+    const seq = byType.get(dt);
+    const prefix = seq?.prefix ?? DEFAULT_PREFIXES[dt] ?? `${dt.slice(0, 3).toUpperCase()}-`;
+    const nextNum = seq?.nextNumber ?? 1;
+    const padding = seq?.padding ?? 5;
+    result[dt] = formatSequenceNumber(prefix, nextNum, padding);
+  }
+  return result;
+}
+
 /**
  * Generates an atomic, sequential document number inside the active Prisma transaction.
  */
@@ -49,7 +78,7 @@ export async function nextDocumentNumber(
         padding: 5,
       },
     });
-    return `${prefix}${String(1).padStart(5, '0')}`;
+    return formatSequenceNumber(prefix, 1, 5);
   }
 
   const num = existing.nextNumber;
@@ -58,5 +87,5 @@ export async function nextDocumentNumber(
     data: { nextNumber: { increment: 1 } },
   });
 
-  return `${existing.prefix}${String(num).padStart(existing.padding, '0')}`;
+  return formatSequenceNumber(existing.prefix, num, existing.padding);
 }

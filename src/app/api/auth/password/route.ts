@@ -1,0 +1,175 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { prisma } from '@/lib/prisma';
+import { getAuthContext, hashPassword, verifyPassword } from '@/lib/auth';
+import { validateStrongPassword } from '@/lib/security';
+import { generateSecureToken, sha256Hex } from '@/lib/crypto';
+import { recordAudit } from '@/lib/audit';
+import { handleApiError } from '@/lib/api-utils';
+
+const passwordActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('CHANGE_PASSWORD'),
+    currentPassword: z.string().min(1),
+    newPassword: z.string().min(8).max(128),
+  }),
+  z.object({
+    action: z.literal('REQUEST_RESET'),
+    identifier: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('CONFIRM_RESET'),
+    token: z.string().min(16),
+    newPassword: z.string().min(8).max(128),
+  }),
+]);
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = passwordActionSchema.parse(await req.json());
+
+    if (body.action === 'CHANGE_PASSWORD') {
+      const ctx = await getAuthContext();
+      if (!ctx) return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+
+      const pwdCheck = validateStrongPassword(body.newPassword);
+      if (!pwdCheck.valid) {
+        return NextResponse.json(
+          { error: `Weak password: ${pwdCheck.errors.join(', ')}` },
+          { status: 400 }
+        );
+      }
+
+      const user = await prisma.user.findUnique({ where: { id: ctx.user.id } });
+      if (!user) return NextResponse.json({ error: 'User not found.' }, { status: 404 });
+
+      const ok = await verifyPassword(body.currentPassword, user.passwordHash);
+      if (!ok) {
+        return NextResponse.json({ error: 'Current password is incorrect.' }, { status: 401 });
+      }
+
+      const passwordHash = await hashPassword(body.newPassword);
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { passwordHash, passwordChangedAt: new Date(), mustChangePassword: false },
+      });
+
+      await recordAudit({
+        companyId: ctx.company.id,
+        userId: ctx.user.id,
+        username: ctx.user.username,
+        userName: ctx.user.name,
+        sessionId: ctx.sessionId,
+        ipAddress: ctx.ipAddress,
+        module: 'SECURITY',
+        action: 'PASSWORD_CHANGED',
+        entityType: 'User',
+        entityId: user.id,
+        reference: user.username ?? user.email,
+      });
+
+      return NextResponse.json({ ok: true });
+    }
+
+    if (body.action === 'REQUEST_RESET') {
+      const lookup = body.identifier.toLowerCase().trim();
+      const user = await prisma.user.findFirst({
+        where: { OR: [{ email: lookup }, { username: lookup }] },
+        include: { companyUsers: { take: 1 } },
+      });
+
+      // Always return generic OK to avoid leaking account existence in production,
+      // while admins can also trigger resets from Security Center
+      if (!user) {
+        return NextResponse.json({ ok: true, message: 'If the account exists, reset instructions were generated.' });
+      }
+
+      const rawToken = generateSecureToken(24);
+      const tokenHash = sha256Hex(rawToken);
+      await prisma.passwordResetToken.create({
+        data: {
+          userId: user.id,
+          tokenHash,
+          expiresAt: new Date(Date.now() + 1000 * 60 * 30),
+        },
+      });
+
+      if (user.companyUsers[0]) {
+        await recordAudit({
+          companyId: user.companyUsers[0].companyId,
+          userId: user.id,
+          username: user.username,
+          userName: user.name,
+          module: 'SECURITY',
+          action: 'PASSWORD_RESET_REQUESTED',
+          entityType: 'User',
+          entityId: user.id,
+          reference: user.username ?? user.email,
+        });
+      }
+
+      return NextResponse.json({
+        ok: true,
+        message: 'If the account exists, reset instructions were generated.',
+      });
+    }
+
+    // CONFIRM_RESET
+    const pwdCheck = validateStrongPassword(body.newPassword);
+    if (!pwdCheck.valid) {
+      return NextResponse.json(
+        { error: `Weak password: ${pwdCheck.errors.join(', ')}` },
+        { status: 400 }
+      );
+    }
+
+    const tokenHash = sha256Hex(body.token);
+    const resetRec = await prisma.passwordResetToken.findUnique({
+      where: { tokenHash },
+      include: { user: { include: { companyUsers: { take: 1 } } } },
+    });
+    if (!resetRec || resetRec.usedAt || resetRec.expiresAt < new Date()) {
+      return NextResponse.json({ error: 'Invalid or expired password reset token.' }, { status: 400 });
+    }
+
+    const passwordHash = await hashPassword(body.newPassword);
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: resetRec.userId },
+        data: {
+          passwordHash,
+          failedLoginAttempts: 0,
+          lockedUntil: null,
+          passwordChangedAt: new Date(),
+          mustChangePassword: false,
+        },
+      }),
+      prisma.passwordResetToken.update({
+        where: { id: resetRec.id },
+        data: { usedAt: new Date() },
+      }),
+      prisma.userSession.updateMany({
+        where: { userId: resetRec.userId, revokedAt: null },
+        data: { revokedAt: new Date(), revokedReason: 'Password reset' },
+      }),
+    ]);
+
+    if (resetRec.user.companyUsers[0]) {
+      await recordAudit({
+        companyId: resetRec.user.companyUsers[0].companyId,
+        userId: resetRec.userId,
+        username: resetRec.user.username,
+        userName: resetRec.user.name,
+        module: 'SECURITY',
+        action: 'PASSWORD_RESET_COMPLETED',
+        entityType: 'User',
+        entityId: resetRec.userId,
+        reference: resetRec.user.username ?? resetRec.user.email,
+      });
+    }
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}

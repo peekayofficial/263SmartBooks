@@ -89,9 +89,9 @@ export function AppShell({
       id: 'process',
       label: 'Process',
       items: [
-        { label: 'Process Customer (Quotes & Invoices)', href: '/sales', icon: FileText },
+        { label: '263 POS (Everyday Till)', href: '/pos', icon: ShoppingCart, hidden: !perms.canAccessPos },
+        { label: '263 Accounts (Quotes & Invoices)', href: '/sales', icon: FileText },
         { label: 'Customer Receipts', href: '/sales/receipts', icon: Receipt },
-        { label: 'Point of Sale (POS Till)', href: '/pos', icon: ShoppingCart, hidden: !perms.canAccessPos },
         { label: 'Suppliers & Purchasing', href: '/purchasing', icon: ClipboardList },
         { label: 'Operating Expenses', href: '/expenses', icon: Wallet },
         { label: 'General Ledger Journals', href: '/accounting', icon: BookOpen },
@@ -153,10 +153,10 @@ export function AppShell({
 
   const toolbarIcons = [
     { label: 'Home', href: '/', icon: Home, show: true },
-    { label: 'Process Customer', href: '/sales', icon: FilePlus2, show: true },
+    { label: '263 POS', href: '/pos', icon: ShoppingCart, show: perms.canAccessPos },
+    { label: '263 Accounts', href: '/sales', icon: FilePlus2, show: true },
     { label: 'Receipts', href: '/sales/receipts', icon: Receipt, show: true },
     { label: 'Customers', href: '/customers', icon: Users, show: true },
-    { label: 'POS Till', href: '/pos', icon: ShoppingCart, show: perms.canAccessPos },
     { label: 'Inventory', href: '/inventory', icon: Package, show: true },
     { label: 'Stock Ops', href: '/inventory/operations', icon: ArrowLeftRight, show: true },
     { label: 'Purchasing', href: '/purchasing', icon: ClipboardList, show: true },
