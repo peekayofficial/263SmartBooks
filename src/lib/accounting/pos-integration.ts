@@ -213,9 +213,18 @@ export async function executePosSaleWithIntegration(params: {
       const company = await tx.company.findUnique({ where: { id: ctx.company.id } });
       if (!company) throw new Error('Company not found.');
 
+      const effectiveSalesmanCode =
+        ctx.role === 'SALESPERSON' || ctx.role === 'CASHIER'
+          ? ctx.user.salesCode || saleReq.salesmanCode || null
+          : saleReq.salesmanCode ?? null;
+      const effectiveSalesmanName =
+        ctx.role === 'SALESPERSON' || ctx.role === 'CASHIER'
+          ? ctx.user.name
+          : saleReq.salesmanName ?? ctx.user.name;
+
       const restrictedSet = getRestrictedProductSet(
         company.salesmanSettingsJson,
-        saleReq.salesmanCode
+        effectiveSalesmanCode
       );
 
       const rateInfo = await resolveExchangeRate(
@@ -241,7 +250,7 @@ export async function executePosSaleWithIntegration(params: {
         if (!prod) throw new Error('Product not found.');
         if (restrictedSet.has(prod.id)) {
           throw new Error(
-            `Item ${prod.code} (${prod.name}) is restricted for ${saleReq.salesmanCode}.`
+            `Item ${prod.code} (${prod.name}) is restricted for ${effectiveSalesmanCode}.`
           );
         }
 
@@ -486,8 +495,8 @@ export async function executePosSaleWithIntegration(params: {
           branchId: shift.branchId,
           warehouseId: shift.warehouseId,
           cashierId: ctx.user.id,
-          salesmanCode: saleReq.salesmanCode ?? null,
-          salesmanName: saleReq.salesmanName ?? null,
+          salesmanCode: effectiveSalesmanCode,
+          salesmanName: effectiveSalesmanName,
           currencyCode: saleReq.currencyCode,
           exchangeRate: rateInfo.rateToBase,
           subtotalForeign,

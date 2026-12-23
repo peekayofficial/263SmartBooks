@@ -236,14 +236,22 @@ export default function UsersAndAuditPage() {
               </div>
               <div>
                 <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Sales Code
+                  Sales Code (POS Slot)
                 </label>
                 <input
-                  placeholder="Optional (TM01)"
+                  list="sales-slot-codes"
+                  placeholder="SALES1..SALES20"
                   value={newUser.salesCode}
                   onChange={(e) => setNewUser({ ...newUser, salesCode: e.target.value })}
                   className="w-full px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
                 />
+                <datalist id="sales-slot-codes">
+                  {Array.from({ length: 20 }, (_, i) => (
+                    <option key={i} value={`SALES${i + 1}`}>
+                      Sales {i + 1}
+                    </option>
+                  ))}
+                </datalist>
               </div>
               <button
                 type="submit"

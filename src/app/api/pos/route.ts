@@ -924,7 +924,16 @@ export async function POST(req: NextRequest) {
         const company = await tx.company.findUnique({ where: { id: ctx.company.id } });
         if (!company) throw new Error('Company not found.');
 
-        const restrictedSet = getRestrictedProductSet(company.salesmanSettingsJson, body.salesmanCode);
+        const effectiveSalesmanCode =
+          ctx.role === 'SALESPERSON' || ctx.role === 'CASHIER'
+            ? ctx.user.salesCode || body.salesmanCode || null
+            : body.salesmanCode ?? null;
+        const effectiveSalesmanName =
+          ctx.role === 'SALESPERSON' || ctx.role === 'CASHIER'
+            ? ctx.user.name
+            : body.salesmanName ?? ctx.user.name;
+
+        const restrictedSet = getRestrictedProductSet(company.salesmanSettingsJson, effectiveSalesmanCode);
 
         if (body.refundMethod === 'CREDIT_ACCOUNT' && !body.customerId) {
           throw new Error('Select a customer account for On Account Credit Note returns.');
@@ -946,7 +955,7 @@ export async function POST(req: NextRequest) {
           });
           if (!prod) throw new Error('Product not found.');
           if (restrictedSet.has(prod.id)) {
-            throw new Error(`Item ${prod.code} (${prod.name}) is restricted for ${body.salesmanCode}.`);
+            throw new Error(`Item ${prod.code} (${prod.name}) is restricted for ${effectiveSalesmanCode}.`);
           }
 
           const calc = calculateDocumentLine({
@@ -1118,8 +1127,8 @@ export async function POST(req: NextRequest) {
             branchId: shift.branchId,
             warehouseId: shift.warehouseId,
             cashierId: ctx.user.id,
-            salesmanCode: body.salesmanCode ?? null,
-            salesmanName: body.salesmanName ?? null,
+            salesmanCode: effectiveSalesmanCode,
+            salesmanName: effectiveSalesmanName,
             currencyCode: body.currencyCode,
             exchangeRate: rateInfo.rateToBase,
             subtotalForeign,

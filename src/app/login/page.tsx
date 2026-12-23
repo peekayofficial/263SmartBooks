@@ -2,27 +2,17 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { KeyRound, ChevronDown, UserPlus, Eye, EyeOff } from 'lucide-react';
+import { KeyRound, UserPlus, Eye, EyeOff } from 'lucide-react';
 import { useApp } from '@/components/AppContext';
-
-const DEMO_ACCOUNTS = [
-  { label: 'Admin', username: 'admin', email: 'admin@263smartbooks.co.zw', role: 'Full Access' },
-  { label: 'Accountant', username: 'accountant', email: 'accountant@263smartbooks.co.zw', role: 'GL & Tax' },
-  { label: 'Sales', username: 'sales', email: 'sales@263smartbooks.co.zw', role: 'Invoicing' },
-  { label: 'Cashier', username: 'cashier', email: 'cashier@263smartbooks.co.zw', role: 'POS Till' },
-  { label: 'Storekeeper', username: 'storekeeper', email: 'storekeeper@263smartbooks.co.zw', role: 'Inventory' },
-  { label: 'HR / Payroll', username: 'hr', email: 'hr@263smartbooks.co.zw', role: 'Payroll' },
-];
 
 export default function LoginPage() {
   const router = useRouter();
   const { refreshSession, notify } = useApp();
   const [mode, setMode] = useState<'signin' | 'register' | 'forgot'>('signin');
-  const [identifier, setIdentifier] = useState('admin');
-  const [password, setPassword] = useState('Password123!');
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
   const [resetForm, setResetForm] = useState({ identifier: '', token: '', newPassword: '', step: 'request' as 'request' | 'confirm' });
   const [showPassword, setShowPassword] = useState(false);
-  const [showDemo, setShowDemo] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -213,7 +203,8 @@ export default function LoginPage() {
                     <input
                       type="text"
                       required
-                      placeholder="e.g. admin or user@company.co.zw"
+                      autoComplete="username"
+                      placeholder="Enter your username or email"
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
                       className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
@@ -227,6 +218,8 @@ export default function LoginPage() {
                       <input
                         type={showPassword ? 'text' : 'password'}
                         required
+                        autoComplete="current-password"
+                        placeholder="Enter password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         className="w-full px-3 py-2 pr-9 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
@@ -274,41 +267,6 @@ export default function LoginPage() {
                 >
                   {submitting ? 'Opening...' : 'OK'}
                 </button>
-              </div>
-
-              <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setShowDemo((v) => !v)}
-                  className="w-full flex items-center justify-between text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                >
-                  <span>Switch Demo Operator Account</span>
-                  <ChevronDown
-                    className={`h-3.5 w-3.5 transition-transform ${showDemo ? 'rotate-180' : ''}`}
-                  />
-                </button>
-                {showDemo && (
-                  <div className="grid grid-cols-3 gap-1.5 mt-2.5">
-                    {DEMO_ACCOUNTS.map((acc) => (
-                      <button
-                        key={acc.username}
-                        type="button"
-                        onClick={() => {
-                          setIdentifier(acc.username);
-                          setPassword('Password123!');
-                        }}
-                        className={`text-left p-2 rounded border text-[11px] transition-colors ${
-                          identifier === acc.username || identifier === acc.email
-                            ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/30'
-                            : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <div className="font-semibold truncate">@{acc.username}</div>
-                        <div className="text-[10px] text-slate-500 truncate">{acc.role}</div>
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
             </form>
           ) : mode === 'forgot' ? (

@@ -14,11 +14,14 @@ const prisma = new PrismaClient();
 async function main() {
   console.log('Seeding 263smartbooks PostgreSQL database...');
 
+  const adminPasswordHash = await bcrypt.hash('peekay', 10);
+  const passwordHash = await bcrypt.hash('Password123!', 10);
+
   const existingCompany = await prisma.company.findUnique({
     where: { slug: 'zambezi-hardware' },
   });
   if (existingCompany) {
-    // Ensure demo usernames are populated if upgrading an existing database
+    // Ensure demo usernames are populated and admin password is synchronized
     const demoUsernames: [string, string][] = [
       ['admin@263smartbooks.co.zw', 'admin'],
       ['accountant@263smartbooks.co.zw', 'accountant'],
@@ -33,11 +36,21 @@ async function main() {
         data: { username },
       });
     }
-    console.log('Seed data already exists for zambezi-hardware. Skipping.');
+    await prisma.user.updateMany({
+      where: {
+        OR: [{ username: 'admin' }, { email: 'admin@263smartbooks.co.zw' }],
+      },
+      data: {
+        username: 'admin',
+        passwordHash: adminPasswordHash,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        isActive: true,
+      },
+    });
+    console.log('Seed data already exists for zambezi-hardware. Synced admin credentials.');
     return;
   }
-
-  const passwordHash = await bcrypt.hash('Password123!', 10);
 
   // 1. Company
   const company = await prisma.company.create({
@@ -135,7 +148,7 @@ async function main() {
         username: u.username,
         email: u.email,
         name: u.name,
-        passwordHash,
+        passwordHash: u.username === 'admin' ? adminPasswordHash : passwordHash,
         salesCode: u.salesCode ?? null,
       },
     });

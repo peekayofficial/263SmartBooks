@@ -197,6 +197,7 @@ export async function POST(req: NextRequest) {
         username: user.username,
         email: user.email,
         name: user.name,
+        salesCode: user.salesCode,
         mustChangePassword: user.mustChangePassword,
       },
       companyId: membership.companyId,

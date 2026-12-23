@@ -630,6 +630,21 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     expect(cashUserRes.status).toBe(201);
     createdUserIds.push((await cashUserRes.json()).user.id);
 
+    const salesPersonUsername = `auditsalesp_${suffix}`;
+    const salesPersonPassword = 'SalesP@Password2026!';
+    const spRes = await usersPost(
+      makeReq('/api/users', 'POST', {
+        username: salesPersonUsername,
+        email: `${salesPersonUsername}@263test.co.zw`,
+        name: 'Tatenda Salesperson',
+        password: salesPersonPassword,
+        role: 'SALESPERSON',
+        salesCode: 'SALES2',
+      })
+    );
+    expect(spRes.status).toBe(201);
+    createdUserIds.push((await spRes.json()).user.id);
+
     const audUserRes = await usersPost(
       makeReq('/api/users', 'POST', {
         username: auditorUsername,
@@ -655,6 +670,11 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       })
     );
     expect(restRes.status).toBe(200);
+
+    // 2b. Verify a Salesperson logs in with their own username & password and POS binds their salesCode/name cleanly
+    const spLogin = await loginAs(salesPersonUsername, salesPersonPassword);
+    expect(spLogin.status).toBe(200);
+    expect(spLogin.data.user.salesCode).toBe('SALES2');
 
     // 2. Switch to Cashier session
     const loginCashier = await loginAs(cashierUsername, cashierPassword);

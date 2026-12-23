@@ -356,6 +356,14 @@ export default function PosPage() {
     };
   }, [loadPos, syncOfflineTransactions]);
 
+  const canConfigureRestrictions = Boolean(
+    session?.permissions.canManageSettings ||
+      session?.permissions.canManageUsers ||
+      session?.role === 'SALES_MANAGER' ||
+      session?.role === 'BUSINESS_OWNER' ||
+      session?.role === 'SYSTEM_ADMIN'
+  );
+
   useEffect(() => {
     if (!session) return;
     let active = true;
@@ -364,22 +372,24 @@ export default function PosPage() {
       if (!shiftBranchId && session.branches[0]) setShiftBranchId(session.branches[0].id);
       if (!shiftWarehouseId && session.warehouses[0]) setShiftWarehouseId(session.warehouses[0].id);
       setPosCurrency((prev) => prev || session.company.baseCurrencyCode || 'USD');
+
+      const userCode = session.user.salesCode?.toUpperCase();
+      const matchedSlot = userCode && /^SALES([1-9]|1[0-9]|20)$/.test(userCode) ? userCode : null;
+      if (!canConfigureRestrictions) {
+        setSalesmanCode(matchedSlot ?? 'SALES1');
+        setSalesmanName(session.user.name);
+      } else {
+        if (matchedSlot) setSalesmanCode(matchedSlot);
+        setSalesmanName((prev) => prev || session.user.name);
+      }
     });
     return () => {
       active = false;
     };
-  }, [session, shiftBranchId, shiftWarehouseId]);
+  }, [session, shiftBranchId, shiftWarehouseId, canConfigureRestrictions]);
 
   const openShift = shifts.find((s) => s.status === 'OPEN') ?? null;
   const selectedCustomer = customers.find((c) => c.id === customerId) ?? null;
-
-  const canConfigureRestrictions = Boolean(
-    session?.permissions.canManageSettings ||
-      session?.permissions.canManageUsers ||
-      session?.role === 'SALES_MANAGER' ||
-      session?.role === 'BUSINESS_OWNER' ||
-      session?.role === 'SYSTEM_ADMIN'
-  );
 
   const activeRestrictedIds = useMemo(() => {
     return new Set(salesmanSettings[salesmanCode]?.restrictedProductIds ?? []);
@@ -1999,8 +2009,9 @@ export default function PosPage() {
                 <span className="font-bold shrink-0">Salesman</span>
                 <select
                   value={salesmanCode}
+                  disabled={!canConfigureRestrictions}
                   onChange={(e) => handleSalesmanChange(e.target.value)}
-                  className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-black dark:text-white"
+                  className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-black dark:text-white disabled:opacity-75"
                 >
                   {SALESMAN_SLOTS.map((slot) => (
                     <option key={slot.code} value={slot.code}>
@@ -2010,10 +2021,16 @@ export default function PosPage() {
                 </select>
                 <input
                   value={salesmanName}
+                  readOnly={!canConfigureRestrictions}
                   onChange={(e) => setSalesmanName(e.target.value)}
                   placeholder="Write salesperson name..."
-                  className="flex-1 min-w-[130px] px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-medium text-blue-700 dark:text-blue-300 focus:outline-none"
+                  className="flex-1 min-w-[130px] px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-medium text-blue-700 dark:text-blue-300 focus:outline-none read-only:bg-slate-100 dark:read-only:bg-slate-800/70"
                 />
+                {session?.user.username && (
+                  <span className="text-[10px] font-mono-num text-slate-500">
+                    @{session.user.username}
+                  </span>
+                )}
                 {activeRestrictedIds.size > 0 && (
                   <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 text-[10px] font-bold">
                     {activeRestrictedIds.size} restricted
