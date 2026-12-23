@@ -27,6 +27,7 @@ vi.mock('next/headers', () => ({
 
 import { POST as registerPost } from '@/app/api/auth/register/route';
 import { POST as loginPost } from '@/app/api/auth/login/route';
+import { GET as lookupGet } from '@/app/api/auth/lookup/route';
 import { POST as accountsPost, PATCH as accountsPatch, DELETE as accountsDelete } from '@/app/api/accounting/accounts/route';
 import { POST as journalsPost } from '@/app/api/accounting/journals/route';
 import { PATCH as periodsPatch } from '@/app/api/accounting/periods/route';
@@ -671,10 +672,20 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     );
     expect(restRes.status).toBe(200);
 
-    // 2b. Verify a Salesperson logs in with their own username & password and POS binds their salesCode/name cleanly
-    const spLogin = await loginAs(salesPersonUsername, salesPersonPassword);
+    // 2b. Verify a Salesperson logs in with their own username & password OR email/Gmail + company lookup autofill
+    const spEmail = `${salesPersonUsername}@gmail.com`;
+    await prisma.user.update({ where: { username: salesPersonUsername }, data: { email: spEmail } });
+
+    const lkpRes = await lookupGet(makeReq(`/api/auth/lookup?identifier=${encodeURIComponent(spEmail)}`));
+    expect(lkpRes.status).toBe(200);
+    const lkpData = await lkpRes.json();
+    expect(lkpData.found).toBe(true);
+    expect(lkpData.companies[0].name).toContain('Audit Corp A');
+
+    const spLogin = await loginAs(spEmail, salesPersonPassword);
     expect(spLogin.status).toBe(200);
     expect(spLogin.data.user.salesCode).toBe('SALES2');
+    expect(spLogin.data.company.name).toContain('Audit Corp A');
 
     // 2. Switch to Cashier session
     const loginCashier = await loginAs(cashierUsername, cashierPassword);

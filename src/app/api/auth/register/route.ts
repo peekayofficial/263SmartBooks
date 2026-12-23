@@ -10,6 +10,12 @@ import { handleApiError } from '@/lib/api-utils';
 
 const registerSchema = z.object({
   companyName: z.string().min(2).max(120),
+  tradingName: z.string().max(120).optional().nullable(),
+  companyPhone: z.string().max(40).optional().nullable(),
+  companyCity: z.string().max(60).optional().nullable(),
+  companyAddress: z.string().max(200).optional().nullable(),
+  companyTaxNumber: z.string().max(40).optional().nullable(),
+  companyVatNumber: z.string().max(40).optional().nullable(),
   fullName: z.string().min(2).max(120),
   username: z
     .string()
@@ -63,7 +69,13 @@ export async function POST(req: NextRequest) {
         data: {
           name: body.companyName.trim(),
           slug: slugifyCompany(body.companyName),
-          tradingName: body.companyName.trim(),
+          tradingName: body.tradingName?.trim() || body.companyName.trim(),
+          phone: body.companyPhone?.trim() || null,
+          city: body.companyCity?.trim() || 'Harare',
+          address1: body.companyAddress?.trim() || null,
+          taxNumber: body.companyTaxNumber?.trim() || null,
+          vatNumber: body.companyVatNumber?.trim() || null,
+          email,
           baseCurrencyCode: baseCurr,
           vatEnabled: true,
           defaultTaxRate: 15.0,

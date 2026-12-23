@@ -12,6 +12,7 @@ const loginSchema = z
     email: z.string().min(1).optional(),
     password: z.string().min(1),
     companyId: z.string().optional(),
+    companyName: z.string().optional(),
   })
   .refine((v) => Boolean(v.identifier || v.email), {
     message: 'Username or email is required.',
@@ -44,9 +45,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid credentials or inactive account.' }, { status: 401 });
     }
 
+    const normalizedComp = body.companyName?.trim().toLowerCase();
     const membership = body.companyId
       ? user.companyUsers.find((cu) => cu.companyId === body.companyId)
-      : user.companyUsers[0];
+      : normalizedComp
+        ? user.companyUsers.find(
+            (cu) =>
+              cu.company.name.toLowerCase().includes(normalizedComp) ||
+              (cu.company.tradingName ?? '').toLowerCase().includes(normalizedComp)
+          ) ?? user.companyUsers[0]
+        : user.companyUsers[0];
 
     const now = new Date();
 
@@ -202,6 +210,15 @@ export async function POST(req: NextRequest) {
       },
       companyId: membership.companyId,
       companyName: membership.company.name,
+      company: {
+        id: membership.company.id,
+        name: membership.company.name,
+        tradingName: membership.company.tradingName,
+        city: membership.company.city,
+        country: membership.company.country,
+        phone: membership.company.phone,
+        baseCurrencyCode: membership.company.baseCurrencyCode,
+      },
       role: membership.role,
     });
   } catch (err) {
