@@ -225,23 +225,23 @@ export function AppShell({
   ];
 
   const toolbarIcons = [
-    { label: 'Home', href: '/', icon: Home, show: true },
-    { label: '263 POS', href: '/pos', icon: ShoppingCart, show: perms.canAccessPos && canViewMod('POS', perms.canAccessPos) },
-    { label: '263 Accounts', href: '/sales', icon: FilePlus2, show: canViewMod('TAX_INVOICES') || canViewMod('QUOTATIONS') },
-    { label: 'Receipts', href: '/sales/receipts', icon: Receipt, show: canViewMod('RECEIPTS') },
-    { label: 'Customers', href: '/customers', icon: Users, show: canViewMod('CUSTOMER_ACCOUNTS') },
-    { label: 'Inventory', href: '/inventory', icon: Package, show: canViewMod('INVENTORY') },
-    { label: 'Stock Ops', href: '/inventory/operations', icon: ArrowLeftRight, show: canViewMod('STOCK_ADJUSTMENTS') || canViewMod('STOCK_TRANSFERS') },
-    { label: 'Purchasing', href: '/purchasing', icon: ClipboardList, show: canViewMod('PURCHASES') },
-    { label: 'Suppliers', href: '/suppliers', icon: Truck, show: canViewMod('SUPPLIER_ACCOUNTS') },
-    { label: 'Expenses', href: '/expenses', icon: Wallet, show: canViewMod('JOURNALS') },
-    { label: 'Journals', href: '/accounting', icon: BookOpen, show: canViewMod('JOURNALS') || canViewMod('GENERAL_LEDGER') },
-    { label: 'Banking', href: '/accounting/banking', icon: Landmark, show: canViewMod('BANKING') },
-    { label: 'Payroll', href: '/payroll', icon: UserCheck, show: perms.canAccessPayroll || canViewMod('PAYROLL', false) },
-    { label: 'Sales Query', href: '/reports/sales', icon: BarChart3, show: perms.canViewFinancialReports || canViewMod('SALES_ANALYSIS', false) },
-    { label: 'Financials', href: '/reports/financials', icon: FileSpreadsheet, show: perms.canViewFinancialReports || canViewMod('FINANCIAL_REPORTS', false) },
-    { label: 'Security', href: '/security', icon: ShieldAlert, show: canViewMod('USER_MANAGEMENT', perms.canManageUsers) || perms.canApproveTransactions },
-    { label: 'Settings', href: '/settings', icon: Settings, show: canViewMod('SYSTEM_SETTINGS', perms.canManageSettings) },
+    { label: 'Home', href: '/', icon: Home, show: true, tone: 'text-blue-600 bg-blue-50 border-blue-200 hover:bg-blue-100 dark:bg-blue-950/50 dark:border-blue-800 dark:text-blue-400', activeTone: 'bg-blue-600 text-white border-blue-600' },
+    { label: '263 POS', href: '/pos', icon: ShoppingCart, show: perms.canAccessPos && canViewMod('POS', perms.canAccessPos), tone: 'text-emerald-600 bg-emerald-50 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-400', activeTone: 'bg-emerald-600 text-white border-emerald-600' },
+    { label: '263 Accounts', href: '/sales', icon: FilePlus2, show: canViewMod('TAX_INVOICES') || canViewMod('QUOTATIONS'), tone: 'text-indigo-600 bg-indigo-50 border-indigo-200 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:border-indigo-800 dark:text-indigo-400', activeTone: 'bg-indigo-600 text-white border-indigo-600' },
+    { label: 'Receipts', href: '/sales/receipts', icon: Receipt, show: canViewMod('RECEIPTS'), tone: 'text-teal-600 bg-teal-50 border-teal-200 hover:bg-teal-100 dark:bg-teal-950/50 dark:border-teal-800 dark:text-teal-400', activeTone: 'bg-teal-600 text-white border-teal-600' },
+    { label: 'Customers', href: '/customers', icon: Users, show: canViewMod('CUSTOMER_ACCOUNTS'), tone: 'text-sky-600 bg-sky-50 border-sky-200 hover:bg-sky-100 dark:bg-sky-950/50 dark:border-sky-800 dark:text-sky-400', activeTone: 'bg-sky-600 text-white border-sky-600' },
+    { label: 'Inventory', href: '/inventory', icon: Package, show: canViewMod('INVENTORY'), tone: 'text-amber-600 bg-amber-50 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-400', activeTone: 'bg-amber-600 text-white border-amber-600' },
+    { label: 'Stock Ops', href: '/inventory/operations', icon: ArrowLeftRight, show: canViewMod('STOCK_ADJUSTMENTS') || canViewMod('STOCK_TRANSFERS'), tone: 'text-orange-600 bg-orange-50 border-orange-200 hover:bg-orange-100 dark:bg-orange-950/50 dark:border-orange-800 dark:text-orange-400', activeTone: 'bg-orange-600 text-white border-orange-600' },
+    { label: 'Purchasing', href: '/purchasing', icon: ClipboardList, show: canViewMod('PURCHASES'), tone: 'text-violet-600 bg-violet-50 border-violet-200 hover:bg-violet-100 dark:bg-violet-950/50 dark:border-violet-800 dark:text-violet-400', activeTone: 'bg-violet-600 text-white border-violet-600' },
+    { label: 'Suppliers', href: '/suppliers', icon: Truck, show: canViewMod('SUPPLIER_ACCOUNTS'), tone: 'text-cyan-600 bg-cyan-50 border-cyan-200 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:border-cyan-800 dark:text-cyan-400', activeTone: 'bg-cyan-600 text-white border-cyan-600' },
+    { label: 'Expenses', href: '/expenses', icon: Wallet, show: canViewMod('JOURNALS'), tone: 'text-rose-600 bg-rose-50 border-rose-200 hover:bg-rose-100 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-400', activeTone: 'bg-rose-600 text-white border-rose-600' },
+    { label: 'Journals', href: '/accounting', icon: BookOpen, show: canViewMod('JOURNALS') || canViewMod('GENERAL_LEDGER'), tone: 'text-blue-700 bg-blue-50 border-blue-200 hover:bg-blue-100 dark:bg-blue-950/50 dark:border-blue-800 dark:text-blue-400', activeTone: 'bg-blue-700 text-white border-blue-700' },
+    { label: 'Banking', href: '/accounting/banking', icon: Landmark, show: canViewMod('BANKING'), tone: 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-400', activeTone: 'bg-emerald-700 text-white border-emerald-700' },
+    { label: 'Payroll', href: '/payroll', icon: UserCheck, show: perms.canAccessPayroll || canViewMod('PAYROLL', false), tone: 'text-fuchsia-600 bg-fuchsia-50 border-fuchsia-200 hover:bg-fuchsia-100 dark:bg-fuchsia-950/50 dark:border-fuchsia-800 dark:text-fuchsia-400', activeTone: 'bg-fuchsia-600 text-white border-fuchsia-600' },
+    { label: 'Sales Query', href: '/reports/sales', icon: BarChart3, show: perms.canViewFinancialReports || canViewMod('SALES_ANALYSIS', false), tone: 'text-purple-600 bg-purple-50 border-purple-200 hover:bg-purple-100 dark:bg-purple-950/50 dark:border-purple-800 dark:text-purple-400', activeTone: 'bg-purple-600 text-white border-purple-600' },
+    { label: 'Financials', href: '/reports/financials', icon: FileSpreadsheet, show: perms.canViewFinancialReports || canViewMod('FINANCIAL_REPORTS', false), tone: 'text-indigo-700 bg-indigo-50 border-indigo-200 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:border-indigo-800 dark:text-indigo-400', activeTone: 'bg-indigo-700 text-white border-indigo-700' },
+    { label: 'Security', href: '/security', icon: ShieldAlert, show: canViewMod('USER_MANAGEMENT', perms.canManageUsers) || perms.canApproveTransactions, tone: 'text-red-600 bg-red-50 border-red-200 hover:bg-red-100 dark:bg-red-950/50 dark:border-red-800 dark:text-red-400', activeTone: 'bg-red-600 text-white border-red-600' },
+    { label: 'Settings', href: '/settings', icon: Settings, show: canViewMod('SYSTEM_SETTINGS', perms.canManageSettings), tone: 'text-slate-700 bg-slate-100 border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300', activeTone: 'bg-slate-800 text-white border-slate-800' },
   ].filter((t) => t.show);
 
   const handleLogout = async () => {
@@ -478,9 +478,9 @@ export function AppShell({
           </div>
         </div>
 
-        {/* Clean Icon Toolbar Strip (matching Pastel top toolbar) */}
-        <div className="bg-[#f7f9fc] dark:bg-slate-900 border-b border-slate-300 dark:border-slate-800 px-3 lg:px-5 py-1.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-1 overflow-x-auto">
+        {/* Clean Colorful Icon Toolbar Strip with Hover-Above Tooltips */}
+        <div className="bg-[#f7f9fc] dark:bg-slate-900 border-b border-slate-300 dark:border-slate-800 px-3 lg:px-5 py-2 flex flex-wrap items-center justify-between gap-2 overflow-visible">
+          <div className="flex flex-wrap items-center gap-1.5 overflow-visible">
             {toolbarIcons.map((t) => {
               const Icon = t.icon;
               const active = pathname === t.href;
@@ -488,15 +488,19 @@ export function AppShell({
                 <Link
                   key={t.href}
                   href={t.href}
-                  title={t.label}
-                  className={`inline-flex items-center gap-1.5 px-2 py-1 rounded text-[11px] font-medium whitespace-nowrap transition-colors ${
-                    active
-                      ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-xs'
-                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-800'
+                  aria-label={t.label}
+                  className={`group relative inline-flex items-center justify-center h-10 w-10 rounded-xl border transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                    active ? `${t.activeTone} shadow-md` : t.tone
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden xl:inline">{t.label}</span>
+                  <Icon className="h-5 w-5 shrink-0" strokeWidth={2.1} />
+                  <span
+                    role="tooltip"
+                    className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-all duration-150 translate-y-1 group-hover:translate-y-0 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 rounded-md bg-white text-slate-900 border border-slate-300 dark:bg-slate-800 dark:text-white dark:border-slate-600 text-[11px] font-bold whitespace-nowrap shadow-xl z-50"
+                  >
+                    {t.label}
+                    <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-white dark:border-t-slate-800" />
+                  </span>
                 </Link>
               );
             })}
