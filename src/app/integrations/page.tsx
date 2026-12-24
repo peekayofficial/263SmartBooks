@@ -79,12 +79,22 @@ interface IntegrationEventRow {
 
 export default function PosAccountsIntegrationPage() {
   const { session, notify } = useApp();
-  const [from, setFrom] = useState('2026-12-01');
-  const [to, setTo] = useState('2026-12-31');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [branchId, setBranchId] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [q, setQ] = useState('');
   const [loading, setLoading] = useState(false);
+
+  React.useEffect(() => {
+    const d = new Date();
+    const start = new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
+    const end = new Date(d.getFullYear(), d.getMonth() + 1, 0).toISOString().slice(0, 10);
+    Promise.resolve().then(() => {
+      setFrom((p) => p || start);
+      setTo((p) => p || end);
+    });
+  }, []);
 
   const [summary, setSummary] = useState<IntegrationSummary | null>(null);
   const [dailyRows, setDailyRows] = useState<DailyReconRow[]>([]);
@@ -94,6 +104,7 @@ export default function PosAccountsIntegrationPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const loadIntegration = useCallback(async () => {
+    if (!from || !to) return;
     setLoading(true);
     try {
       const qs = new URLSearchParams({ from, to });

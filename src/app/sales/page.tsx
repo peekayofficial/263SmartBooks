@@ -112,8 +112,8 @@ export default function SalesPage() {
   const [docs, setDocs] = useState<SalesDoc[]>([]);
   const [hasQueried, setHasQueried] = useState(false);
   const [queryLoading, setQueryLoading] = useState(false);
-  const [queryFrom, setQueryFrom] = useState('2026-12-01');
-  const [queryTo, setQueryTo] = useState('2026-12-31');
+  const [queryFrom, setQueryFrom] = useState('');
+  const [queryTo, setQueryTo] = useState('');
   const [querySearch, setQuerySearch] = useState('');
   const [customers, setCustomers] = useState<CustomerOption[]>([]);
   const [products, setProducts] = useState<ProductOption[]>([]);
@@ -128,7 +128,19 @@ export default function SalesPage() {
   const [showCustomerCredit, setShowCustomerCredit] = useState(false);
   const [quickMode, setQuickMode] = useState(false);
   const [onHold, setOnHold] = useState(false);
-  const [dueDate, setDueDate] = useState('2027-01-17');
+  const [dueDate, setDueDate] = useState('');
+
+  React.useEffect(() => {
+    const d = new Date();
+    const start = new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
+    const end = new Date(d.getFullYear(), d.getMonth() + 1, 0).toISOString().slice(0, 10);
+    const due = new Date(d.getTime() + 14 * 86_400_000).toISOString().slice(0, 10);
+    Promise.resolve().then(() => {
+      setQueryFrom((p) => p || start);
+      setQueryTo((p) => p || end);
+      setDueDate((p) => p || due);
+    });
+  }, []);
   const [notes, setNotes] = useState('');
   const [previewDoc, setPreviewDoc] = useState<SalesDoc | null>(null);
 

@@ -52,12 +52,18 @@ export async function POST(req: NextRequest) {
         take: 100,
       });
 
-      for (const cand of candidates) {
-        if (cand.lockedUntil && cand.lockedUntil > now) continue;
-        if (cand.suspendedUntil && cand.suspendedUntil > now) continue;
-        const matched = await verifyPassword(body.password, cand.passwordHash);
-        if (matched) {
-          user = cand;
+      const activeCandidates = candidates.filter(
+        (cand) => !(cand.lockedUntil && cand.lockedUntil > now) && !(cand.suspendedUntil && cand.suspendedUntil > now)
+      );
+
+      for (let i = 0; i < activeCandidates.length; i += 6) {
+        const chunk = activeCandidates.slice(i, i + 6);
+        const matches = await Promise.all(
+          chunk.map(async (cand) => ((await verifyPassword(body.password, cand.passwordHash)) ? cand : null))
+        );
+        const found = matches.find((m) => m !== null);
+        if (found) {
+          user = found;
           break;
         }
       }

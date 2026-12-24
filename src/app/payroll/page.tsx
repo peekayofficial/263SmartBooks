@@ -84,13 +84,27 @@ export default function PayrollPage() {
   const [taxBands, setTaxBands] = useState<TaxBand[]>([]);
 
   const [runFreq, setRunFreq] = useState<'MONTHLY' | 'WEEKLY'>('MONTHLY');
-  const [periodStart, setPeriodStart] = useState('2026-12-01');
-  const [periodEnd, setPeriodEnd] = useState('2026-12-31');
-  const [payDate, setPayDate] = useState('2026-12-28');
+  const [periodStart, setPeriodStart] = useState('');
+  const [periodEnd, setPeriodEnd] = useState('');
+  const [payDate, setPayDate] = useState('');
 
   const [empForm, setEmpForm] = useState({ employeeNumber: '', firstName: '', lastName: '', department: 'Operations', jobTitle: '', payFrequency: 'MONTHLY', basicSalaryBase: '', housingAllowanceBase: '0', transportAllowanceBase: '0' });
   const [loanForm, setLoanForm] = useState({ employeeId: '', principalAmount: '', monthlyDeduction: '', reason: '' });
-  const [leaveForm, setLeaveForm] = useState({ employeeId: '', leaveType: 'ANNUAL', startDate: '2026-12-20', endDate: '2026-12-24', days: '4', reason: '' });
+  const [leaveForm, setLeaveForm] = useState({ employeeId: '', leaveType: 'ANNUAL', startDate: '', endDate: '', days: '4', reason: '' });
+
+  React.useEffect(() => {
+    const d = new Date();
+    const start = new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
+    const end = new Date(d.getFullYear(), d.getMonth() + 1, 0).toISOString().slice(0, 10);
+    const pay = new Date(d.getFullYear(), d.getMonth(), Math.min(28, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())).toISOString().slice(0, 10);
+    const todayStr = d.toISOString().slice(0, 10);
+    Promise.resolve().then(() => {
+      setPeriodStart((p) => p || start);
+      setPeriodEnd((p) => p || end);
+      setPayDate((p) => p || pay);
+      setLeaveForm((f) => (f.startDate ? f : { ...f, startDate: todayStr, endDate: todayStr }));
+    });
+  }, []);
 
   const loadPayroll = useCallback(async () => {
     setQueryLoading(true);
