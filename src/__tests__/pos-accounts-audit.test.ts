@@ -672,9 +672,17 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     );
     expect(restRes.status).toBe(200);
 
-    // 2b. Verify a Salesperson logs in with their own username & password OR email/Gmail + company lookup autofill
+    // 2b. Verify a Salesperson logs in using password-only (no username/company required!) AND via email/Gmail + company lookup autofill
     const spEmail = `${salesPersonUsername}@gmail.com`;
     await prisma.user.update({ where: { username: salesPersonUsername }, data: { email: spEmail } });
+
+    const pwdOnlyLogin = await loginPost(
+      makeReq('/api/auth/login', 'POST', { password: salesPersonPassword })
+    );
+    expect(pwdOnlyLogin.status).toBe(200);
+    const pwdOnlyData = await pwdOnlyLogin.json();
+    expect(pwdOnlyData.user.username).toBe(salesPersonUsername);
+    expect(pwdOnlyData.user.salesCode).toBe('SALES2');
 
     const lkpRes = await lookupGet(makeReq(`/api/auth/lookup?identifier=${encodeURIComponent(spEmail)}`));
     expect(lkpRes.status).toBe(200);

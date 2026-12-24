@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { UserRole } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { hashPassword, requireModuleAuth } from '@/lib/auth';
+import { hashPassword, requireModuleAuth, verifyPassword } from '@/lib/auth';
 import {
   deriveLegacyPermissionsFromMatrix,
   getDefaultModuleMatrixForRole,
@@ -106,6 +106,20 @@ export async function POST(req: NextRequest) {
         { error: `Weak password: ${pwdCheck.errors.join(', ')}` },
         { status: 400 }
       );
+    }
+
+    // Ensure unique password within the company so password-only sign-in maps deterministically to one staff user
+    const existingStaff = await prisma.companyUser.findMany({
+      where: { companyId: ctx.company.id },
+      include: { user: { select: { id: true, isActive: true, passwordHash: true } } },
+    });
+    for (const s of existingStaff) {
+      if (s.user.isActive && (await verifyPassword(body.password, s.user.passwordHash))) {
+        return NextResponse.json(
+          { error: 'Another active staff member in this company already uses that password. Please set a unique password for this user.' },
+          { status: 409 }
+        );
+      }
     }
 
     const email = body.email.toLowerCase().trim();
@@ -283,6 +297,18 @@ export async function PATCH(req: NextRequest) {
           { error: `Weak password: ${pwdCheck.errors.join(', ')}` },
           { status: 400 }
         );
+      }
+      const otherStaff = await prisma.companyUser.findMany({
+        where: { companyId: ctx.company.id, userId: { not: body.userId } },
+        include: { user: { select: { isActive: true, passwordHash: true } } },
+      });
+      for (const s of otherStaff) {
+        if (s.user.isActive && (await verifyPassword(body.newPassword, s.user.passwordHash))) {
+          return NextResponse.json(
+            { error: 'Another active staff member in this company already uses that password.' },
+            { status: 409 }
+          );
+        }
       }
       userUpdate.passwordHash = await hashPassword(body.newPassword);
       userUpdate.passwordChangedAt = new Date();

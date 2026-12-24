@@ -42,13 +42,26 @@ async function main() {
       },
       data: {
         username: 'admin',
+        name: 'Percival Kufamusarira',
         passwordHash: adminPasswordHash,
         failedLoginAttempts: 0,
         lockedUntil: null,
         isActive: true,
       },
     });
-    console.log('Seed data already exists for zambezi-hardware. Synced admin credentials.');
+    await prisma.employee.updateMany({
+      where: {
+        companyId: existingCompany.id,
+        employeeNumber: 'EMP-001',
+        firstName: 'Tendai',
+        lastName: 'Moyo',
+      },
+      data: {
+        firstName: 'Percival',
+        lastName: 'Kufamusarira',
+      },
+    });
+    console.log('Seed data already exists for zambezi-hardware. Synced admin credentials & profile.');
     return;
   }
 
@@ -133,7 +146,7 @@ async function main() {
 
   // 3. Users & Roles
   const seedUsers: { username: string; email: string; name: string; role: UserRole; salesCode?: string }[] = [
-    { username: 'admin', email: 'admin@263smartbooks.co.zw', name: 'Tendai Moyo', role: 'SYSTEM_ADMIN', salesCode: 'TM01' },
+    { username: 'admin', email: 'admin@263smartbooks.co.zw', name: 'Percival Kufamusarira', role: 'SYSTEM_ADMIN', salesCode: 'TM01' },
     { username: 'accountant', email: 'accountant@263smartbooks.co.zw', name: 'Rudo Chikwanda', role: 'ACCOUNTANT' },
     { username: 'sales', email: 'sales@263smartbooks.co.zw', name: 'Tatenda Ndlovu', role: 'SALES_MANAGER', salesCode: 'TN02' },
     { username: 'cashier', email: 'cashier@263smartbooks.co.zw', name: 'Chipo Mutasa', role: 'CASHIER', salesCode: 'POS1' },
@@ -909,7 +922,7 @@ async function main() {
   });
 
   const empSeeds = [
-    { num: 'EMP-001', first: 'Tendai', last: 'Moyo', dept: 'Management', title: 'Managing Director', basic: 2400, housing: 350, transport: 200 },
+    { num: 'EMP-001', first: 'Percival', last: 'Kufamusarira', dept: 'Management', title: 'Managing Director', basic: 2400, housing: 350, transport: 200 },
     { num: 'EMP-002', first: 'Rudo', last: 'Chikwanda', dept: 'Finance', title: 'Senior Accountant', basic: 1600, housing: 250, transport: 150 },
     { num: 'EMP-003', first: 'Tatenda', last: 'Ndlovu', dept: 'Sales', title: 'Sales Manager', basic: 1200, housing: 200, transport: 150 },
     { num: 'EMP-004', first: 'Chipo', last: 'Mutasa', dept: 'Retail POS', title: 'Head Cashier', basic: 650, housing: 100, transport: 80 },

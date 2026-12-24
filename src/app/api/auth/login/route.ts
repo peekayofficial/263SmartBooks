@@ -6,35 +6,74 @@ import { normalizeSecuritySettings, logSecurityEvent } from '@/lib/security';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
 
-const loginSchema = z
-  .object({
-    identifier: z.string().min(1).optional(),
-    email: z.string().min(1).optional(),
-    password: z.string().min(1),
-    companyId: z.string().optional(),
-    companyName: z.string().optional(),
-  })
-  .refine((v) => Boolean(v.identifier || v.email), {
-    message: 'Username or email is required.',
-  });
+const loginSchema = z.object({
+  identifier: z.string().optional(),
+  email: z.string().optional(),
+  password: z.string().min(1, 'Password is required.'),
+  companyId: z.string().optional(),
+  companyName: z.string().optional(),
+});
 
 export async function POST(req: NextRequest) {
   try {
     const body = loginSchema.parse(await req.json());
     const lookup = (body.identifier || body.email || '').toLowerCase().trim();
     const { ipAddress } = await getRequestMetadata();
+    const now = new Date();
 
-    const user = await prisma.user.findFirst({
-      where: {
-        OR: [{ email: lookup }, { username: lookup }],
-      },
-      include: {
-        companyUsers: {
-          include: { company: true },
-          orderBy: { isDefault: 'desc' },
+    let user = lookup
+      ? await prisma.user.findFirst({
+          where: {
+            OR: [{ email: lookup }, { username: lookup }],
+          },
+          include: {
+            companyUsers: {
+              include: { company: true },
+              orderBy: { isDefault: 'desc' },
+            },
+          },
+        })
+      : null;
+
+    // Password-only login for already registered users & staff
+    if (!lookup) {
+      const candidates = await prisma.user.findMany({
+        where: {
+          isActive: true,
+          companyUsers: { some: {} },
         },
-      },
-    });
+        include: {
+          companyUsers: {
+            include: { company: true },
+            orderBy: { isDefault: 'desc' },
+          },
+        },
+        orderBy: [{ lastLoginAt: 'desc' }, { createdAt: 'asc' }],
+        take: 100,
+      });
+
+      for (const cand of candidates) {
+        if (cand.lockedUntil && cand.lockedUntil > now) continue;
+        if (cand.suspendedUntil && cand.suspendedUntil > now) continue;
+        const matched = await verifyPassword(body.password, cand.passwordHash);
+        if (matched) {
+          user = cand;
+          break;
+        }
+      }
+
+      if (!user) {
+        await logSecurityEvent({
+          route: '/api/auth/login',
+          message: 'Failed password-only login attempt',
+          ipAddress,
+        });
+        return NextResponse.json(
+          { error: 'Invalid password or inactive/locked account.' },
+          { status: 401 }
+        );
+      }
+    }
 
     if (!user) {
       await logSecurityEvent({
@@ -55,8 +94,6 @@ export async function POST(req: NextRequest) {
               (cu.company.tradingName ?? '').toLowerCase().includes(normalizedComp)
           ) ?? user.companyUsers[0]
         : user.companyUsers[0];
-
-    const now = new Date();
 
     if (!user.isActive) {
       if (membership) {
