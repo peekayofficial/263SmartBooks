@@ -47,6 +47,31 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
       suppressHydrationWarning
       className={`${jakartaSans.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `
+              (function() {
+                if (typeof window === 'undefined') return;
+                window.__sb263DeferredPrompt = window.__sb263DeferredPrompt || null;
+                window.addEventListener('beforeinstallprompt', function(e) {
+                  e.preventDefault();
+                  window.__sb263DeferredPrompt = e;
+                  window.dispatchEvent(new Event('sb263-install-ready'));
+                });
+                window.addEventListener('appinstalled', function() {
+                  window.__sb263DeferredPrompt = null;
+                  window.__sb263AppInstalled = true;
+                  window.dispatchEvent(new Event('sb263-app-installed'));
+                });
+                if ('serviceWorker' in navigator) {
+                  navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function() {});
+                }
+              })();
+            `,
+          }}
+        />
+      </head>
       <body className="min-h-full flex flex-col">
         <AppProvider>{children}</AppProvider>
       </body>

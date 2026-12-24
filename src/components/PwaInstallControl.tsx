@@ -8,6 +8,13 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+declare global {
+  interface Window {
+    __sb263DeferredPrompt?: BeforeInstallPromptEvent | null;
+    __sb263AppInstalled?: boolean;
+  }
+}
+
 type PlatformKind = 'ios' | 'android' | 'desktop';
 
 function detectPlatform(): PlatformKind {
@@ -18,6 +25,51 @@ function detectPlatform(): PlatformKind {
   }
   if (/Android/i.test(ua)) return 'android';
   return 'desktop';
+}
+
+function downloadDesktopAppLauncher() {
+  if (typeof window === 'undefined') return;
+  const appUrl = `${window.location.origin}/`;
+  const ua = navigator.userAgent || '';
+
+  if (/Win/i.test(ua)) {
+    // Windows standalone Chrome/Edge app-mode launcher (.cmd)
+    const cmd = [
+      '@echo off',
+      `set "APP_URL=${appUrl}"`,
+      'if exist "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" (',
+      '  start "" "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" --app=%APP_URL%',
+      '  exit /b',
+      ')',
+      'if exist "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" (',
+      '  start "" "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" --app=%APP_URL%',
+      '  exit /b',
+      ')',
+      'if exist "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe" (',
+      '  start "" "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe" --app=%APP_URL%',
+      '  exit /b',
+      ')',
+      'start "" "%APP_URL%"',
+    ].join('\r\n');
+    const blob = new Blob([cmd], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '263smartbooks-App.cmd';
+    a.click();
+    URL.revokeObjectURL(url);
+    return;
+  }
+
+  // Fallback Internet Shortcut (.url) for macOS / other desktops
+  const shortcut = `[InternetShortcut]\nURL=${appUrl}\n`;
+  const blob = new Blob([shortcut], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = '263smartbooks.url';
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export function PwaInstallControl({
@@ -35,13 +87,23 @@ export function PwaInstallControl({
     if (typeof window === 'undefined') return;
     let active = true;
 
+    const syncFromGlobal = () => {
+      if (!active) return;
+      if (window.__sb263DeferredPrompt) {
+        setDeferredPrompt(window.__sb263DeferredPrompt);
+      }
+      const nav = window.navigator as Navigator & { standalone?: boolean };
+      const isStandalone =
+        window.matchMedia('(display-mode: standalone)').matches ||
+        Boolean(nav.standalone) ||
+        Boolean(window.__sb263AppInstalled);
+      setInstalled(isStandalone);
+    };
+
     Promise.resolve().then(() => {
       if (!active) return;
       setPlatform(detectPlatform());
-      const nav = window.navigator as Navigator & { standalone?: boolean };
-      const isStandalone =
-        window.matchMedia('(display-mode: standalone)').matches || Boolean(nav.standalone);
-      setInstalled(isStandalone);
+      syncFromGlobal();
     });
 
     if ('serviceWorker' in navigator) {
@@ -50,41 +112,65 @@ export function PwaInstallControl({
 
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
+      window.__sb263DeferredPrompt = e as BeforeInstallPromptEvent;
       setDeferredPrompt(e as BeforeInstallPromptEvent);
     };
 
     const onAppInstalled = () => {
+      window.__sb263DeferredPrompt = null;
+      window.__sb263AppInstalled = true;
       setInstalled(true);
       setDeferredPrompt(null);
       setShowGuide(false);
     };
 
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('sb263-install-ready', syncFromGlobal);
     window.addEventListener('appinstalled', onAppInstalled);
+    window.addEventListener('sb263-app-installed', onAppInstalled);
 
     return () => {
       active = false;
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('sb263-install-ready', syncFromGlobal);
       window.removeEventListener('appinstalled', onAppInstalled);
+      window.removeEventListener('sb263-app-installed', onAppInstalled);
     };
   }, []);
 
   const triggerInstall = async () => {
-    if (deferredPrompt) {
+    let promptEv = window.__sb263DeferredPrompt || deferredPrompt;
+
+    // Wait briefly in case browser fires beforeinstallprompt right after SW activation
+    if (!promptEv) {
+      setInstalling(true);
+      await new Promise((r) => setTimeout(r, 350));
+      promptEv = window.__sb263DeferredPrompt || deferredPrompt;
+      setInstalling(false);
+    }
+
+    if (promptEv) {
       setInstalling(true);
       try {
-        await deferredPrompt.prompt();
-        const choice = await deferredPrompt.userChoice;
+        await promptEv.prompt();
+        const choice = await promptEv.userChoice;
+        window.__sb263DeferredPrompt = null;
+        setDeferredPrompt(null);
         if (choice.outcome === 'accepted') {
+          window.__sb263AppInstalled = true;
           setInstalled(true);
-          setDeferredPrompt(null);
           setShowGuide(false);
+          return;
         }
+      } catch {
+        // Fallback to manual install guide / desktop launcher if prompt failed
       } finally {
         setInstalling(false);
       }
-      return;
     }
+
+    // If desktop browser did not expose native beforeinstallprompt (e.g. embedded view, cooldown, or Safari),
+    // immediately offer & trigger the direct Desktop App Launcher download or mobile instructions.
     setShowGuide(true);
   };
 
@@ -110,7 +196,7 @@ export function PwaInstallControl({
             role="tooltip"
             className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-all duration-150 translate-y-1 group-hover:translate-y-0 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 rounded-md bg-white text-slate-900 border border-slate-300 dark:bg-slate-800 dark:text-white dark:border-slate-600 text-[11px] font-bold whitespace-nowrap shadow-xl z-50"
           >
-            {installed ? 'App Installed' : 'Download App'}
+            {installed ? 'App Installed' : installing ? 'Installing...' : 'Install App'}
             <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-white dark:border-t-slate-800" />
           </span>
         </button>
@@ -121,13 +207,13 @@ export function PwaInstallControl({
           className="w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded text-xs font-bold bg-blue-600/20 text-blue-300 hover:bg-blue-600 hover:text-white border border-blue-700/50"
         >
           <Download className="h-4 w-4" />
-          {installed ? 'App Installed' : 'Download App (Android / iPhone / Desktop)'}
+          {installed ? 'App Installed' : installing ? 'Starting Install...' : 'Install App (Android / iPhone / Desktop)'}
         </button>
       ) : (
         <button
           type="button"
           onClick={() => void triggerInstall()}
-          title="Download 263smartbooks App for Android, iPhone & Desktop"
+          title="Install 263smartbooks App on Android, iPhone & Desktop"
           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors shadow-xs ${
             installed
               ? 'bg-emerald-600/80 text-white'
@@ -160,7 +246,7 @@ export function PwaInstallControl({
             <div className="px-4 py-3 bg-[#0f172a] text-white flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold">
                 <Download className="h-4 w-4 text-blue-400" />
-                <span>Download / Install 263smartbooks App</span>
+                <span>Install 263smartbooks App</span>
               </div>
               <button
                 type="button"
@@ -172,15 +258,27 @@ export function PwaInstallControl({
             </div>
 
             <div className="p-4 space-y-3">
-              {deferredPrompt && (
+              {deferredPrompt ? (
                 <button
                   type="button"
                   onClick={() => void triggerInstall()}
                   className="w-full py-2.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-bold text-xs shadow-sm"
                 >
-                  Install 263smartbooks Now
+                  Start App Installation Now
                 </button>
-              )}
+              ) : platform === 'desktop' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadDesktopAppLauncher();
+                    setShowGuide(false);
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold text-xs shadow-sm"
+                >
+                  <Download className="h-4 w-4" />
+                  Download Desktop App Launcher
+                </button>
+              ) : null}
 
               <div
                 className={`p-3 rounded-lg border ${
@@ -194,8 +292,8 @@ export function PwaInstallControl({
                 </div>
                 <ol className="list-decimal list-inside space-y-1 text-slate-600 dark:text-slate-300">
                   <li>Open this site in <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong>.</li>
-                  <li>Tap the <strong>⋮ Menu</strong> (top right) → <strong>Add to Home screen</strong> or <strong>Install app</strong>.</li>
-                  <li>Tap <strong>Install</strong> — the <strong>263</strong> app icon installs directly to your app drawer.</li>
+                  <li>Tap <strong>⋮ Menu</strong> (top right) → <strong>Install app</strong> / <strong>Add to Home screen</strong>.</li>
+                  <li>Tap <strong>Install</strong> to add the <strong>263</strong> app to your phone.</li>
                 </ol>
               </div>
 
@@ -212,10 +310,7 @@ export function PwaInstallControl({
                 <ol className="list-decimal list-inside space-y-1 text-slate-600 dark:text-slate-300">
                   <li>Open this site in <strong>Safari</strong> on your iPhone or iPad.</li>
                   <li className="inline-flex items-center gap-1 flex-wrap">
-                    Tap the <strong>Share</strong> button <Share2 className="h-3.5 w-3.5 text-blue-600 inline" /> at the bottom/top bar.
-                  </li>
-                  <li className="inline-flex items-center gap-1 flex-wrap">
-                    Scroll down &amp; tap <strong>Add to Home Screen</strong> <PlusSquare className="h-3.5 w-3.5 text-blue-600 inline" />, then tap <strong>Add</strong>.
+                    Tap <strong>Share</strong> <Share2 className="h-3.5 w-3.5 text-blue-600 inline" /> → <strong>Add to Home Screen</strong> <PlusSquare className="h-3.5 w-3.5 text-blue-600 inline" /> → <strong>Add</strong>.
                   </li>
                 </ol>
               </div>
@@ -228,11 +323,11 @@ export function PwaInstallControl({
                 }`}
               >
                 <div className="font-bold flex items-center gap-1.5 text-slate-900 dark:text-white mb-1">
-                  <Monitor className="h-4 w-4 text-indigo-600" /> Desktop (Windows / macOS / Linux)
+                  <Monitor className="h-4 w-4 text-indigo-600" /> Desktop (Windows / macOS)
                 </div>
                 <ol className="list-decimal list-inside space-y-1 text-slate-600 dark:text-slate-300">
-                  <li><strong>Windows / Chrome / Edge:</strong> Click the <strong>Install icon (⊕ / computer)</strong> in the right side of the address bar, or open <strong>⋮ → Cast, save, and share → Install 263smartbooks</strong>.</li>
-                  <li><strong>macOS Safari:</strong> Click <strong>File → Add to Dock…</strong> to pin 263smartbooks as a standalone Mac desktop app.</li>
+                  <li><strong>Chrome / Edge:</strong> Click the <strong>Install icon (⊕)</strong> in the address bar (or use the Desktop App Launcher button above).</li>
+                  <li><strong>macOS Safari:</strong> Click <strong>File → Add to Dock…</strong> to install on your Mac.</li>
                 </ol>
               </div>
 
@@ -242,7 +337,7 @@ export function PwaInstallControl({
                   onClick={() => setShowGuide(false)}
                   className="px-4 py-1.5 rounded-lg bg-[#0f172a] text-white font-semibold"
                 >
-                  Done
+                  Close
                 </button>
               </div>
             </div>
