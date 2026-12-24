@@ -16,6 +16,7 @@ declare global {
 }
 
 type PlatformKind = 'ios' | 'android' | 'desktop';
+type DesktopOs = 'windows' | 'mac' | 'linux';
 
 function detectPlatform(): PlatformKind {
   if (typeof navigator === 'undefined') return 'desktop';
@@ -27,49 +28,28 @@ function detectPlatform(): PlatformKind {
   return 'desktop';
 }
 
-function downloadDesktopAppLauncher() {
-  if (typeof window === 'undefined') return;
-  const appUrl = `${window.location.origin}/`;
+function detectDesktopOs(): DesktopOs {
+  if (typeof navigator === 'undefined') return 'windows';
   const ua = navigator.userAgent || '';
+  if (/Mac/i.test(ua)) return 'mac';
+  if (/Linux/i.test(ua)) return 'linux';
+  return 'windows';
+}
 
-  if (/Win/i.test(ua)) {
-    // Windows standalone Chrome/Edge app-mode launcher (.cmd)
-    const cmd = [
-      '@echo off',
-      `set "APP_URL=${appUrl}"`,
-      'if exist "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" (',
-      '  start "" "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" --app=%APP_URL%',
-      '  exit /b',
-      ')',
-      'if exist "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" (',
-      '  start "" "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" --app=%APP_URL%',
-      '  exit /b',
-      ')',
-      'if exist "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe" (',
-      '  start "" "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe" --app=%APP_URL%',
-      '  exit /b',
-      ')',
-      'start "" "%APP_URL%"',
-    ].join('\r\n');
-    const blob = new Blob([cmd], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = '263smartbooks-App.cmd';
-    a.click();
-    URL.revokeObjectURL(url);
-    return;
-  }
-
-  // Fallback Internet Shortcut (.url) for macOS / other desktops
-  const shortcut = `[InternetShortcut]\nURL=${appUrl}\n`;
-  const blob = new Blob([shortcut], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
+function startDesktopInstallerDownload() {
+  if (typeof window === 'undefined') return;
+  const os = detectDesktopOs();
   const a = document.createElement('a');
-  a.href = url;
-  a.download = '263smartbooks.url';
+  a.href = `/api/install/desktop?os=${os}`;
+  a.download =
+    os === 'mac'
+      ? 'Install-263smartbooks.command'
+      : os === 'linux'
+        ? 'Install-263smartbooks.sh'
+        : 'Install-263smartbooks.cmd';
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  document.body.removeChild(a);
 }
 
 export function PwaInstallControl({
@@ -82,6 +62,7 @@ export function PwaInstallControl({
   const [platform, setPlatform] = useState<PlatformKind>('desktop');
   const [showGuide, setShowGuide] = useState(false);
   const [installing, setInstalling] = useState(false);
+  const [downloadStarted, setDownloadStarted] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -141,14 +122,15 @@ export function PwaInstallControl({
   const triggerInstall = async () => {
     let promptEv = window.__sb263DeferredPrompt || deferredPrompt;
 
-    // Wait briefly in case browser fires beforeinstallprompt right after SW activation
+    // Give Chromium a brief tick if clicked right as Service Worker activates
     if (!promptEv) {
       setInstalling(true);
-      await new Promise((r) => setTimeout(r, 350));
+      await new Promise((r) => setTimeout(r, 300));
       promptEv = window.__sb263DeferredPrompt || deferredPrompt;
       setInstalling(false);
     }
 
+    // 1. Native PWA Install (Android Chrome/Edge + Windows/macOS Chrome/Edge)
     if (promptEv) {
       setInstalling(true);
       try {
@@ -163,14 +145,20 @@ export function PwaInstallControl({
           return;
         }
       } catch {
-        // Fallback to manual install guide / desktop launcher if prompt failed
+        // Continue to direct installer download fallback below
       } finally {
         setInstalling(false);
       }
     }
 
-    // If desktop browser did not expose native beforeinstallprompt (e.g. embedded view, cooldown, or Safari),
-    // immediately offer & trigger the direct Desktop App Launcher download or mobile instructions.
+    // 2. Desktop fallback: start real installer file download immediately on click
+    const detected = detectPlatform();
+    if (detected === 'desktop') {
+      startDesktopInstallerDownload();
+      setDownloadStarted(true);
+    }
+
+    // Show concise confirmation / mobile home-screen steps
     setShowGuide(true);
   };
 
@@ -258,6 +246,14 @@ export function PwaInstallControl({
             </div>
 
             <div className="p-4 space-y-3">
+              {downloadStarted && (
+                <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200">
+                  <strong>Download started:</strong> Open the downloaded{' '}
+                  <code className="font-mono-num font-bold">Install-263smartbooks</code> file to create
+                  your Desktop app shortcut and launch 263smartbooks in its own app window.
+                </div>
+              )}
+
               {deferredPrompt ? (
                 <button
                   type="button"
@@ -270,13 +266,13 @@ export function PwaInstallControl({
                 <button
                   type="button"
                   onClick={() => {
-                    downloadDesktopAppLauncher();
-                    setShowGuide(false);
+                    startDesktopInstallerDownload();
+                    setDownloadStarted(true);
                   }}
                   className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold text-xs shadow-sm"
                 >
                   <Download className="h-4 w-4" />
-                  Download Desktop App Launcher
+                  Download Desktop Installer Again
                 </button>
               ) : null}
 
@@ -291,9 +287,9 @@ export function PwaInstallControl({
                   <Smartphone className="h-4 w-4 text-emerald-600" /> Android (Phone / Tablet)
                 </div>
                 <ol className="list-decimal list-inside space-y-1 text-slate-600 dark:text-slate-300">
-                  <li>Open this site in <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong>.</li>
-                  <li>Tap <strong>⋮ Menu</strong> (top right) → <strong>Install app</strong> / <strong>Add to Home screen</strong>.</li>
-                  <li>Tap <strong>Install</strong> to add the <strong>263</strong> app to your phone.</li>
+                  <li>Open this link in <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong>.</li>
+                  <li>Tap <strong>Install App</strong> above, or tap <strong>⋮ Menu → Install app</strong>.</li>
+                  <li>Tap <strong>Install</strong> to add <strong>263smartbooks</strong> to your Android apps.</li>
                 </ol>
               </div>
 
@@ -308,7 +304,7 @@ export function PwaInstallControl({
                   <Smartphone className="h-4 w-4 text-blue-600" /> iPhone &amp; iPad (iOS Safari)
                 </div>
                 <ol className="list-decimal list-inside space-y-1 text-slate-600 dark:text-slate-300">
-                  <li>Open this site in <strong>Safari</strong> on your iPhone or iPad.</li>
+                  <li>Open this link in <strong>Safari</strong> on your iPhone or iPad.</li>
                   <li className="inline-flex items-center gap-1 flex-wrap">
                     Tap <strong>Share</strong> <Share2 className="h-3.5 w-3.5 text-blue-600 inline" /> → <strong>Add to Home Screen</strong> <PlusSquare className="h-3.5 w-3.5 text-blue-600 inline" /> → <strong>Add</strong>.
                   </li>
@@ -326,7 +322,7 @@ export function PwaInstallControl({
                   <Monitor className="h-4 w-4 text-indigo-600" /> Desktop (Windows / macOS)
                 </div>
                 <ol className="list-decimal list-inside space-y-1 text-slate-600 dark:text-slate-300">
-                  <li><strong>Chrome / Edge:</strong> Click the <strong>Install icon (⊕)</strong> in the address bar (or use the Desktop App Launcher button above).</li>
+                  <li><strong>Windows / Chrome / Edge:</strong> Open the downloaded <strong>Install-263smartbooks.cmd</strong> file (or click <strong>⊕</strong> in the browser address bar).</li>
                   <li><strong>macOS Safari:</strong> Click <strong>File → Add to Dock…</strong> to install on your Mac.</li>
                 </ol>
               </div>
