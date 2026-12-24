@@ -66,6 +66,12 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const { session, loading, darkMode, toggleDarkMode, refreshSession, notify } = useApp();
+
+  React.useEffect(() => {
+    if (!loading && !session) {
+      router.replace('/login');
+    }
+  }, [loading, session, router]);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [showAlerts, setShowAlerts] = useState(false);
@@ -131,22 +137,19 @@ export function AppShell({
     await refreshSession();
   };
 
-  if (loading) {
+  if (loading || !session) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#e9edf2] dark:bg-slate-950">
         <div className="flex flex-col items-center gap-3">
-          <div className="h-9 w-9 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 animate-pulse" />
-          <p className="text-sm text-slate-500 font-medium">Loading 263smartbooks...</p>
+          <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-bold text-xs shadow-lg animate-pulse">
+            263
+          </div>
+          <p className="text-sm text-slate-500 dark:text-slate-400 font-medium">
+            {loading ? 'Loading 263smartbooks...' : 'Redirecting to secure login...'}
+          </p>
         </div>
       </div>
     );
-  }
-
-  if (!session) {
-    if (typeof window !== 'undefined') {
-      router.replace('/login');
-    }
-    return null;
   }
 
   const perms = session.permissions;

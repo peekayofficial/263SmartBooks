@@ -49,6 +49,8 @@ import { POST as usersPost } from '@/app/api/users/route';
 import { GET as notificationsGet, PATCH as notificationsPatch, PUT as notificationsPut } from '@/app/api/notifications/route';
 import { GET as backupsGet, POST as backupsPost } from '@/app/api/security/backups/route';
 import { GET as dashboardGet } from '@/app/api/dashboard/route';
+import { GET as healthGet } from '@/app/api/health/route';
+import { GET as searchGet } from '@/app/api/search/route';
 import { GET as integrationsGet, POST as integrationsPost } from '@/app/api/integrations/pos/route';
 
 function makeReq(path: string, method = 'GET', body?: unknown): NextRequest {
@@ -951,6 +953,20 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     expect(salesDisc.status).toBe(200);
     const dash = await dashboardGet(makeReq('/api/dashboard?preset=month'));
     expect(dash.status).toBe(200);
+    const dashJson = await dash.json();
+    expect(dashJson.salesSummary.salesCount).toBeGreaterThanOrEqual(1);
+    expect(dashJson.operationsPulse).toBeDefined();
+    expect(Array.isArray(dashJson.branches)).toBe(true);
+
+    const health = await healthGet();
+    expect(health.status).toBe(200);
+    const healthJson = await health.json();
+    expect(healthJson.ok).toBe(true);
+
+    const searchRes = await searchGet(makeReq('/api/search?q=INV'));
+    expect(searchRes.status).toBe(200);
+    const searchJson = await searchRes.json();
+    expect(Array.isArray(searchJson.results)).toBe(true);
   }, 30000);
 
   it('Security Audit & POS-to-Accounts Integration Bridge: Auditor read-only, Closed period failed sync -> Retry recovery, Reconciliation, Backups & Lockout', async () => {

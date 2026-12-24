@@ -6,36 +6,55 @@ import { getAccountBalances } from '@/lib/accounting/ledger';
 import { round2, toNum } from '@/lib/money';
 import { handleApiError } from '@/lib/api-utils';
 
-function resolvePeriodRange(period: string, fromParam?: string | null, toParam?: string | null) {
-  const now = new Date();
-  let start = new Date(now.getFullYear(), now.getMonth(), 1);
-  let end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+function resolvePeriodRange(
+  period: string,
+  fromParam?: string | null,
+  toParam?: string | null,
+  tzOffsetMinutes?: number
+) {
+  const shiftMs = (tzOffsetMinutes ?? 0) * 60_000;
+  const localNow = new Date(Date.now() + shiftMs);
+  const y = localNow.getUTCFullYear();
+  const m = localNow.getUTCMonth();
+  const d = localNow.getUTCDate();
+  const dow = localNow.getUTCDay();
+
+  const makeUtcBound = (yy: number, mm: number, dd: number, endOfDay = false) =>
+    new Date(
+      Date.UTC(yy, mm, dd, endOfDay ? 23 : 0, endOfDay ? 59 : 0, endOfDay ? 59 : 0, endOfDay ? 999 : 0) -
+        shiftMs
+    );
+
+  let start = makeUtcBound(y, m, 1, false);
+  let end = makeUtcBound(y, m + 1, 0, true);
 
   if (period === 'today') {
-    start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
-    end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    start = makeUtcBound(y, m, d, false);
+    end = makeUtcBound(y, m, d, true);
   } else if (period === 'week') {
-    const day = now.getDay();
-    const diff = now.getDate() - day + (day === 0 ? -6 : 1);
-    start = new Date(now.getFullYear(), now.getMonth(), diff, 0, 0, 0);
-    end = new Date(now.getFullYear(), now.getMonth(), diff + 6, 23, 59, 59, 999);
+    const diff = d - dow + (dow === 0 ? -6 : 1);
+    start = makeUtcBound(y, m, diff, false);
+    end = makeUtcBound(y, m, diff + 6, true);
   } else if (period === 'quarter') {
-    const q = Math.floor(now.getMonth() / 3);
-    start = new Date(now.getFullYear(), q * 3, 1, 0, 0, 0);
-    end = new Date(now.getFullYear(), q * 3 + 3, 0, 23, 59, 59, 999);
+    const q = Math.floor(m / 3);
+    start = makeUtcBound(y, q * 3, 1, false);
+    end = makeUtcBound(y, q * 3 + 3, 0, true);
   } else if (period === 'year') {
-    start = new Date(now.getFullYear(), 0, 1, 0, 0, 0);
-    end = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999);
+    start = makeUtcBound(y, 0, 1, false);
+    end = makeUtcBound(y, 11, 31, true);
   } else if (period === 'custom' && fromParam && toParam) {
     start = new Date(`${fromParam}T00:00:00`);
     end = new Date(`${toParam}T23:59:59.999`);
   }
 
+  const todayStart = makeUtcBound(y, m, d, false);
+  const todayEnd = makeUtcBound(y, m, d, true);
+
   const spanMs = Math.max(86_400_000, end.getTime() - start.getTime() + 1);
   const prevEnd = new Date(start.getTime() - 1);
   const prevStart = new Date(prevEnd.getTime() - spanMs + 1);
 
-  return { start, end, prevStart, prevEnd };
+  return { start, end, prevStart, prevEnd, todayStart, todayEnd, activeYear: y };
 }
 
 function channelBucket(method: PaymentMethod): { key: string; label: string } {
@@ -52,17 +71,24 @@ export async function GET(req: NextRequest) {
     const ctx = await requireModuleAuth('FINANCIAL_REPORTS', 'VIEW', {
       allowReadOnlyLookup: true,
     });
-    const period = req.nextUrl.searchParams.get('period') ?? 'month';
+    const period =
+      req.nextUrl.searchParams.get('period') ??
+      req.nextUrl.searchParams.get('preset') ??
+      'month';
     const fromParam = req.nextUrl.searchParams.get('from');
     const toParam = req.nextUrl.searchParams.get('to');
     const branchIdParam = req.nextUrl.searchParams.get('branchId');
+    const tzParam = req.nextUrl.searchParams.get('tzOffset');
+    const tzOffset = tzParam !== null && !Number.isNaN(Number(tzParam)) ? Number(tzParam) : 0;
     if (branchIdParam) await assertBranchAccess(ctx, branchIdParam);
 
     const branchScope =
       ctx.branchAccessMode === 'RESTRICTED' &&
       ctx.role !== 'SYSTEM_ADMIN' &&
       ctx.role !== 'BUSINESS_OWNER'
-        ? { branchId: { in: ctx.allowedBranchIds } }
+        ? branchIdParam && ctx.allowedBranchIds.includes(branchIdParam)
+          ? { branchId: branchIdParam }
+          : { branchId: { in: ctx.allowedBranchIds } }
         : branchIdParam
           ? { branchId: branchIdParam }
           : {};
@@ -71,10 +97,13 @@ export async function GET(req: NextRequest) {
       ctx.permissions.canViewFinancialReports ||
       hasModulePermission(ctx, 'FINANCIAL_REPORTS', 'VIEW');
 
-    const { start, end, prevStart, prevEnd } = resolvePeriodRange(period, fromParam, toParam);
+    const { start, end, prevStart, prevEnd, todayStart, todayEnd, activeYear } = resolvePeriodRange(
+      period,
+      fromParam,
+      toParam,
+      tzOffset
+    );
     const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
-    const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
 
     const [
       salesDocs,
@@ -98,6 +127,15 @@ export async function GET(req: NextRequest) {
       yearPosSales,
       yearExpenses,
       customerPayments,
+      allBranches,
+      openShifts,
+      pendingApprovalsCount,
+      overdueInvoices,
+      failedSyncCount,
+      pendingSyncCount,
+      unreadNotificationsCount,
+      currentFiscalPeriod,
+      latestBackup,
     ] = await Promise.all([
       prisma.salesDocument.findMany({
         where: {
@@ -236,8 +274,8 @@ export async function GET(req: NextRequest) {
           docType: { in: ['TAX_INVOICE', 'CREDIT_NOTE'] },
           status: { in: ['POSTED', 'PARTIALLY_PAID', 'PAID'] },
           docDate: {
-            gte: new Date(start.getFullYear(), 0, 1),
-            lte: new Date(start.getFullYear(), 11, 31, 23, 59, 59),
+            gte: new Date(activeYear, 0, 1),
+            lte: new Date(activeYear, 11, 31, 23, 59, 59),
           },
         },
         select: { docType: true, docDate: true, totalBase: true, subtotalBase: true },
@@ -248,8 +286,8 @@ export async function GET(req: NextRequest) {
           ...branchScope,
           status: { not: 'VOIDED' },
           saleDate: {
-            gte: new Date(start.getFullYear(), 0, 1),
-            lte: new Date(start.getFullYear(), 11, 31, 23, 59, 59),
+            gte: new Date(activeYear, 0, 1),
+            lte: new Date(activeYear, 11, 31, 23, 59, 59),
           },
         },
         select: { saleType: true, saleDate: true, totalBase: true },
@@ -261,8 +299,8 @@ export async function GET(req: NextRequest) {
                 companyId: ctx.company.id,
                 status: 'POSTED',
                 entryDate: {
-                  gte: new Date(start.getFullYear(), 0, 1),
-                  lte: new Date(start.getFullYear(), 11, 31, 23, 59, 59),
+                  gte: new Date(activeYear, 0, 1),
+                  lte: new Date(activeYear, 11, 31, 23, 59, 59),
                 },
               },
               account: { type: 'EXPENSE' },
@@ -276,6 +314,51 @@ export async function GET(req: NextRequest) {
           paymentDate: { gte: start, lte: end },
         },
         select: { paymentMethod: true, amountBase: true },
+      }),
+      prisma.branch.findMany({
+        where: { companyId: ctx.company.id, isActive: true },
+        select: { id: true, code: true, name: true, isDefault: true },
+        orderBy: [{ isDefault: 'desc' }, { name: 'asc' }],
+      }),
+      prisma.posShift.findMany({
+        where: { companyId: ctx.company.id, ...branchScope, status: 'OPEN' },
+        select: { id: true, openingFloatBase: true, totalSalesBase: true },
+      }),
+      prisma.approvalRequest.count({
+        where: { companyId: ctx.company.id, status: 'PENDING' },
+      }),
+      prisma.salesDocument.findMany({
+        where: {
+          companyId: ctx.company.id,
+          ...branchScope,
+          docType: 'TAX_INVOICE',
+          status: { in: ['POSTED', 'PARTIALLY_PAID'] },
+          dueDate: { lt: now },
+          balanceForeign: { gt: 0 },
+        },
+        select: { balanceForeign: true, exchangeRate: true },
+      }),
+      prisma.posIntegrationEvent.count({
+        where: { companyId: ctx.company.id, ...branchScope, status: 'FAILED' },
+      }),
+      prisma.posIntegrationEvent.count({
+        where: { companyId: ctx.company.id, ...branchScope, status: 'PENDING' },
+      }),
+      prisma.notification.count({
+        where: { companyId: ctx.company.id, isRead: false },
+      }),
+      prisma.fiscalPeriod.findFirst({
+        where: {
+          companyId: ctx.company.id,
+          startDate: { lte: now },
+          endDate: { gte: now },
+        },
+        select: { name: true, status: true },
+      }),
+      prisma.companyBackup.findFirst({
+        where: { companyId: ctx.company.id },
+        orderBy: { createdAt: 'desc' },
+        select: { label: true, createdAt: true },
       }),
     ]);
 
@@ -509,9 +592,43 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    const branches =
+      ctx.branchAccessMode === 'RESTRICTED' &&
+      ctx.role !== 'SYSTEM_ADMIN' &&
+      ctx.role !== 'BUSINESS_OWNER'
+        ? allBranches.filter((b) => ctx.allowedBranchIds.includes(b.id))
+        : allBranches;
+
+    const periodTaxTotal = round2(
+      invoiceSalesList.reduce((s, d) => s + toNum(d.taxBase), 0) +
+        posSaleList.reduce((s, p) => s + toNum(p.taxForeign) * toNum(p.exchangeRate), 0) -
+        creditNoteList.reduce((s, d) => s + toNum(d.taxBase), 0) -
+        posRefundList.reduce((s, p) => s + toNum(p.taxForeign) * toNum(p.exchangeRate), 0)
+    );
+    const periodNetSalesExcl = round2(periodNetSalesIncl - periodTaxTotal);
+
+    const overdueInvoicesBalanceBase = round2(
+      overdueInvoices.reduce((s, inv) => s + toNum(inv.balanceForeign) * toNum(inv.exchangeRate), 0)
+    );
+
     return NextResponse.json({
       range: { start: start.toISOString(), end: end.toISOString(), period },
+      selectedBranchId: branchIdParam ?? null,
+      branches,
       canViewFinancials,
+      operationsPulse: {
+        openShiftsCount: openShifts.length,
+        openShiftsSalesBase: round2(openShifts.reduce((s, sh) => s + toNum(sh.totalSalesBase), 0)),
+        pendingApprovalsCount,
+        overdueInvoicesCount: overdueInvoices.length,
+        overdueInvoicesBalanceBase,
+        failedSyncCount,
+        pendingSyncCount,
+        unreadNotificationsCount,
+        currentFiscalPeriod: currentFiscalPeriod ?? null,
+        latestBackupAt: latestBackup?.createdAt?.toISOString() ?? null,
+        latestBackupLabel: latestBackup?.label ?? null,
+      },
       salesSummary: {
         salesCount,
         posCount,
@@ -520,6 +637,8 @@ export async function GET(req: NextRequest) {
         periodGrossSalesIncl,
         periodReturnsIncl,
         periodNetSalesIncl,
+        periodNetSalesExcl,
+        periodTaxTotal,
         posSalesBase,
         invoiceSalesBase,
         avgSaleBase,
