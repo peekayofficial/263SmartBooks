@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { KeyRound, UserPlus, Eye, EyeOff } from 'lucide-react';
 import { useApp } from '@/components/AppContext';
+import { PwaInstallControl } from '@/components/PwaInstallControl';
 
 function deriveFromEmail(email: string) {
   const local = email.split('@')[0]?.trim() ?? '';
@@ -167,7 +168,10 @@ export default function LoginPage() {
           <span className="font-bold text-sm tracking-tight">263smartbooks</span>
           <span className="text-xs text-slate-400 hidden sm:inline">• Partner &amp; POS Suite</span>
         </div>
-        <span className="text-[11px] text-slate-400">Open a Company</span>
+        <div className="flex items-center gap-2.5">
+          <PwaInstallControl variant="header" />
+          <span className="text-[11px] text-slate-400">Open a Company</span>
+        </div>
       </div>
 
       {/* Centered "Open a Company / Enter a Password" Dialog */}

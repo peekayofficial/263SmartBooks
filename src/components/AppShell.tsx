@@ -37,6 +37,7 @@ import {
   Link2,
 } from 'lucide-react';
 import { useApp } from './AppContext';
+import { PwaInstallControl } from './PwaInstallControl';
 import { ROLE_LABELS, type ModuleKey } from '@/lib/permissions';
 import type { UserRole } from '@prisma/client';
 
@@ -467,6 +468,8 @@ export function AppShell({
               {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             </button>
 
+            <PwaInstallControl variant="header" />
+
             <button
               type="button"
               onClick={() => void handleLogout()}
@@ -509,6 +512,7 @@ export function AppShell({
 
           <div className="flex items-center gap-2 shrink-0">
             {actions}
+            <PwaInstallControl variant="toolbar" />
             <button
               type="button"
               aria-label="Log Out / Exit System"
@@ -557,7 +561,8 @@ export function AppShell({
                 </div>
               );
             })}
-            <div className="pt-3 border-t border-slate-800">
+            <div className="pt-3 border-t border-slate-800 space-y-2">
+              <PwaInstallControl variant="mobile" />
               <button
                 type="button"
                 onClick={() => {
