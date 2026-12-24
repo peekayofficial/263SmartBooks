@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { PaymentMethod } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { assertBranchAccess, requireModuleAuth } from '@/lib/auth';
+import { assertBranchAccess, hasModulePermission, requireModuleAuth } from '@/lib/auth';
 import { getAccountBalances } from '@/lib/accounting/ledger';
 import { round2, toNum } from '@/lib/money';
 import { handleApiError } from '@/lib/api-utils';
@@ -30,7 +31,20 @@ function resolvePeriodRange(period: string, fromParam?: string | null, toParam?:
     end = new Date(`${toParam}T23:59:59.999`);
   }
 
-  return { start, end };
+  const spanMs = Math.max(86_400_000, end.getTime() - start.getTime() + 1);
+  const prevEnd = new Date(start.getTime() - 1);
+  const prevStart = new Date(prevEnd.getTime() - spanMs + 1);
+
+  return { start, end, prevStart, prevEnd };
+}
+
+function channelBucket(method: PaymentMethod): { key: string; label: string } {
+  if (method === 'CASH') return { key: 'CASH', label: 'Cash' };
+  if (method === 'ECOCASH' || method === 'ONEMONEY' || method === 'INNBUCKS' || method === 'MOBILE_MONEY') {
+    return { key: 'MOBILE_MONEY', label: 'Mobile Money (EcoCash / InnBucks / OneMoney)' };
+  }
+  if (method === 'CREDIT_ACCOUNT') return { key: 'CREDIT', label: 'On Account (Credit)' };
+  return { key: 'BANK', label: 'Bank / Card / ZIPIT' };
 }
 
 export async function GET(req: NextRequest) {
@@ -43,11 +57,33 @@ export async function GET(req: NextRequest) {
     const toParam = req.nextUrl.searchParams.get('to');
     const branchIdParam = req.nextUrl.searchParams.get('branchId');
     if (branchIdParam) await assertBranchAccess(ctx, branchIdParam);
-    const { start, end } = resolvePeriodRange(period, fromParam, toParam);
+
+    const branchScope =
+      ctx.branchAccessMode === 'RESTRICTED' &&
+      ctx.role !== 'SYSTEM_ADMIN' &&
+      ctx.role !== 'BUSINESS_OWNER'
+        ? { branchId: { in: ctx.allowedBranchIds } }
+        : branchIdParam
+          ? { branchId: branchIdParam }
+          : {};
+
+    const canViewFinancials =
+      ctx.permissions.canViewFinancialReports ||
+      hasModulePermission(ctx, 'FINANCIAL_REPORTS', 'VIEW');
+
+    const { start, end, prevStart, prevEnd } = resolvePeriodRange(period, fromParam, toParam);
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+    const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
 
     const [
       salesDocs,
       posSales,
+      prevSalesDocs,
+      prevPosSales,
+      todaySalesDocs,
+      todayPosSales,
+      openQuotesCount,
       purchaseDocs,
       expenses,
       customersCount,
@@ -61,10 +97,12 @@ export async function GET(req: NextRequest) {
       yearSalesDocs,
       yearPosSales,
       yearExpenses,
+      customerPayments,
     ] = await Promise.all([
       prisma.salesDocument.findMany({
         where: {
           companyId: ctx.company.id,
+          ...branchScope,
           docType: { in: ['TAX_INVOICE', 'CREDIT_NOTE'] },
           status: { in: ['POSTED', 'PARTIALLY_PAID', 'PAID'] },
           docDate: { gte: start, lte: end },
@@ -73,58 +111,128 @@ export async function GET(req: NextRequest) {
           lines: true,
           customer: { select: { name: true, code: true } },
         },
+        orderBy: { docDate: 'desc' },
       }),
       prisma.posSale.findMany({
         where: {
           companyId: ctx.company.id,
+          ...branchScope,
           status: { not: 'VOIDED' },
           saleDate: { gte: start, lte: end },
         },
-        include: { lines: true },
+        include: {
+          lines: true,
+          payments: true,
+          customer: { select: { name: true, code: true } },
+        },
+        orderBy: { saleDate: 'desc' },
       }),
-      prisma.purchaseDocument.findMany({
+      prisma.salesDocument.findMany({
         where: {
           companyId: ctx.company.id,
-          docType: { in: ['SUPPLIER_INVOICE', 'SUPPLIER_CREDIT_NOTE'] },
+          ...branchScope,
+          docType: { in: ['TAX_INVOICE', 'CREDIT_NOTE'] },
           status: { in: ['POSTED', 'PARTIALLY_PAID', 'PAID'] },
-          docDate: { gte: start, lte: end },
+          docDate: { gte: prevStart, lte: prevEnd },
         },
+        select: { docType: true, totalBase: true, subtotalBase: true },
       }),
-      prisma.expense.findMany({
+      prisma.posSale.findMany({
         where: {
           companyId: ctx.company.id,
-          status: 'POSTED',
-          expenseDate: { gte: start, lte: end },
+          ...branchScope,
+          status: { not: 'VOIDED' },
+          saleDate: { gte: prevStart, lte: prevEnd },
+        },
+        select: { saleType: true, totalBase: true },
+      }),
+      prisma.salesDocument.findMany({
+        where: {
+          companyId: ctx.company.id,
+          ...branchScope,
+          docType: { in: ['TAX_INVOICE', 'CREDIT_NOTE'] },
+          status: { in: ['POSTED', 'PARTIALLY_PAID', 'PAID'] },
+          docDate: { gte: todayStart, lte: todayEnd },
+        },
+        select: { docType: true, totalBase: true, subtotalBase: true },
+      }),
+      prisma.posSale.findMany({
+        where: {
+          companyId: ctx.company.id,
+          ...branchScope,
+          status: { not: 'VOIDED' },
+          saleDate: { gte: todayStart, lte: todayEnd },
+        },
+        select: { saleType: true, totalBase: true },
+      }),
+      prisma.salesDocument.count({
+        where: {
+          companyId: ctx.company.id,
+          ...branchScope,
+          docType: 'QUOTATION',
+          status: { in: ['DRAFT', 'SENT', 'POSTED', 'ACCEPTED'] },
         },
       }),
+      canViewFinancials
+        ? prisma.purchaseDocument.findMany({
+            where: {
+              companyId: ctx.company.id,
+              ...branchScope,
+              docType: { in: ['SUPPLIER_INVOICE', 'SUPPLIER_CREDIT_NOTE'] },
+              status: { in: ['POSTED', 'PARTIALLY_PAID', 'PAID'] },
+              docDate: { gte: start, lte: end },
+            },
+          })
+        : Promise.resolve([]),
+      canViewFinancials
+        ? prisma.expense.findMany({
+            where: {
+              companyId: ctx.company.id,
+              ...branchScope,
+              status: 'POSTED',
+              expenseDate: { gte: start, lte: end },
+            },
+          })
+        : Promise.resolve([]),
       prisma.customer.count({ where: { companyId: ctx.company.id, isActive: true } }),
       prisma.supplier.count({ where: { companyId: ctx.company.id, isActive: true } }),
-      prisma.customer.aggregate({
-        where: { companyId: ctx.company.id },
-        _sum: { currentBalanceBase: true },
-      }),
-      prisma.supplier.aggregate({
-        where: { companyId: ctx.company.id },
-        _sum: { currentBalanceBase: true },
-      }),
+      canViewFinancials
+        ? prisma.customer.aggregate({
+            where: { companyId: ctx.company.id },
+            _sum: { currentBalanceBase: true },
+          })
+        : Promise.resolve({ _sum: { currentBalanceBase: null } }),
+      canViewFinancials
+        ? prisma.supplier.aggregate({
+            where: { companyId: ctx.company.id },
+            _sum: { currentBalanceBase: true },
+          })
+        : Promise.resolve({ _sum: { currentBalanceBase: null } }),
       prisma.product.findMany({
         where: { companyId: ctx.company.id, isActive: true },
         include: {
           stockLevels: { include: { warehouse: { select: { name: true, code: true } } } },
         },
       }),
-      prisma.bankAccount.findMany({
-        where: { companyId: ctx.company.id, isActive: true },
-      }),
-      getAccountBalances(ctx.company.id, { fromDate: start, toDate: end }),
-      prisma.journalEntry.findMany({
-        where: { companyId: ctx.company.id, status: 'POSTED' },
-        orderBy: [{ entryDate: 'desc' }, { createdAt: 'desc' }],
-        take: 12,
-      }),
+      canViewFinancials
+        ? prisma.bankAccount.findMany({
+            where: { companyId: ctx.company.id, isActive: true },
+          })
+        : Promise.resolve([]),
+      canViewFinancials
+        ? getAccountBalances(ctx.company.id, { fromDate: start, toDate: end })
+        : Promise.resolve([]),
+      canViewFinancials
+        ? prisma.journalEntry.findMany({
+            where: { companyId: ctx.company.id, status: 'POSTED' },
+            orderBy: [{ entryDate: 'desc' }, { createdAt: 'desc' }],
+            take: 12,
+          })
+        : Promise.resolve([]),
       prisma.salesDocument.findMany({
         where: {
           companyId: ctx.company.id,
+          ...branchScope,
           docType: { in: ['TAX_INVOICE', 'CREDIT_NOTE'] },
           status: { in: ['POSTED', 'PARTIALLY_PAID', 'PAID'] },
           docDate: {
@@ -132,11 +240,12 @@ export async function GET(req: NextRequest) {
             lte: new Date(start.getFullYear(), 11, 31, 23, 59, 59),
           },
         },
-        select: { docType: true, docDate: true, subtotalBase: true },
+        select: { docType: true, docDate: true, totalBase: true, subtotalBase: true },
       }),
       prisma.posSale.findMany({
         where: {
           companyId: ctx.company.id,
+          ...branchScope,
           status: { not: 'VOIDED' },
           saleDate: {
             gte: new Date(start.getFullYear(), 0, 1),
@@ -145,38 +254,131 @@ export async function GET(req: NextRequest) {
         },
         select: { saleType: true, saleDate: true, totalBase: true },
       }),
-      prisma.journalLine.findMany({
-        where: {
-          journalEntry: {
-            companyId: ctx.company.id,
-            status: 'POSTED',
-            entryDate: {
-              gte: new Date(start.getFullYear(), 0, 1),
-              lte: new Date(start.getFullYear(), 11, 31, 23, 59, 59),
+      canViewFinancials
+        ? prisma.journalLine.findMany({
+            where: {
+              journalEntry: {
+                companyId: ctx.company.id,
+                status: 'POSTED',
+                entryDate: {
+                  gte: new Date(start.getFullYear(), 0, 1),
+                  lte: new Date(start.getFullYear(), 11, 31, 23, 59, 59),
+                },
+              },
+              account: { type: 'EXPENSE' },
             },
-          },
-          account: { type: 'EXPENSE' },
+            include: { journalEntry: { select: { entryDate: true } } },
+          })
+        : Promise.resolve([]),
+      prisma.customerPayment.findMany({
+        where: {
+          companyId: ctx.company.id,
+          paymentDate: { gte: start, lte: end },
         },
-        include: { journalEntry: { select: { entryDate: true } } },
+        select: { paymentMethod: true, amountBase: true },
       }),
     ]);
 
-    // Totals from GL account balances for the selected period (authoritative accounting figures)
-    const incomeTotal = round2(
-      accountBalances.filter((a) => a.type === 'INCOME' && a.systemRole !== 'FX_GAIN_LOSS').reduce((s, a) => s + a.netBalance, 0)
+    // Sales & Number of Sales metrics (Invoices + POS)
+    const invoiceSalesList = salesDocs.filter((d) => d.docType === 'TAX_INVOICE');
+    const creditNoteList = salesDocs.filter((d) => d.docType === 'CREDIT_NOTE');
+    const posSaleList = posSales.filter((s) => s.saleType === 'SALE');
+    const posRefundList = posSales.filter((s) => s.saleType === 'REFUND');
+
+    const invoiceSalesBase = round2(invoiceSalesList.reduce((s, d) => s + toNum(d.totalBase), 0));
+    const creditNotesBase = round2(creditNoteList.reduce((s, d) => s + toNum(d.totalBase), 0));
+    const posSalesBase = round2(posSaleList.reduce((s, d) => s + toNum(d.totalBase), 0));
+    const posRefundsBase = round2(posRefundList.reduce((s, d) => s + toNum(d.totalBase), 0));
+
+    const periodGrossSalesIncl = round2(invoiceSalesBase + posSalesBase);
+    const periodReturnsIncl = round2(creditNotesBase + posRefundsBase);
+    const periodNetSalesIncl = round2(periodGrossSalesIncl - periodReturnsIncl);
+
+    const invoiceCount = invoiceSalesList.length;
+    const posCount = posSaleList.length;
+    const salesCount = invoiceCount + posCount;
+    const returnsCount = creditNoteList.length + posRefundList.length;
+    const avgSaleBase = salesCount > 0 ? round2(periodGrossSalesIncl / salesCount) : 0;
+
+    // Previous period comparison
+    const prevNetSales = round2(
+      prevSalesDocs.reduce(
+        (s, d) => s + (d.docType === 'CREDIT_NOTE' ? -toNum(d.totalBase) : toNum(d.totalBase)),
+        0
+      ) +
+        prevPosSales.reduce(
+          (s, d) => s + (d.saleType === 'REFUND' ? -toNum(d.totalBase) : toNum(d.totalBase)),
+          0
+        )
     );
-    const cogsTotal = round2(
-      accountBalances.filter((a) => a.type === 'COGS').reduce((s, a) => s + a.netBalance, 0)
+    const growthPct =
+      prevNetSales > 0 ? round2(((periodNetSalesIncl - prevNetSales) / prevNetSales) * 100) : null;
+
+    // Today's sales pulse
+    const todayInvoices = todaySalesDocs.filter((d) => d.docType === 'TAX_INVOICE');
+    const todayCreditNotes = todaySalesDocs.filter((d) => d.docType === 'CREDIT_NOTE');
+    const todayPos = todayPosSales.filter((s) => s.saleType === 'SALE');
+    const todayPosRef = todayPosSales.filter((s) => s.saleType === 'REFUND');
+    const todaySalesTotal = round2(
+      todayInvoices.reduce((s, d) => s + toNum(d.totalBase), 0) +
+        todayPos.reduce((s, d) => s + toNum(d.totalBase), 0) -
+        todayCreditNotes.reduce((s, d) => s + toNum(d.totalBase), 0) -
+        todayPosRef.reduce((s, d) => s + toNum(d.totalBase), 0)
     );
-    const expenseTotal = round2(
-      accountBalances.filter((a) => a.type === 'EXPENSE').reduce((s, a) => s + a.netBalance, 0)
+    const todaySalesCount = todayInvoices.length + todayPos.length;
+
+    // Payment channel breakdown
+    const payBuckets = new Map<string, { key: string; label: string; amountBase: number; count: number }>();
+    for (const s of posSaleList) {
+      for (const p of s.payments) {
+        const b = channelBucket(p.paymentMethod);
+        const cur = payBuckets.get(b.key) ?? { ...b, amountBase: 0, count: 0 };
+        cur.amountBase = round2(cur.amountBase + toNum(p.amountBase));
+        cur.count += 1;
+        payBuckets.set(b.key, cur);
+      }
+    }
+    for (const cp of customerPayments) {
+      const b = channelBucket(cp.paymentMethod);
+      const cur = payBuckets.get(b.key) ?? { ...b, amountBase: 0, count: 0 };
+      cur.amountBase = round2(cur.amountBase + toNum(cp.amountBase));
+      cur.count += 1;
+      payBuckets.set(b.key, cur);
+    }
+    const payGrand = Math.max(
+      1,
+      Array.from(payBuckets.values()).reduce((s, b) => s + b.amountBase, 0)
     );
-    const fxNet = round2(
-      accountBalances.filter((a) => a.systemRole === 'FX_GAIN_LOSS').reduce((s, a) => s + a.netBalance, 0)
-    );
+    const paymentBreakdown = Array.from(payBuckets.values())
+      .map((b) => ({
+        ...b,
+        pct: round2((b.amountBase / payGrand) * 100),
+      }))
+      .sort((a, b) => b.amountBase - a.amountBase);
+
+    // GL accounting totals (guarded by canViewFinancials)
+    const incomeTotal = canViewFinancials
+      ? round2(
+          accountBalances
+            .filter((a) => a.type === 'INCOME' && a.systemRole !== 'FX_GAIN_LOSS')
+            .reduce((s, a) => s + a.netBalance, 0)
+        )
+      : periodNetSalesIncl;
+    const cogsTotal = canViewFinancials
+      ? round2(accountBalances.filter((a) => a.type === 'COGS').reduce((s, a) => s + a.netBalance, 0))
+      : 0;
+    const expenseTotal = canViewFinancials
+      ? round2(accountBalances.filter((a) => a.type === 'EXPENSE').reduce((s, a) => s + a.netBalance, 0))
+      : 0;
+    const fxNet = canViewFinancials
+      ? round2(
+          accountBalances.filter((a) => a.systemRole === 'FX_GAIN_LOSS').reduce((s, a) => s + a.netBalance, 0)
+        )
+      : 0;
 
     const grossProfit = round2(incomeTotal - cogsTotal);
     const netProfit = round2(grossProfit + fxNet - expenseTotal);
+    const grossMarginPct = incomeTotal > 0 ? round2((grossProfit / incomeTotal) * 100) : 0;
 
     const totalPurchases = round2(
       purchaseDocs.reduce(
@@ -185,11 +387,10 @@ export async function GET(req: NextRequest) {
       )
     );
 
-    // Cash & bank balance (all-time GL balances for Cash & Bank accounts)
-    const allTimeBalances = await getAccountBalances(ctx.company.id);
+    const allTimeBalances = canViewFinancials ? await getAccountBalances(ctx.company.id) : [];
     const cashAndBankBalance = round2(
       allTimeBalances
-        .filter((a) => a.subType === 'Cash & Bank')
+        .filter((a) => a.subType === 'Cash & Bank' || a.systemRole === 'MOBILE_MONEY_CLEARING')
         .reduce((s, a) => s + a.netBalance, 0)
     );
 
@@ -207,11 +408,13 @@ export async function GET(req: NextRequest) {
     for (const p of products) {
       if (p.isService) continue;
       const onHand = p.stockLevels.reduce((s, l) => s + toNum(l.onHand), 0);
-      const val = p.stockLevels.reduce(
-        (s, l) => s + Math.max(0, toNum(l.onHand)) * toNum(l.weightedAvgCost),
-        0
-      );
-      inventoryValuation = round2(inventoryValuation + val);
+      if (canViewFinancials) {
+        const val = p.stockLevels.reduce(
+          (s, l) => s + Math.max(0, toNum(l.onHand)) * toNum(l.weightedAvgCost),
+          0
+        );
+        inventoryValuation = round2(inventoryValuation + val);
+      }
       if (onHand <= toNum(p.minStockLevel)) {
         lowStockAlerts.push({
           productId: p.id,
@@ -250,23 +453,54 @@ export async function GET(req: NextRequest) {
       .sort((a, b) => b.revenue - a.revenue)
       .slice(0, 6);
 
-    // 12-month revenue & expenses chart series
+    // Recent Sales feed (Combined POS + 263 Accounts)
+    const recentSales = [
+      ...salesDocs.slice(0, 10).map((d) => ({
+        id: d.id,
+        number: d.docNumber,
+        date: d.docDate.toISOString(),
+        party: d.customer.name,
+        channel: '263 Accounts' as const,
+        type: d.docType === 'CREDIT_NOTE' ? 'Credit Note' : 'Tax Invoice',
+        method: 'Account / Invoice',
+        amountBase: round2((d.docType === 'CREDIT_NOTE' ? -1 : 1) * toNum(d.totalBase)),
+        status: d.status,
+      })),
+      ...posSales.slice(0, 10).map((s) => ({
+        id: s.id,
+        number: s.receiptNumber,
+        date: s.saleDate.toISOString(),
+        party: s.customer?.name ?? 'Walk-In POS Customer',
+        channel: '263 POS' as const,
+        type: s.saleType === 'REFUND' ? 'POS Refund' : 'POS Sale',
+        method: s.payments.map((p) => p.paymentMethod).join(' + ') || 'CASH',
+        amountBase: round2((s.saleType === 'REFUND' ? -1 : 1) * toNum(s.totalBase)),
+        status: s.status,
+      })),
+    ]
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 8);
+
+    // 12-month revenue, sales count & expenses chart series
     const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const monthlySeries = monthLabels.map((month, idx) => ({
       month,
       monthIndex: idx + 1,
       revenue: 0,
       expenses: 0,
+      salesCount: 0,
     }));
     for (const d of yearSalesDocs) {
       const m = new Date(d.docDate).getMonth();
       const sign = d.docType === 'CREDIT_NOTE' ? -1 : 1;
-      monthlySeries[m].revenue = round2(monthlySeries[m].revenue + sign * toNum(d.subtotalBase));
+      monthlySeries[m].revenue = round2(monthlySeries[m].revenue + sign * toNum(d.totalBase));
+      if (d.docType === 'TAX_INVOICE') monthlySeries[m].salesCount += 1;
     }
     for (const s of yearPosSales) {
       const m = new Date(s.saleDate).getMonth();
       const sign = s.saleType === 'REFUND' ? -1 : 1;
       monthlySeries[m].revenue = round2(monthlySeries[m].revenue + sign * toNum(s.totalBase));
+      if (s.saleType === 'SALE') monthlySeries[m].salesCount += 1;
     }
     for (const e of yearExpenses) {
       const m = new Date(e.journalEntry.entryDate).getMonth();
@@ -277,8 +511,31 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       range: { start: start.toISOString(), end: end.toISOString(), period },
+      canViewFinancials,
+      salesSummary: {
+        salesCount,
+        posCount,
+        invoiceCount,
+        returnsCount,
+        periodGrossSalesIncl,
+        periodReturnsIncl,
+        periodNetSalesIncl,
+        posSalesBase,
+        invoiceSalesBase,
+        avgSaleBase,
+        growthPct,
+        todaySalesTotal,
+        todaySalesCount,
+        openQuotesCount,
+      },
+      paymentBreakdown,
+      recentSales,
       kpis: {
-        totalSales: incomeTotal,
+        totalSales: canViewFinancials ? incomeTotal : periodNetSalesIncl,
+        salesCount,
+        posCount,
+        invoiceCount,
+        grossMarginPct,
         totalPurchases,
         grossProfit,
         netProfit,
