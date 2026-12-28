@@ -484,6 +484,12 @@ export default function PlanPage() {
                 <Mail className="h-3.5 w-3.5 text-sky-400" />{' '}
                 <strong>percivalkufamusarira1@gmail.com</strong>
               </span>
+              <Link
+                href="/terms"
+                className="underline text-emerald-300 hover:text-emerald-200 font-semibold"
+              >
+                Terms &amp; Conditions
+              </Link>
             </div>
           </div>
           <a

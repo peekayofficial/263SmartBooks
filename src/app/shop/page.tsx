@@ -35,6 +35,7 @@ import {
   Mail,
   Copy,
   X,
+  Scale,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useApp, type AppearanceMode } from '@/components/AppContext';
@@ -854,6 +855,24 @@ export default function ShopHubPage() {
               </div>
               <ChevronRight className="h-4 w-4 text-slate-400" />
             </button>
+
+            <Link
+              href="/terms"
+              className="flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60"
+            >
+              <div className="flex items-center gap-3">
+                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                  <Scale className="h-4.5 w-4.5" />
+                </div>
+                <div>
+                  <div className="text-xs sm:text-sm font-bold">Terms and conditions</div>
+                  <div className="text-[11px] text-slate-500">
+                    Usage, billing, offline sync &amp; accounting data policy
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 text-slate-400" />
+            </Link>
           </div>
         </div>
       </div>

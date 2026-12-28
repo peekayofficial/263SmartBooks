@@ -42,6 +42,7 @@ import {
   CalendarDays,
   Store,
   Crown,
+  Scale,
 } from 'lucide-react';
 import { useApp } from './AppContext';
 import { BrandLoadingScreen, BrandLogo } from './BrandLogo';
@@ -322,6 +323,7 @@ export function AppShell({
         { label: '263 POS ↔ Accounts Sync', href: '/integrations', icon: Link2, hidden: !canViewMod('GENERAL_LEDGER') && !canViewMod('POS', false) },
         { label: 'Sync, Years & Devices', href: '/sync', icon: RefreshCw },
         { label: 'Backup & Restore (USB)', href: '/backup-restore', icon: HardDriveDownload, hidden: !canViewMod('COMPANY_MANAGEMENT', perms.canManageSettings) },
+        { label: 'Terms & Conditions', href: '/terms', icon: Scale },
         { label: 'Company & A4 Print Template', href: '/settings', icon: Settings, hidden: !canViewMod('SYSTEM_SETTINGS', perms.canManageSettings) },
       ],
     },

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   KeyRound,
@@ -600,6 +601,13 @@ export default function LoginPage() {
                       <ArrowRight className="h-3.5 w-3.5" />
                     </button>
                   </div>
+                  <div className="pt-2 text-center text-[10px] text-slate-500">
+                    By signing in, you agree to the{' '}
+                    <Link href="/terms" className="text-blue-600 hover:underline font-semibold">
+                      263 Smart Books Terms &amp; Conditions
+                    </Link>
+                    .
+                  </div>
                 </form>
               ) : mode === 'forgot' ? (
                 <form onSubmit={handlePasswordReset} className="p-6 space-y-3 text-xs">
@@ -852,7 +860,11 @@ export default function LoginPage() {
 
                   <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-800">
                     <span className="text-[11px] text-slate-500">
-                      Note: Admins can add extra company staff under Setup → Users.
+                      By registering, you agree to our{' '}
+                      <Link href="/terms" className="text-blue-600 hover:underline font-semibold">
+                        Terms &amp; Conditions
+                      </Link>
+                      . Admins can add staff under Setup → Users.
                     </span>
                     <button
                       type="submit"
