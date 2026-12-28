@@ -249,6 +249,21 @@ export default function SettingsPage() {
       status: string;
       createdAt: string;
     }[];
+    allShops?: {
+      id: string;
+      name: string;
+      tradingName: string | null;
+      ownerName: string;
+      ownerEmail: string | null;
+      planName: string;
+      billingCycle: string;
+      isOnTrial: boolean;
+      trialDaysLeft: number;
+      isSuspended: boolean;
+      productsCount: number;
+      usersCount: number;
+      salesCount: number;
+    }[];
   } | null>(null);
   const [pinEntry, setPinEntry] = useState('');
   const [redeemingPin, setRedeemingPin] = useState(false);
@@ -434,6 +449,31 @@ export default function SettingsPage() {
     } finally {
       setGeneratingPin(false);
     }
+  };
+
+  const handleSettingsControlShop = async (
+    targetCompanyId: string,
+    operation: 'SUSPEND' | 'ACTIVATE' | 'EXTEND_TRIAL_30D' | 'SWITCH_INTO_SHOP'
+  ) => {
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'ADMIN_CONTROL_SHOP', targetCompanyId, operation }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      notify(d.error ?? 'Failed to control shop', 'error');
+      return;
+    }
+    if (operation === 'SWITCH_INTO_SHOP') {
+      await refreshSession();
+      notify(`Switched Admin control into "${d.shopName}".`);
+      await loadPlanState();
+      await loadSettings();
+      return;
+    }
+    notify(`Shop updated (${operation}).`);
+    await loadPlanState();
   };
 
   const handleScanBluetoothPrinter = async () => {
@@ -2365,6 +2405,95 @@ export default function SettingsPage() {
                           </button>
                         </div>
                       ))}
+                  </div>
+                )}
+
+                {(shopPlanState.allShops?.length ?? 0) > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+                    <div className="font-bold text-slate-800 dark:text-slate-100">
+                      Master Control — All Registered Shops ({shopPlanState.allShops?.length})
+                    </div>
+                    <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900">
+                      <table className="w-full text-[11px]">
+                        <thead className="bg-slate-50 dark:bg-slate-800 text-left text-slate-500">
+                          <tr>
+                            <th className="p-2">Shop &amp; Login Email</th>
+                            <th className="p-2">Plan</th>
+                            <th className="p-2">Usage</th>
+                            <th className="p-2 text-right">Control</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {shopPlanState.allShops?.map((sh) => (
+                            <tr key={sh.id}>
+                              <td className="p-2">
+                                <div className="font-bold text-slate-900 dark:text-white">
+                                  {sh.tradingName || sh.name}
+                                </div>
+                                <div className="text-[10px] text-slate-500">
+                                  {sh.ownerName} • {sh.ownerEmail || '—'}
+                                </div>
+                              </td>
+                              <td className="p-2">
+                                <strong>{sh.planName}</strong> ({sh.isOnTrial ? `${sh.trialDaysLeft}d Trial` : sh.billingCycle})
+                                {sh.isSuspended && (
+                                  <span className="ml-1 px-1 py-0.5 rounded bg-rose-100 text-rose-700 text-[9px] font-bold">
+                                    SUSPENDED
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-2 font-mono-num">
+                                {sh.productsCount} items · {sh.usersCount} staff
+                              </td>
+                              <td className="p-2 text-right whitespace-nowrap space-x-1">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSettingsControlShop(sh.id, 'SWITCH_INTO_SHOP')}
+                                  className="px-2 py-0.5 rounded bg-blue-600 text-white font-semibold"
+                                >
+                                  Open Shop
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setAdminPinForm((p) => ({
+                                      ...p,
+                                      issuedForLabel: sh.tradingName || sh.name,
+                                    }))
+                                  }
+                                  className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold"
+                                >
+                                  Issue PIN
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSettingsControlShop(sh.id, 'EXTEND_TRIAL_30D')}
+                                  className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold"
+                                >
+                                  +30d Trial
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleSettingsControlShop(
+                                      sh.id,
+                                      sh.isSuspended ? 'ACTIVATE' : 'SUSPEND'
+                                    )
+                                  }
+                                  className={`px-2 py-0.5 rounded font-semibold ${
+                                    sh.isSuspended
+                                      ? 'bg-emerald-100 text-emerald-700'
+                                      : 'bg-rose-100 text-rose-700'
+                                  }`}
+                                >
+                                  {sh.isSuspended ? 'Activate' : 'Suspend'}
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>

@@ -61,6 +61,30 @@ interface PopRequestItem {
   createdAt: string;
 }
 
+interface PlatformShopItem {
+  id: string;
+  name: string;
+  tradingName: string | null;
+  baseCurrencyCode: string;
+  planCode: string;
+  planName: string;
+  billingCycle: string;
+  isOnTrial: boolean;
+  trialDaysLeft: number;
+  activatedByLicense: boolean;
+  licenseExpiresAt: string | null;
+  isSuspended: boolean;
+  suspendedReason: string | null;
+  shopJoinCode: string | null;
+  ownerName: string;
+  ownerEmail: string | null;
+  lastLoginAt: string | null;
+  productsCount: number;
+  usersCount: number;
+  salesCount: number;
+  createdAt: string;
+}
+
 interface PlanApiResponse {
   company: {
     id: string;
@@ -90,6 +114,7 @@ interface PlanApiResponse {
   };
   licenseKeys: LicenseKeyItem[];
   popRequests: PopRequestItem[];
+  allShops?: PlatformShopItem[];
 }
 
 function formatCodeInput(val: string): string {
@@ -359,6 +384,30 @@ export default function PlanPage() {
       notify('Licence key revoked.');
       await loadPlan();
     }
+  };
+
+  const handleAdminControlShop = async (
+    targetCompanyId: string,
+    operation: 'SUSPEND' | 'ACTIVATE' | 'SET_PLAN' | 'EXTEND_TRIAL_30D' | 'SWITCH_INTO_SHOP'
+  ) => {
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'ADMIN_CONTROL_SHOP', targetCompanyId, operation }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      notify(json.error ?? 'Action failed', 'error');
+      return;
+    }
+    if (operation === 'SWITCH_INTO_SHOP') {
+      await refreshSession();
+      notify(`Switched Platform Admin control into "${json.shopName}".`);
+      await loadPlan();
+      return;
+    }
+    notify(`Shop updated cleanly (${operation}).`);
+    await loadPlan();
   };
 
   const copyText = async (txt: string, msg = 'Copied 24-digit licence code!') => {
@@ -726,6 +775,106 @@ export default function PlanPage() {
                                     title="Revoke unused key"
                                   >
                                     <Trash2 className="h-3 w-3 inline" />
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* Master Control: All Registered Shops on the Platform */}
+                {(data.allShops?.length ?? 0) > 0 && (
+                  <div className="space-y-2">
+                    <div className="font-bold text-slate-900 dark:text-white">
+                      All Registered Shops — Platform Master Control ({data.allShops?.length})
+                    </div>
+                    <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                      <table className="w-full text-[11px]">
+                        <thead className="bg-slate-50 dark:bg-slate-800 text-left text-slate-500">
+                          <tr>
+                            <th className="p-2">Shop &amp; Owner Account</th>
+                            <th className="p-2">Plan / Status</th>
+                            <th className="p-2">Usage</th>
+                            <th className="p-2 text-right">Admin Control</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {data.allShops?.map((sh) => (
+                            <tr key={sh.id} className={sh.id === data.company.id ? 'bg-blue-50/50 dark:bg-blue-950/20' : ''}>
+                              <td className="p-2">
+                                <div className="font-bold text-slate-900 dark:text-white">
+                                  {sh.tradingName || sh.name}{' '}
+                                  {sh.id === data.company.id && (
+                                    <span className="ml-1 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[9px]">
+                                      OPEN
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-slate-500">
+                                  {sh.ownerName} • {sh.ownerEmail || 'No email'}
+                                </div>
+                              </td>
+                              <td className="p-2">
+                                <span className="font-bold">{sh.planName}</span>{' '}
+                                <span className="text-slate-500">
+                                  ({sh.isOnTrial ? `${sh.trialDaysLeft}d Trial` : sh.billingCycle})
+                                </span>
+                                {sh.isSuspended && (
+                                  <span className="ml-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold text-[9px]">
+                                    SUSPENDED
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-2 font-mono-num text-slate-600 dark:text-slate-300">
+                                {sh.productsCount} items · {sh.usersCount} staff · {sh.salesCount} sales
+                              </td>
+                              <td className="p-2 text-right whitespace-nowrap space-x-1">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleAdminControlShop(sh.id, 'SWITCH_INTO_SHOP')}
+                                  className="px-2 py-0.5 rounded bg-blue-600 text-white font-semibold"
+                                >
+                                  Open
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleAdminControlShop(sh.id, 'EXTEND_TRIAL_30D')}
+                                  className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold"
+                                >
+                                  +30d Trial
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setGenForm((p) => ({
+                                      ...p,
+                                      issuedForLabel: sh.tradingName || sh.name,
+                                    }))
+                                  }
+                                  className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold"
+                                >
+                                  Pre-fill PIN
+                                </button>
+                                {sh.id !== data.company.id && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleAdminControlShop(
+                                        sh.id,
+                                        sh.isSuspended ? 'ACTIVATE' : 'SUSPEND'
+                                      )
+                                    }
+                                    className={`px-2 py-0.5 rounded font-semibold ${
+                                      sh.isSuspended
+                                        ? 'bg-emerald-100 text-emerald-700'
+                                        : 'bg-rose-100 text-rose-700'
+                                    }`}
+                                  >
+                                    {sh.isSuspended ? 'Activate' : 'Suspend'}
                                   </button>
                                 )}
                               </td>

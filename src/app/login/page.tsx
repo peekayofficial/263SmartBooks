@@ -60,6 +60,8 @@ export default function LoginPage() {
   const [regStep, setRegStep] = useState<1 | 2 | 3>(1);
   const [useJoinCode, setUseJoinCode] = useState(false);
 
+  const [loginEmail, setLoginEmail] = useState('');
+  const [showEmailLogin, setShowEmailLogin] = useState(false);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showRegPwd, setShowRegPwd] = useState(false);
@@ -98,7 +100,10 @@ export default function LoginPage() {
 
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       try {
-        const offlineUser = await verifyOfflineLogin({ password });
+        const offlineUser = await verifyOfflineLogin({
+          username: showEmailLogin && loginEmail.trim() ? loginEmail.trim() : undefined,
+          password,
+        });
         if (!offlineUser) {
           setError(
             'Offline verification failed. Sign in online at least once on this device to unlock offline access.'
@@ -122,6 +127,7 @@ export default function LoginPage() {
           'x-sb263-device-uid': dev.deviceUid,
         },
         body: JSON.stringify({
+          identifier: showEmailLogin && loginEmail.trim() ? loginEmail.trim() : undefined,
           password,
           deviceUid: dev.deviceUid,
           deviceName: dev.deviceName,
@@ -129,7 +135,10 @@ export default function LoginPage() {
         }),
       });
       if (res.status === 503) {
-        const offlineUser = await verifyOfflineLogin({ password });
+        const offlineUser = await verifyOfflineLogin({
+          username: showEmailLogin && loginEmail.trim() ? loginEmail.trim() : undefined,
+          password,
+        });
         if (offlineUser) {
           await refreshSession();
           notify('Server unreachable — unlocked workspace in Offline Mode.', 'info');
@@ -431,12 +440,37 @@ export default function LoginPage() {
               )}
 
               <div>
-                <label
-                  htmlFor="login-password"
-                  className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  <Lock className="h-3.5 w-3.5 text-blue-600" /> Password
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label
+                    htmlFor="login-password"
+                    className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300"
+                  >
+                    <Lock className="h-3.5 w-3.5 text-blue-600" /> Password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowEmailLogin((v) => !v)}
+                    className="text-[11px] font-bold text-blue-600 hover:underline"
+                  >
+                    {showEmailLogin ? 'Use Password Only' : 'Sign in with Shop Email + Password'}
+                  </button>
+                </div>
+
+                {showEmailLogin && (
+                  <div className="mb-2.5">
+                    <input
+                      id="login-email"
+                      name="email"
+                      type="email"
+                      autoComplete="email"
+                      placeholder="Shop account email (e.g. you@example.com)"
+                      value={loginEmail}
+                      onChange={(e) => setLoginEmail(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                )}
+
                 <div className="relative">
                   <input
                     id="login-password"
@@ -825,7 +859,7 @@ export default function LoginPage() {
                   </div>
 
                   <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-[11px] font-bold">
-                    <CheckCircle2 className="h-3.5 w-3.5" /> 30-day free Premium trial active · 14 days to confirm
+                    <CheckCircle2 className="h-3.5 w-3.5" /> 30-day free Premium trial active · Use this Email + Password to sign in
                   </div>
 
                   <div className="rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 text-left text-xs overflow-hidden">

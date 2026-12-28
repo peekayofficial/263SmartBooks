@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sb263-shell-v10';
+const CACHE_NAME = 'sb263-shell-v11';
 const CORE_SHELL = [
   '/',
   '/login',
@@ -32,6 +32,7 @@ const CORE_SHELL = [
   '/263smartbooks-logo-dark.png',
   '/263smartbooks-mark.png',
   '/printcircuit-logo.png',
+  '/favicon.ico',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/apple-touch-icon.png',
@@ -131,11 +132,27 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Next.js static chunks, images, fonts & icons -> Cache First with background update
+  // Never serve stale /favicon.ico or /manifest.webmanifest -> Network First with Cache Fallback
+  if (url.pathname === '/favicon.ico' || url.pathname === '/manifest.webmanifest') {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Next.js static chunks, images & fonts -> Cache First with background update
   const isImmutableAsset =
     url.pathname.startsWith('/_next/static/') ||
     url.pathname.startsWith('/icons/') ||
-    /\.(?:png|jpg|jpeg|svg|webp|ico|css|js|woff2?)$/i.test(url.pathname);
+    /\.(?:png|jpg|jpeg|svg|webp|css|js|woff2?)$/i.test(url.pathname);
 
   if (isImmutableAsset) {
     event.respondWith(

@@ -261,6 +261,8 @@ model Company {
   planActivatedByLicense Boolean  @default(false)
   planLicenseExpiresAt  DateTime?
   planLicenseCodeUsed   String?
+  isSuspended           Boolean   @default(false)
+  suspendedReason       String?
   defaultReorderLevel   Int       @default(5)
   shopJoinCode          String?   @unique
   moneyPlanJson         Json?

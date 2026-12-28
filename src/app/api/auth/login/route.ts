@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { DevicePlatform } from '@prisma/client';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
-import { getRequestMetadata, setSessionCookie, verifyPassword } from '@/lib/auth';
+import { getRequestMetadata, setSessionCookie, verifyPassword, checkIsPlatformAdmin } from '@/lib/auth';
 import { normalizeSecuritySettings, logSecurityEvent } from '@/lib/security';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
@@ -170,6 +170,19 @@ export async function POST(req: NextRequest) {
 
     if (!membership) {
       return NextResponse.json({ error: 'No company access configured for this user.' }, { status: 403 });
+    }
+
+    const isPlatAdmin = checkIsPlatformAdmin({
+      username: user.username,
+      email: user.email,
+    });
+    if (membership.company.isSuspended && !isPlatAdmin) {
+      return NextResponse.json(
+        {
+          error: `This shop is suspended${membership.company.suspendedReason ? `: ${membership.company.suspendedReason}` : ''}. Contact Admin (0717761048).`,
+        },
+        { status: 403 }
+      );
     }
 
     const sec = normalizeSecuritySettings(membership.company.securitySettingsJson);

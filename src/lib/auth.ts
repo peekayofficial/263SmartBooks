@@ -218,7 +218,8 @@ export async function getAuthContext(): Promise<AuthContext | null> {
   const session = await verifySessionToken(token);
   if (!session) return null;
 
-  const membership = await prisma.companyUser.findUnique({
+  const now = new Date();
+  let membership = await prisma.companyUser.findUnique({
     where: {
       companyId_userId: {
         companyId: session.companyId,
@@ -232,9 +233,54 @@ export async function getAuthContext(): Promise<AuthContext | null> {
     },
   });
 
+  let virtualPlatformUser: Awaited<ReturnType<typeof prisma.user.findUnique>> = null;
+  let virtualTargetCompany: Awaited<ReturnType<typeof prisma.company.findUnique>> = null;
+
+  if (!membership) {
+    virtualPlatformUser = await prisma.user.findUnique({ where: { id: session.userId } });
+    if (
+      virtualPlatformUser &&
+      virtualPlatformUser.isActive &&
+      checkIsPlatformAdmin({
+        username: virtualPlatformUser.username,
+        email: virtualPlatformUser.email,
+      })
+    ) {
+      virtualTargetCompany = await prisma.company.findUnique({
+        where: { id: session.companyId },
+      });
+      if (virtualTargetCompany) {
+        membership = {
+          id: `platform-${virtualTargetCompany.id}`,
+          companyId: virtualTargetCompany.id,
+          userId: virtualPlatformUser.id,
+          role: 'SYSTEM_ADMIN',
+          customRoleId: null,
+          branchAccessMode: 'ALL',
+          allowedBranchIdsJson: null,
+          maxDiscountPct: 100 as unknown as NonNullable<typeof membership>['maxDiscountPct'],
+          permissions: {},
+          moduleMatrixJson: null,
+          isDefault: false,
+          createdAt: now,
+          updatedAt: now,
+          user: virtualPlatformUser,
+          company: virtualTargetCompany,
+          customRole: null,
+        } as NonNullable<typeof membership>;
+      }
+    }
+  }
+
   if (!membership || !membership.user.isActive) return null;
 
-  const now = new Date();
+  const isPlatAdmin = checkIsPlatformAdmin({
+    username: membership.user.username,
+    email: membership.user.email,
+  });
+
+  if (membership.company.isSuspended && !isPlatAdmin) return null;
+
   if (membership.user.lockedUntil && membership.user.lockedUntil > now) return null;
   if (membership.user.suspendedUntil && membership.user.suspendedUntil > now) return null;
 

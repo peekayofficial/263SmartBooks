@@ -36,23 +36,48 @@ export async function GET() {
           where: { companyId: ctx.company.id, isActive: true },
           orderBy: [{ isDefault: 'desc' }, { bankName: 'asc' }],
         }),
-        prisma.companyUser.findMany({
-          where: { userId: ctx.user.id },
-          include: {
-            company: {
-              select: {
-                id: true,
-                name: true,
-                databaseName: true,
-                fiscalYear: true,
-                isCurrentFiscalYear: true,
-                companyGroupKey: true,
-                baseCurrencyCode: true,
+        ctx.isPlatformAdmin
+          ? prisma.company
+              .findMany({
+                select: {
+                  id: true,
+                  name: true,
+                  tradingName: true,
+                  databaseName: true,
+                  fiscalYear: true,
+                  isCurrentFiscalYear: true,
+                  companyGroupKey: true,
+                  baseCurrencyCode: true,
+                  isSuspended: true,
+                },
+                orderBy: [{ isCurrentFiscalYear: 'desc' }, { createdAt: 'desc' }],
+                take: 100,
+              })
+              .then((all) =>
+                all.map((c) => ({
+                  role: 'SYSTEM_ADMIN',
+                  company: c,
+                }))
+              )
+          : prisma.companyUser.findMany({
+              where: { userId: ctx.user.id },
+              include: {
+                company: {
+                  select: {
+                    id: true,
+                    name: true,
+                    tradingName: true,
+                    databaseName: true,
+                    fiscalYear: true,
+                    isCurrentFiscalYear: true,
+                    companyGroupKey: true,
+                    baseCurrencyCode: true,
+                    isSuspended: true,
+                  },
+                },
               },
-            },
-          },
-          orderBy: [{ company: { isCurrentFiscalYear: 'desc' } }, { company: { fiscalYear: 'desc' } }],
-        }),
+              orderBy: [{ company: { isCurrentFiscalYear: 'desc' } }, { company: { fiscalYear: 'desc' } }],
+            }),
       ]);
 
     const branches =
@@ -90,13 +115,14 @@ export async function GET() {
       })),
       companies: companies.map((cu) => ({
         id: cu.company.id,
-        name: cu.company.name,
+        name: cu.company.tradingName || cu.company.name,
         databaseName:
           cu.company.databaseName ||
           `${cu.company.name.replace(/[^a-zA-Z0-9]/g, '')}${cu.company.fiscalYear}`,
         fiscalYear: cu.company.fiscalYear,
         isCurrentFiscalYear: cu.company.isCurrentFiscalYear,
         baseCurrencyCode: cu.company.baseCurrencyCode,
+        isSuspended: cu.company.isSuspended,
         role: cu.role,
       })),
     });
@@ -113,7 +139,10 @@ export async function POST(req: NextRequest) {
     const membership = await prisma.companyUser.findUnique({
       where: { companyId_userId: { companyId, userId: ctx.user.id } },
     });
-    if (!membership) {
+    const targetExists = ctx.isPlatformAdmin
+      ? await prisma.company.findUnique({ where: { id: companyId }, select: { id: true } })
+      : null;
+    if (!membership && !targetExists) {
       await prisma.systemErrorLog.create({
         data: {
           companyId: ctx.company.id,

@@ -126,7 +126,7 @@ export async function GET() {
       currentCompanyPlanCode = 'FREE';
     }
 
-    const [licenseKeys, popRequests] = await Promise.all([
+    const [licenseKeys, popRequests, platformShops] = await Promise.all([
       ctx.isPlatformAdmin
         ? prisma.planLicenseKey.findMany({
             orderBy: { createdAt: 'desc' },
@@ -138,6 +138,37 @@ export async function GET() {
         orderBy: { createdAt: 'desc' },
         take: 40,
       }),
+      ctx.isPlatformAdmin
+        ? prisma.company.findMany({
+            include: {
+              _count: {
+                select: {
+                  products: { where: { isActive: true } },
+                  companyUsers: true,
+                  salesDocuments: true,
+                  posSales: true,
+                },
+              },
+              companyUsers: {
+                include: {
+                  user: {
+                    select: {
+                      id: true,
+                      name: true,
+                      email: true,
+                      username: true,
+                      lastLoginAt: true,
+                    },
+                  },
+                },
+                orderBy: { createdAt: 'asc' },
+                take: 3,
+              },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 100,
+          })
+        : Promise.resolve([]),
     ]);
 
     return NextResponse.json({
@@ -171,6 +202,34 @@ export async function GET() {
         ...r,
         amountUsd: Number(r.amountUsd),
       })),
+      allShops: platformShops.map((sh) => {
+        const eff = resolveEffectivePlanState(sh);
+        const ownerMembership =
+          sh.companyUsers.find((cu) => cu.role === 'BUSINESS_OWNER') ?? sh.companyUsers[0];
+        return {
+          id: sh.id,
+          name: sh.name,
+          tradingName: sh.tradingName,
+          baseCurrencyCode: sh.baseCurrencyCode,
+          planCode: eff.plan.code,
+          planName: eff.plan.name,
+          billingCycle: eff.billingCycle,
+          isOnTrial: eff.isOnTrial,
+          trialDaysLeft: eff.trialDaysLeft,
+          activatedByLicense: eff.activatedByLicense,
+          licenseExpiresAt: eff.licenseExpiresAt,
+          isSuspended: sh.isSuspended,
+          suspendedReason: sh.suspendedReason,
+          shopJoinCode: sh.shopJoinCode,
+          ownerName: ownerMembership?.user.name ?? sh.name,
+          ownerEmail: ownerMembership?.user.email ?? sh.email,
+          lastLoginAt: ownerMembership?.user.lastLoginAt?.toISOString() ?? null,
+          productsCount: sh._count.products,
+          usersCount: sh._count.companyUsers,
+          salesCount: sh._count.salesDocuments + sh._count.posSales,
+          createdAt: sh.createdAt.toISOString(),
+        };
+      }),
     });
   } catch (err) {
     return handleApiError(err);
@@ -194,6 +253,14 @@ const shopActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('REVOKE_LICENSE_KEY'),
     licenseKeyId: z.string().min(4),
+  }),
+  z.object({
+    action: z.literal('ADMIN_CONTROL_SHOP'),
+    targetCompanyId: z.string().min(4),
+    operation: z.enum(['SUSPEND', 'ACTIVATE', 'SET_PLAN', 'EXTEND_TRIAL_30D', 'SWITCH_INTO_SHOP']),
+    planCode: z.enum(['FREE', 'BASIC', 'BUSINESS', 'PREMIUM']).optional(),
+    billingCycle: z.enum(['MONTHLY', 'YEARLY']).optional(),
+    reason: z.string().max(200).optional().nullable(),
   }),
   z.object({
     action: z.literal('REDEEM_LICENSE_KEY'),
@@ -540,6 +607,109 @@ export async function POST(req: NextRequest) {
         },
         { status: 201 }
       );
+    }
+
+    if (body.action === 'ADMIN_CONTROL_SHOP') {
+      const ctx = await getAuthContext();
+      if (!ctx) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+      if (!ctx.isPlatformAdmin) {
+        return NextResponse.json(
+          { error: 'Only the Platform Administrator can control other shops.' },
+          { status: 403 }
+        );
+      }
+
+      const target = await prisma.company.findUnique({ where: { id: body.targetCompanyId } });
+      if (!target) {
+        return NextResponse.json({ error: 'Target shop not found.' }, { status: 404 });
+      }
+
+      if (body.operation === 'SWITCH_INTO_SHOP') {
+        await setSessionCookie(
+          {
+            userId: ctx.user.id,
+            companyId: target.id,
+            email: ctx.user.email,
+            name: ctx.user.name,
+            username: ctx.user.username,
+          },
+          { createSessionRecord: true }
+        );
+        return NextResponse.json({
+          ok: true,
+          switchedToCompanyId: target.id,
+          shopName: target.tradingName || target.name,
+        });
+      }
+
+      if (body.operation === 'SUSPEND' && target.id === ctx.company.id) {
+        return NextResponse.json(
+          { error: 'Switch to another shop before suspending the active workspace.' },
+          { status: 400 }
+        );
+      }
+
+      let updatedShop;
+      if (body.operation === 'SUSPEND') {
+        updatedShop = await prisma.company.update({
+          where: { id: target.id },
+          data: {
+            isSuspended: true,
+            suspendedReason: body.reason?.trim() || 'Suspended by Platform Administrator',
+          },
+        });
+      } else if (body.operation === 'ACTIVATE') {
+        updatedShop = await prisma.company.update({
+          where: { id: target.id },
+          data: { isSuspended: false, suspendedReason: null },
+        });
+      } else if (body.operation === 'EXTEND_TRIAL_30D') {
+        updatedShop = await prisma.company.update({
+          where: { id: target.id },
+          data: {
+            planCode: 'PREMIUM',
+            planBillingCycle: 'MONTHLY',
+            planActivatedByLicense: false,
+            planTrialEndsAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+          },
+        });
+      } else {
+        // SET_PLAN
+        const nextCode = body.planCode ?? 'PREMIUM';
+        const nextCycle = body.billingCycle ?? 'MONTHLY';
+        const durationDays = nextCycle === 'YEARLY' ? 365 : 30;
+        updatedShop = await prisma.company.update({
+          where: { id: target.id },
+          data: {
+            planCode: nextCode,
+            planBillingCycle: nextCycle,
+            planActivatedByLicense: nextCode !== 'FREE',
+            planTrialEndsAt: null,
+            planLicenseExpiresAt:
+              nextCode === 'FREE' ? null : new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000),
+          },
+        });
+      }
+
+      await recordAudit({
+        companyId: target.id,
+        userId: ctx.user.id,
+        username: ctx.user.username,
+        userName: ctx.user.name,
+        sessionId: ctx.sessionId,
+        ipAddress: ctx.ipAddress,
+        module: 'COMPANY_MANAGEMENT',
+        action: `PLATFORM_ADMIN_${body.operation}`,
+        entityType: 'Company',
+        entityId: target.id,
+        reference: target.tradingName || target.name,
+        details: {
+          planCode: updatedShop.planCode,
+          isSuspended: updatedShop.isSuspended,
+        },
+      });
+
+      return NextResponse.json({ ok: true, shop: updatedShop });
     }
 
     if (body.action === 'GENERATE_LICENSE_KEY' || body.action === 'REVOKE_LICENSE_KEY') {

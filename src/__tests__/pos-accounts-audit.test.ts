@@ -1817,11 +1817,13 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       expect(verifyBody.isOnTrial).toBe(false);
       expect(verifyBody.company.defaultReorderLevel).toBe(7);
 
-      // 9. Quick simplified onboarding (email + password + business name only, auto-deriving username/fullName)
+      // 9. Quick simplified onboarding (email + password + business name only) & email/password login
+      const quickEmail = `quick_${suffix}@gmail.com`;
+      const quickPwd = 'Quick@Password2026!';
       const quickRegRes = await registerPost(
         makeReq('/api/auth/register', 'POST', {
-          email: `quick_${suffix}@gmail.com`,
-          password: 'Quick@Password2026!',
+          email: quickEmail,
+          password: quickPwd,
           companyName: `Audit Corp Quick ${suffix}`,
           baseCurrencyCode: 'USD',
         })
@@ -1830,6 +1832,61 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       const quickRegBody = await quickRegRes.json();
       createdCompanyIds.push(quickRegBody.companyId);
       createdUserIds.push(quickRegBody.user.id);
+
+      // Platform Admin controls all shops: sees quickReg shop in allShops, can switch into it, suspend & reactivate it
+      await loginAs('admin', tempAdminPass);
+      const adminShopView = await shopGet();
+      expect(adminShopView.status).toBe(200);
+      const adminShopBody = await adminShopView.json();
+      expect(adminShopBody.allShops.some((s: { id: string }) => s.id === quickRegBody.companyId)).toBe(true);
+
+      const switchRes = await shopPost(
+        makeReq('/api/shop', 'POST', {
+          action: 'ADMIN_CONTROL_SHOP',
+          targetCompanyId: quickRegBody.companyId,
+          operation: 'SWITCH_INTO_SHOP',
+        })
+      );
+      expect(switchRes.status).toBe(200);
+
+      const suspendRes = await shopPost(
+        makeReq('/api/shop', 'POST', {
+          action: 'ADMIN_CONTROL_SHOP',
+          targetCompanyId: companyId,
+          operation: 'SUSPEND',
+          reason: 'Verification check',
+        })
+      );
+      expect(suspendRes.status).toBe(200);
+
+      const blockedSuspLogin = await loginAs(ownerUsername, ownerPassword, companyId);
+      expect(blockedSuspLogin.status).toBe(403);
+
+      const reactivateRes = await shopPost(
+        makeReq('/api/shop', 'POST', {
+          action: 'ADMIN_CONTROL_SHOP',
+          targetCompanyId: companyId,
+          operation: 'ACTIVATE',
+        })
+      );
+      expect(reactivateRes.status).toBe(200);
+
+      // Confirm new shop logs in with its created email + password cleanly
+      const quickLogin = await loginAs(quickEmail, quickPwd);
+      expect(quickLogin.status).toBe(200);
+      expect(quickLogin.data.companyId).toBe(quickRegBody.companyId);
+
+      // Verify desktop installer embeds .ico shortcut launcher under cmd.exe limit
+      const { GET: desktopInstallGet } = await import('@/app/api/install/desktop/route');
+      const instRes = await desktopInstallGet(makeReq('/api/install/desktop?os=windows', 'GET'));
+      expect(instRes.status).toBe(200);
+      expect(instRes.headers.get('content-disposition')).toContain('Install-263smartbooks.cmd');
+      const instText = await instRes.text();
+      expect(instText).toContain('263smartbooks Desktop App');
+      expect(instText).toContain('-EncodedCommand');
+      expect(instText).toContain('::SB_ICO_START');
+      const psLine = instText.split(/\r?\n/).find((l) => l.includes('-EncodedCommand')) || '';
+      expect(psLine.length).toBeLessThan(7000);
 
       // Clean up generated license key
       await prisma.planLicenseKey.deleteMany({ where: { id: genBody.licenseKey.id } }).catch(() => {});

@@ -247,10 +247,11 @@ export function PwaInstallControl({
 
             <div className="p-4 space-y-3">
               {downloadStarted && (
-                <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200">
-                  <strong>Download started:</strong> Open the downloaded{' '}
-                  <code className="font-mono-num font-bold">Install-263smartbooks</code> file to create
-                  your Desktop app shortcut and launch 263smartbooks in its own app window.
+                <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-300 dark:border-blue-800 text-blue-900 dark:text-blue-100">
+                  <strong>Download started:</strong> Double-click{' '}
+                  <code className="font-mono-num font-bold">Install-263smartbooks</code> in your
+                  Downloads bar to add the <strong>263smartbooks</strong> app shortcut with the{' '}
+                  <strong>263 logo</strong> onto your Desktop &amp; Start Menu and open it in app mode.
                 </div>
               )}
 
