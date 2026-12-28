@@ -47,6 +47,10 @@ export interface AuthContext {
     id: string;
     name: string;
     slug: string;
+    companyGroupKey: string | null;
+    databaseName: string | null;
+    fiscalYear: number;
+    isCurrentFiscalYear: boolean;
     tradingName: string | null;
     baseCurrencyCode: string;
     allowNegativeStock: boolean;
@@ -65,7 +69,9 @@ export interface AuthContext {
     fiscalYearStartMonth: number;
     invoiceTemplateJson: unknown;
     securitySettingsJson: unknown;
+    backupScheduleJson: unknown;
   };
+  deviceUid?: string | null;
   role: UserRole;
   customRoleId: string | null;
   permissions: PermissionSet;
@@ -117,9 +123,10 @@ export async function getRequestMetadata() {
     const ipAddress = fwd ? fwd.split(',')[0]?.trim() || null : hdrs.get('x-real-ip') || null;
     const userAgent = hdrs.get('user-agent') || null;
     const proto = hdrs.get('x-forwarded-proto') ?? '';
-    return { ipAddress, userAgent, proto };
+    const deviceUid = hdrs.get('x-sb263-device-uid') || null;
+    return { ipAddress, userAgent, proto, deviceUid };
   } catch {
-    return { ipAddress: null, userAgent: null, proto: '' };
+    return { ipAddress: null, userAgent: null, proto: '', deviceUid: null };
   }
 }
 
@@ -247,11 +254,40 @@ export async function getAuthContext(): Promise<AuthContext | null> {
   const allowedBranchIds = Array.isArray(membership.allowedBranchIdsJson)
     ? (membership.allowedBranchIdsJson as string[])
     : [];
-  const { ipAddress } = await getRequestMetadata();
+  const { ipAddress, deviceUid: headerDeviceUid } = await getRequestMetadata();
+  const cookieDeviceUid = store.get('sb263_device_uid')?.value ?? null;
+  const deviceUid = headerDeviceUid || cookieDeviceUid;
+
+  // Enforce registered device revocation / role restrictions when device header/cookie is present
+  if (deviceUid) {
+    const regDev = await prisma.registeredDevice.findUnique({
+      where: { companyId_deviceUid: { companyId: membership.company.id, deviceUid } },
+    });
+    if (regDev) {
+      if (regDev.status === 'REVOKED') {
+        return null;
+      }
+      if (regDev.assignedUserId && regDev.assignedUserId !== membership.user.id) {
+        return null;
+      }
+      const allowedRoles = Array.isArray(regDev.allowedRolesJson)
+        ? (regDev.allowedRolesJson as string[])
+        : null;
+      if (
+        allowedRoles &&
+        allowedRoles.length > 0 &&
+        membership.role !== 'SYSTEM_ADMIN' &&
+        !allowedRoles.includes(membership.role)
+      ) {
+        return null;
+      }
+    }
+  }
 
   return {
     sessionId: activeSessionId,
     ipAddress,
+    deviceUid,
     user: {
       id: membership.user.id,
       username: membership.user.username,
@@ -264,6 +300,12 @@ export async function getAuthContext(): Promise<AuthContext | null> {
       id: membership.company.id,
       name: membership.company.name,
       slug: membership.company.slug,
+      companyGroupKey: membership.company.companyGroupKey ?? membership.company.id,
+      databaseName:
+        membership.company.databaseName ||
+        `${membership.company.name.replace(/[^a-zA-Z0-9]/g, '')}${membership.company.fiscalYear}`,
+      fiscalYear: membership.company.fiscalYear,
+      isCurrentFiscalYear: membership.company.isCurrentFiscalYear,
       tradingName: membership.company.tradingName,
       baseCurrencyCode: membership.company.baseCurrencyCode,
       allowNegativeStock: membership.company.allowNegativeStock,
@@ -282,6 +324,7 @@ export async function getAuthContext(): Promise<AuthContext | null> {
       fiscalYearStartMonth: membership.company.fiscalYearStartMonth,
       invoiceTemplateJson: membership.company.invoiceTemplateJson,
       securitySettingsJson: membership.company.securitySettingsJson,
+      backupScheduleJson: membership.company.backupScheduleJson,
     },
     role: membership.role,
     customRoleId: membership.customRoleId ?? null,

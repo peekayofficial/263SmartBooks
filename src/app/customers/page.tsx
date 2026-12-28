@@ -7,6 +7,7 @@ import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 import { exportTableToPdf } from '@/lib/export-utils';
+import { getOfflineSnapshotData, offlineSubmit } from '@/lib/offline/sync-client';
 
 interface Customer {
   id: string;
@@ -73,45 +74,65 @@ export default function CustomersPage() {
   const loadCustomers = useCallback(async () => {
     setQueryLoading(true);
     try {
-      const res = await fetch('/api/sales/customers', { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        const all = (data.customers ?? []) as Customer[];
-        const q = search.trim().toLowerCase();
-        setCustomers(
-          q
-            ? all.filter(
-                (c) =>
-                  c.code.toLowerCase().includes(q) ||
-                  c.name.toLowerCase().includes(q) ||
-                  (c.email ?? '').toLowerCase().includes(q) ||
-                  (c.phone ?? '').toLowerCase().includes(q)
-              )
-            : all
-        );
-        setHasQueried(true);
+      let all: Customer[] = [];
+      let loaded = false;
+      try {
+        const res = await fetch('/api/sales/customers', { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          all = (data.customers ?? []) as Customer[];
+          loaded = true;
+        }
+      } catch {
+        // Offline snapshot fallback
       }
+      if (!loaded && session?.company.id) {
+        const snap = await getOfflineSnapshotData(session.company.id).catch(() => null);
+        all = (snap?.customers ?? []) as Customer[];
+      }
+      const q = search.trim().toLowerCase();
+      setCustomers(
+        q
+          ? all.filter(
+              (c) =>
+                c.code.toLowerCase().includes(q) ||
+                c.name.toLowerCase().includes(q) ||
+                (c.email ?? '').toLowerCase().includes(q) ||
+                (c.phone ?? '').toLowerCase().includes(q)
+            )
+          : all
+      );
+      setHasQueried(true);
     } finally {
       setQueryLoading(false);
     }
-  }, [search]);
+  }, [search, session?.company.id]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch('/api/sales/customers', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(form),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      notify(data.error ?? 'Failed to add customer', 'error');
-      return;
+    try {
+      const outcome = await offlineSubmit<{ customer: Customer }>({
+        companyId: session?.company.id ?? '',
+        entityType: 'CUSTOMER',
+        summary: `Customer ${form.code.toUpperCase()} (${form.name})`,
+        provisionalNumber: form.code.toUpperCase(),
+        payload: form as unknown as Record<string, unknown>,
+        onlineEndpoint: '/api/sales/customers',
+      });
+      if (outcome.mode === 'OFFLINE_QUEUED') {
+        notify(`Offline: Customer ${form.code.toUpperCase()} saved locally & queued for sync.`, 'info');
+        setShowForm(false);
+        setForm({ ...form, code: '', name: '', email: '', phone: '' });
+        await loadCustomers();
+        return;
+      }
+      notify(`Customer ${outcome.data.customer.code} created.`);
+      setShowForm(false);
+      setForm({ ...form, code: '', name: '', email: '', phone: '' });
+      await loadCustomers();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to add customer', 'error');
     }
-    notify(`Customer ${data.customer.code} created.`);
-    setShowForm(false);
-    setForm({ ...form, code: '', name: '', email: '', phone: '' });
-    await loadCustomers();
   };
 
   const viewStatement = async (id: string) => {

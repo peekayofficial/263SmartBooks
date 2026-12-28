@@ -6,6 +6,7 @@ import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 import { exportToCsv, exportToExcel, exportTableToPdf } from '@/lib/export-utils';
+import { computeOfflineSalesReport } from '@/lib/offline/offline-reports';
 
 const SALES_REPORTS = [
   { id: 'journal', label: '1. Sales Journal' },
@@ -66,12 +67,23 @@ export default function SalesReportsPage() {
         qs.set('compareTo', compareTo);
       }
       const endpoint = isOps ? '/api/reports/operations' : '/api/reports/sales';
-      const res = await fetch(`${endpoint}?${qs.toString()}`, { cache: 'no-store' });
-      if (res.ok) setData(await res.json());
+      try {
+        const res = await fetch(`${endpoint}?${qs.toString()}`, { cache: 'no-store' });
+        if (res.ok) {
+          setData(await res.json());
+          return;
+        }
+      } catch {
+        // Offline snapshot report fallback below
+      }
+      if (session?.company.id) {
+        const offlineData = await computeOfflineSalesReport(session.company.id, report, from, to, q);
+        if (offlineData) setData(offlineData);
+      }
     } finally {
       setQuerying(false);
     }
-  }, [report, from, to, q, branchId, enableCompare, compareFrom, compareTo]);
+  }, [report, from, to, q, branchId, enableCompare, compareFrom, compareTo, session?.company.id]);
 
   const baseCurr = session?.company.baseCurrencyCode ?? 'USD';
   const activeLabel = SALES_REPORTS.find((r) => r.id === report)?.label ?? 'Sales Report';

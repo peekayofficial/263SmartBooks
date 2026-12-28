@@ -65,10 +65,17 @@ export async function POST(req: NextRequest) {
     const baseCurr = body.baseCurrencyCode;
 
     const result = await prisma.$transaction(async (tx) => {
+      const currentYr = new Date().getFullYear();
+      const dbClean = body.companyName.trim().replace(/[^a-zA-Z0-9]/g, '') || 'Company';
+      const groupKey = `${dbClean.toLowerCase()}-${Math.random().toString(36).slice(2, 7)}`;
       const company = await tx.company.create({
         data: {
           name: body.companyName.trim(),
           slug: slugifyCompany(body.companyName),
+          companyGroupKey: groupKey,
+          databaseName: `${dbClean}${currentYr}`,
+          fiscalYear: currentYr,
+          isCurrentFiscalYear: true,
           tradingName: body.tradingName?.trim() || body.companyName.trim(),
           phone: body.companyPhone?.trim() || null,
           city: body.companyCity?.trim() || 'Harare',

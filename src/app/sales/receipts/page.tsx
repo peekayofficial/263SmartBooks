@@ -5,6 +5,7 @@ import { Plus, Receipt } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
+import { getOfflineSnapshotData, offlineSubmit } from '@/lib/offline/sync-client';
 
 interface PaymentRow {
   id: string;
@@ -50,16 +51,32 @@ export default function CustomerReceiptsPage() {
   const [allocations, setAllocations] = useState<Record<string, number>>({});
 
   const loadData = useCallback(async () => {
-    const [pRes, cRes] = await Promise.all([
-      fetch('/api/sales/receipts', { cache: 'no-store' }),
-      fetch('/api/sales/customers', { cache: 'no-store' }),
-    ]);
-    if (pRes.ok) setPayments((await pRes.json()).payments ?? []);
-    if (cRes.ok) {
-      const cData = await cRes.json();
-      setCustomers(cData.customers ?? []);
+    try {
+      const [pRes, cRes] = await Promise.all([
+        fetch('/api/sales/receipts', { cache: 'no-store' }),
+        fetch('/api/sales/customers', { cache: 'no-store' }),
+      ]);
+      if (pRes.ok && cRes.ok) {
+        setPayments((await pRes.json()).payments ?? []);
+        const cData = await cRes.json();
+        setCustomers(cData.customers ?? []);
+        return;
+      }
+    } catch {
+      // fallback to IndexedDB snapshot
     }
-  }, []);
+    if (session?.company.id) {
+      const snap = await getOfflineSnapshotData(session.company.id).catch(() => null);
+      if (snap) {
+        if (Array.isArray(snap.customerPayments)) setPayments(snap.customerPayments as PaymentRow[]);
+        if (Array.isArray(snap.customers)) {
+          setCustomers(
+            snap.customers as { id: string; code: string; name: string; currentBalanceBase: number }[]
+          );
+        }
+      }
+    }
+  }, [session]);
 
   useEffect(() => {
     let active = true;
@@ -100,30 +117,42 @@ export default function CustomerReceiptsPage() {
       .filter(([, amt]) => amt > 0)
       .map(([salesDocumentId, amt]) => ({ salesDocumentId, amountForeign: amt }));
 
-    const res = await fetch('/api/sales/receipts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        customerId,
-        paymentDate,
-        paymentMethod,
-        bankAccountId: bankAccountId || null,
-        currencyCode,
-        amountForeign: Number(amountForeign),
-        reference: reference || null,
-        allocations: allocList,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      notify(data.error ?? 'Failed to post receipt', 'error');
-      return;
+    try {
+      const outcome = await offlineSubmit<{ payment: PaymentRow }>({
+        companyId: session?.company.id ?? '',
+        entityType: 'RECEIPT',
+        summary: `Customer Receipt ${currencyCode} ${Number(amountForeign).toFixed(2)}`,
+        payload: {
+          customerId,
+          paymentDate,
+          paymentMethod,
+          bankAccountId: bankAccountId || null,
+          currencyCode,
+          amountForeign: Number(amountForeign),
+          reference: reference || null,
+          allocations: allocList,
+        },
+        onlineEndpoint: '/api/sales/receipts',
+      });
+      if (outcome.mode === 'OFFLINE_QUEUED') {
+        notify(
+          `Offline Mode: Receipt ${outcome.queueItem.provisionalNumber} saved locally & queued for sync.`,
+          'info'
+        );
+        setShowForm(false);
+        setAmountForeign('');
+        setReference('');
+        await loadData();
+        return;
+      }
+      notify(`Receipt ${outcome.data.payment.receiptNumber} posted to ledger.`);
+      setShowForm(false);
+      setAmountForeign('');
+      setReference('');
+      await loadData();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to post receipt', 'error');
     }
-    notify(`Receipt ${data.payment.receiptNumber} posted to ledger.`);
-    setShowForm(false);
-    setAmountForeign('');
-    setReference('');
-    await loadData();
   };
 
   return (

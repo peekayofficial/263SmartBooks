@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { DevicePlatform } from '@prisma/client';
+import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import { getRequestMetadata, setSessionCookie, verifyPassword } from '@/lib/auth';
 import { normalizeSecuritySettings, logSecurityEvent } from '@/lib/security';
@@ -12,6 +14,9 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Password is required.'),
   companyId: z.string().optional(),
   companyName: z.string().optional(),
+  deviceUid: z.string().optional(),
+  deviceName: z.string().optional(),
+  platform: z.nativeEnum(DevicePlatform).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -91,15 +96,27 @@ export async function POST(req: NextRequest) {
     }
 
     const normalizedComp = body.companyName?.trim().toLowerCase();
+    // Sort user memberships preferring CURRENT FINANCIAL YEAR when multiple FY databases exist
+    const sortedMemberships = [...user.companyUsers].sort((a, b) => {
+      if (a.company.isCurrentFiscalYear !== b.company.isCurrentFiscalYear) {
+        return a.company.isCurrentFiscalYear ? -1 : 1;
+      }
+      if (a.company.fiscalYear !== b.company.fiscalYear) {
+        return b.company.fiscalYear - a.company.fiscalYear;
+      }
+      return a.isDefault === b.isDefault ? 0 : a.isDefault ? -1 : 1;
+    });
+
     const membership = body.companyId
-      ? user.companyUsers.find((cu) => cu.companyId === body.companyId)
+      ? sortedMemberships.find((cu) => cu.companyId === body.companyId)
       : normalizedComp
-        ? user.companyUsers.find(
+        ? sortedMemberships.find(
             (cu) =>
               cu.company.name.toLowerCase().includes(normalizedComp) ||
-              (cu.company.tradingName ?? '').toLowerCase().includes(normalizedComp)
-          ) ?? user.companyUsers[0]
-        : user.companyUsers[0];
+              (cu.company.tradingName ?? '').toLowerCase().includes(normalizedComp) ||
+              (cu.company.databaseName ?? '').toLowerCase().includes(normalizedComp)
+          ) ?? sortedMemberships[0]
+        : sortedMemberships[0];
 
     if (!user.isActive) {
       if (membership) {
@@ -213,6 +230,79 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    const { ipAddress: reqIp, userAgent: reqUa, deviceUid: headerDeviceUid, proto } = await getRequestMetadata();
+    const effectiveDeviceUid = body.deviceUid || headerDeviceUid || null;
+
+    if (effectiveDeviceUid) {
+      const existingDev = await prisma.registeredDevice.findUnique({
+        where: { companyId_deviceUid: { companyId: membership.companyId, deviceUid: effectiveDeviceUid } },
+      });
+      if (existingDev?.status === 'REVOKED') {
+        await logSecurityEvent({
+          companyId: membership.companyId,
+          userId: user.id,
+          route: '/api/auth/login',
+          message: `Blocked login from revoked device ${existingDev.deviceName} (${effectiveDeviceUid})`,
+          ipAddress: reqIp,
+        });
+        return NextResponse.json(
+          { error: 'This device has been revoked by your company administrator.' },
+          { status: 403 }
+        );
+      }
+      if (existingDev?.assignedUserId && existingDev.assignedUserId !== user.id) {
+        return NextResponse.json(
+          { error: 'This device is restricted to a different operator.' },
+          { status: 403 }
+        );
+      }
+      const allowedRoles = Array.isArray(existingDev?.allowedRolesJson)
+        ? (existingDev.allowedRolesJson as string[])
+        : null;
+      if (
+        allowedRoles &&
+        allowedRoles.length > 0 &&
+        membership.role !== 'SYSTEM_ADMIN' &&
+        !allowedRoles.includes(membership.role)
+      ) {
+        return NextResponse.json(
+          { error: `Role ${membership.role} is not permitted on this device.` },
+          { status: 403 }
+        );
+      }
+
+      await prisma.registeredDevice.upsert({
+        where: { companyId_deviceUid: { companyId: membership.companyId, deviceUid: effectiveDeviceUid } },
+        update: {
+          deviceName: body.deviceName || existingDev?.deviceName || '263 Client Device',
+          platform: body.platform ?? existingDev?.platform ?? 'WEB',
+          userAgent: reqUa,
+          lastIpAddress: reqIp,
+          lastSyncAt: now,
+          lastSyncStatus: 'AUTHENTICATED',
+        },
+        create: {
+          companyId: membership.companyId,
+          deviceUid: effectiveDeviceUid,
+          deviceName: body.deviceName || '263 Client Device',
+          platform: body.platform ?? 'WEB',
+          userAgent: reqUa,
+          lastIpAddress: reqIp,
+          lastSyncAt: now,
+          lastSyncStatus: 'AUTHENTICATED',
+        },
+      });
+
+      const store = await cookies();
+      store.set('sb263_device_uid', effectiveDeviceUid, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: proto === 'https' || process.env.NODE_ENV === 'production',
+        path: '/',
+        maxAge: 60 * 60 * 24 * 365,
+      });
+    }
+
     const sessionId = await setSessionCookie(
       {
         userId: user.id,
@@ -256,12 +346,26 @@ export async function POST(req: NextRequest) {
       company: {
         id: membership.company.id,
         name: membership.company.name,
+        databaseName:
+          membership.company.databaseName ||
+          `${membership.company.name.replace(/[^a-zA-Z0-9]/g, '')}${membership.company.fiscalYear}`,
+        fiscalYear: membership.company.fiscalYear,
+        isCurrentFiscalYear: membership.company.isCurrentFiscalYear,
         tradingName: membership.company.tradingName,
         city: membership.company.city,
         country: membership.company.country,
         phone: membership.company.phone,
         baseCurrencyCode: membership.company.baseCurrencyCode,
       },
+      fiscalYears: sortedMemberships.map((cu) => ({
+        companyId: cu.company.id,
+        name: cu.company.name,
+        databaseName:
+          cu.company.databaseName ||
+          `${cu.company.name.replace(/[^a-zA-Z0-9]/g, '')}${cu.company.fiscalYear}`,
+        fiscalYear: cu.company.fiscalYear,
+        isCurrentFiscalYear: cu.company.isCurrentFiscalYear,
+      })),
       role: membership.role,
     });
   } catch (err) {

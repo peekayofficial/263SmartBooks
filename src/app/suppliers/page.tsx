@@ -6,6 +6,7 @@ import { AppShell } from '@/components/AppShell';
 import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
+import { getOfflineSnapshotData, offlineSubmit } from '@/lib/offline/sync-client';
 
 interface Supplier {
   id: string;
@@ -37,24 +38,37 @@ export default function SuppliersPage() {
   const loadData = useCallback(async () => {
     setQueryLoading(true);
     try {
-      const [sRes, pRes] = await Promise.all([
-        fetch('/api/purchasing/suppliers', { cache: 'no-store' }),
-        fetch('/api/purchasing/payments', { cache: 'no-store' }),
-      ]);
-      if (sRes.ok) {
-        const all = ((await sRes.json()).suppliers ?? []) as Supplier[];
-        setSupplierOptions(all.map((s) => ({ id: s.id, code: s.code, name: s.name })));
-        const q = search.trim().toLowerCase();
-        setSuppliers(
-          q ? all.filter((s) => s.code.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)) : all
-        );
+      let allSups: Supplier[] = [];
+      let allPays: typeof payments = [];
+      let fetched = false;
+      try {
+        const [sRes, pRes] = await Promise.all([
+          fetch('/api/purchasing/suppliers', { cache: 'no-store' }),
+          fetch('/api/purchasing/payments', { cache: 'no-store' }),
+        ]);
+        if (sRes.ok) {
+          allSups = ((await sRes.json()).suppliers ?? []) as Supplier[];
+          fetched = true;
+        }
+        if (pRes.ok) allPays = (await pRes.json()).payments ?? [];
+      } catch {
+        // Offline snapshot fallback below
       }
-      if (pRes.ok) setPayments((await pRes.json()).payments ?? []);
+      if (!fetched && session?.company.id) {
+        const snap = await getOfflineSnapshotData(session.company.id).catch(() => null);
+        allSups = (snap?.suppliers ?? []) as Supplier[];
+      }
+      setSupplierOptions(allSups.map((s) => ({ id: s.id, code: s.code, name: s.name })));
+      const q = search.trim().toLowerCase();
+      setSuppliers(
+        q ? allSups.filter((s) => s.code.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)) : allSups
+      );
+      setPayments(allPays);
       setHasQueried(true);
     } finally {
       setQueryLoading(false);
     }
-  }, [search]);
+  }, [search, session?.company.id]);
 
   const loadSupplierDropdown = useCallback(async () => {
     if (supplierOptions.length > 0) return;
@@ -81,15 +95,26 @@ export default function SuppliersPage() {
 
   const handleAddSupplier = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch('/api/purchasing/suppliers', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(supForm),
-    });
-    if (res.ok) {
+    try {
+      const outcome = await offlineSubmit({
+        companyId: session?.company.id ?? '',
+        entityType: 'SUPPLIER',
+        summary: `Supplier ${supForm.code.toUpperCase()} (${supForm.name})`,
+        provisionalNumber: supForm.code.toUpperCase(),
+        payload: supForm as unknown as Record<string, unknown>,
+        onlineEndpoint: '/api/purchasing/suppliers',
+      });
+      if (outcome.mode === 'OFFLINE_QUEUED') {
+        notify(`Offline: Supplier ${supForm.code.toUpperCase()} saved locally & queued for sync.`, 'info');
+        setShowSupplierForm(false);
+        await loadData();
+        return;
+      }
       notify('Supplier saved.');
       setShowSupplierForm(false);
       await loadData();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to save supplier', 'error');
     }
   };
 

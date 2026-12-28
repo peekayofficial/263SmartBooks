@@ -38,7 +38,20 @@ export async function GET() {
         }),
         prisma.companyUser.findMany({
           where: { userId: ctx.user.id },
-          include: { company: { select: { id: true, name: true, baseCurrencyCode: true } } },
+          include: {
+            company: {
+              select: {
+                id: true,
+                name: true,
+                databaseName: true,
+                fiscalYear: true,
+                isCurrentFiscalYear: true,
+                companyGroupKey: true,
+                baseCurrencyCode: true,
+              },
+            },
+          },
+          orderBy: [{ company: { isCurrentFiscalYear: 'desc' } }, { company: { fiscalYear: 'desc' } }],
         }),
       ]);
 
@@ -78,6 +91,11 @@ export async function GET() {
       companies: companies.map((cu) => ({
         id: cu.company.id,
         name: cu.company.name,
+        databaseName:
+          cu.company.databaseName ||
+          `${cu.company.name.replace(/[^a-zA-Z0-9]/g, '')}${cu.company.fiscalYear}`,
+        fiscalYear: cu.company.fiscalYear,
+        isCurrentFiscalYear: cu.company.isCurrentFiscalYear,
         baseCurrencyCode: cu.company.baseCurrencyCode,
         role: cu.role,
       })),
@@ -108,13 +126,16 @@ export async function POST(req: NextRequest) {
       });
       return NextResponse.json({ error: 'No access to target company' }, { status: 403 });
     }
-    await setSessionCookie({
-      userId: ctx.user.id,
-      companyId,
-      email: ctx.user.email,
-      name: ctx.user.name,
-      username: ctx.user.username,
-    });
+    await setSessionCookie(
+      {
+        userId: ctx.user.id,
+        companyId,
+        email: ctx.user.email,
+        name: ctx.user.name,
+        username: ctx.user.username,
+      },
+      { createSessionRecord: true }
+    );
     return NextResponse.json({ ok: true, companyId });
   } catch (err) {
     return handleApiError(err);

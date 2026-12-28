@@ -226,31 +226,37 @@ enum LeaveStatus {
 // ============================================================================
 
 model Company {
-  id                   String   @id @default(cuid())
-  name                 String
-  slug                 String   @unique
-  tradingName          String?
-  logoUrl              String?
-  address1             String?
-  address2             String?
-  city                 String?
-  country              String   @default("Zimbabwe")
-  phone                String?
-  email                String?
-  website              String?
-  taxNumber            String?
-  vatNumber            String?
-  baseCurrencyCode     String   @default("USD")
-  fiscalYearStartMonth Int      @default(1)
-  allowNegativeStock   Boolean  @default(false)
-  vatEnabled           Boolean  @default(true)
-  defaultTaxRate       Decimal  @default(15.00) @db.Decimal(5, 2)
-  invoiceTemplateJson  Json?
-  zimraIntegrationMode String   @default("ARCHITECTURAL_READY")
-  salesmanSettingsJson Json?
-  securitySettingsJson Json?
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  id                    String   @id @default(cuid())
+  name                  String
+  slug                  String   @unique
+  companyGroupKey       String?
+  databaseName          String?
+  fiscalYear            Int      @default(2026)
+  isCurrentFiscalYear   Boolean  @default(true)
+  previousYearCompanyId String?
+  tradingName           String?
+  logoUrl               String?
+  address1              String?
+  address2              String?
+  city                  String?
+  country               String   @default("Zimbabwe")
+  phone                 String?
+  email                 String?
+  website               String?
+  taxNumber             String?
+  vatNumber             String?
+  baseCurrencyCode      String   @default("USD")
+  fiscalYearStartMonth  Int      @default(1)
+  allowNegativeStock    Boolean  @default(false)
+  vatEnabled            Boolean  @default(true)
+  defaultTaxRate        Decimal  @default(15.00) @db.Decimal(5, 2)
+  invoiceTemplateJson   Json?
+  zimraIntegrationMode  String   @default("ARCHITECTURAL_READY")
+  salesmanSettingsJson  Json?
+  securitySettingsJson  Json?
+  backupScheduleJson    Json?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 
   branches               Branch[]
   warehouses             Warehouse[]
@@ -297,6 +303,10 @@ model Company {
   notifications          Notification[]
   notificationSetting    NotificationSetting?
   posIntegrationEvents   PosIntegrationEvent[]
+  registeredDevices      RegisteredDevice[]
+  syncRecords            SyncRecord[]
+
+  @@index([companyGroupKey, fiscalYear])
 }
 
 model Branch {
@@ -405,6 +415,7 @@ model User {
   customerPayments    CustomerPayment[]
   supplierPayments    SupplierPayment[]
   purchaseDocs        PurchaseDocument[]
+  assignedDevices     RegisteredDevice[]
 }
 
 model CustomRole {
@@ -1597,7 +1608,10 @@ model CompanyBackup {
   companyId        String
   version          Int
   label            String
-  backupType       String    @default("MANUAL") // MANUAL | AUTO_DAILY
+  databaseName     String?
+  fiscalYear       Int?
+  backupScope      String    @default("YEAR") // YEAR | ALL_YEARS
+  backupType       String    @default("MANUAL") // MANUAL | AUTO_DAILY | AUTO_WEEKLY | AUTO_MONTHLY
   checksumSha256   String
   encryptedPayload String    @db.Text
   recordCountsJson Json
@@ -1719,4 +1733,82 @@ model PosIntegrationEvent {
   @@index([companyId, status, createdAt])
   @@index([companyId, receiptNumber])
   @@index([companyId, posSaleId])
+}
+
+// ============================================================================
+// MULTI-DEVICE MANAGEMENT & OFFLINE-FIRST SYNCHRONISATION
+// ============================================================================
+
+enum DevicePlatform {
+  WINDOWS
+  MACOS
+  ANDROID
+  IOS
+  WEB
+}
+
+enum DeviceStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum SyncRecordStatus {
+  SYNCED
+  CONFLICT
+  FAILED
+}
+
+model RegisteredDevice {
+  id                   String         @id @default(cuid())
+  companyId            String
+  deviceUid            String
+  deviceName           String
+  platform             DevicePlatform @default(WEB)
+  userAgent            String?
+  status               DeviceStatus   @default(ACTIVE)
+  assignedUserId       String?
+  allowedRolesJson     Json?
+  lastIpAddress        String?
+  lastSyncAt           DateTime?
+  lastSyncStatus       String?
+  pendingCountReported Int            @default(0)
+  revokedAt            DateTime?
+  revokedByName        String?
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+
+  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  assignedUser User?        @relation(fields: [assignedUserId], references: [id], onDelete: SetNull)
+  syncRecords  SyncRecord[]
+
+  @@unique([companyId, deviceUid])
+  @@index([companyId, status, lastSyncAt])
+}
+
+model SyncRecord {
+  id                  String           @id @default(cuid())
+  companyId           String
+  deviceId            String?
+  clientTxId          String
+  entityType          String           // POS_SALE | SALES_DOC | RECEIPT | PURCHASE_DOC | CUSTOMER | SUPPLIER | INVENTORY_OP | PRODUCT
+  action              String           @default("CREATE")
+  status              SyncRecordStatus @default(SYNCED)
+  serverEntityId      String?
+  serverDocNumber     String?
+  payloadJson         Json
+  conflictDetailsJson Json?
+  resolutionAction    String?
+  errorMessage        String?
+  attempts            Int              @default(1)
+  clientCreatedAt     DateTime?
+  syncedAt            DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  company Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  device  RegisteredDevice? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, clientTxId])
+  @@index([companyId, status, createdAt])
+  @@index([companyId, deviceId, createdAt])
 }

@@ -8,6 +8,7 @@ import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 import { exportToExcel, exportTableToPdf } from '@/lib/export-utils';
+import { getOfflineSnapshotData, offlineSubmit } from '@/lib/offline/sync-client';
 
 interface ProductRow {
   id: string;
@@ -73,19 +74,39 @@ export default function InventoryPage() {
   const loadProducts = useCallback(async () => {
     setQueryLoading(true);
     try {
-      const res = await fetch(`/api/inventory/products?q=${encodeURIComponent(query)}`, {
-        cache: 'no-store',
-      });
-      if (res.ok) {
-        const d = await res.json();
-        setProducts(d.products ?? []);
-        setCategories(d.categories ?? []);
-        setHasQueried(true);
+      let ok = false;
+      try {
+        const res = await fetch(`/api/inventory/products?q=${encodeURIComponent(query)}`, {
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const d = await res.json();
+          setProducts(d.products ?? []);
+          setCategories(d.categories ?? []);
+          setHasQueried(true);
+          ok = true;
+        }
+      } catch {
+        // Offline snapshot fallback
+      }
+      if (!ok && session?.company.id) {
+        const snap = await getOfflineSnapshotData(session.company.id).catch(() => null);
+        if (snap) {
+          const qLower = query.trim().toLowerCase();
+          const prods = ((snap.products ?? []) as ProductRow[]).filter((p) =>
+            qLower
+              ? p.code.toLowerCase().includes(qLower) || p.name.toLowerCase().includes(qLower)
+              : true
+          );
+          setProducts(prods);
+          setCategories((snap.categories ?? []) as { id: string; name: string }[]);
+          setHasQueried(true);
+        }
       }
     } finally {
       setQueryLoading(false);
     }
-  }, [query]);
+  }, [query, session?.company.id]);
 
   const handleImagePick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -102,35 +123,63 @@ export default function InventoryPage() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     const isEdit = Boolean(editingId);
-    const res = await fetch('/api/inventory/products', {
-      method: isEdit ? 'PATCH' : 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ...(isEdit ? { id: editingId } : {}),
-        ...form,
-        categoryId: form.categoryId || null,
-        subcategory: form.subcategory || null,
-        wholesalePrice: form.wholesalePrice || form.sellingPrice,
-        retailPrice: form.retailPrice || form.sellingPrice,
-        imageUrl: form.imageUrl || null,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      notify(data.error ?? `Failed to ${isEdit ? 'update' : 'create'} stock item`, 'error');
-      return;
-    }
-    if (data.pendingApproval) {
-      notify('Price change exceeded approval limit and was queued in Security Approvals.', 'info');
+    const payload = {
+      ...(isEdit ? { id: editingId } : {}),
+      ...form,
+      categoryId: form.categoryId || null,
+      subcategory: form.subcategory || null,
+      wholesalePrice: form.wholesalePrice || form.sellingPrice,
+      retailPrice: form.retailPrice || form.sellingPrice,
+      imageUrl: form.imageUrl || null,
+      warehouseId: session?.warehouses[0]?.id ?? null,
+    };
+
+    try {
+      if (!isEdit) {
+        const outcome = await offlineSubmit<{ product?: ProductRow; pendingApproval?: boolean }>({
+          companyId: session?.company.id ?? '',
+          entityType: 'PRODUCT',
+          summary: `Stock Item ${form.code.toUpperCase()} (${form.name})`,
+          provisionalNumber: form.code.toUpperCase(),
+          payload: payload as Record<string, unknown>,
+          onlineEndpoint: '/api/inventory/products',
+        });
+        if (outcome.mode === 'OFFLINE_QUEUED') {
+          notify(`Offline: Stock item ${form.code.toUpperCase()} saved locally & queued for sync.`, 'info');
+          setShowForm(false);
+          setEditingId(null);
+          setForm({ ...form, code: '', barcode: '', name: '', subcategory: '', imageUrl: '' });
+          await loadProducts();
+          return;
+        }
+        const data = outcome.data;
+        if (data.pendingApproval) {
+          notify('Price change exceeded approval limit and was queued in Security Approvals.', 'info');
+          setShowForm(false);
+          setEditingId(null);
+          return;
+        }
+        notify(`Stock item ${data.product?.code ?? form.code.toUpperCase()} created.`);
+      } else {
+        const res = await fetch('/api/inventory/products', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          notify(data.error ?? 'Failed to update stock item', 'error');
+          return;
+        }
+        notify(`Stock item ${data.product.code} updated.`);
+      }
       setShowForm(false);
       setEditingId(null);
-      return;
+      setForm({ ...form, code: '', barcode: '', name: '', subcategory: '', imageUrl: '' });
+      await loadProducts();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Stock operation failed', 'error');
     }
-    notify(`Stock item ${data.product.code} ${isEdit ? 'updated' : 'created'}.`);
-    setShowForm(false);
-    setEditingId(null);
-    setForm({ ...form, code: '', barcode: '', name: '', subcategory: '', imageUrl: '' });
-    await loadProducts();
   };
 
   const startEdit = (p: ProductRow) => {

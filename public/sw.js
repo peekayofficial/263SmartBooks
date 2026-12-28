@@ -1,21 +1,55 @@
-const CACHE_NAME = 'sb263-shell-v1';
-const SHELL_ASSETS = [
+const CACHE_NAME = 'sb263-shell-v3';
+const CORE_SHELL = [
   '/',
-  '/pos',
   '/login',
+  '/pos',
+  '/sales',
+  '/sales/receipts',
+  '/customers',
+  '/suppliers',
+  '/purchasing',
+  '/inventory',
+  '/inventory/operations',
+  '/reports/sales',
+  '/reports/financials',
+  '/accounting',
+  '/accounting/banking',
+  '/accounting/assets',
+  '/currencies',
+  '/expenses',
+  '/integrations',
+  '/payroll',
+  '/security',
+  '/settings',
+  '/users',
+  '/sync',
+  '/backup-restore',
+  '/manifest.webmanifest',
+  '/printcircuit-logo.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/apple-touch-icon.png',
-  '/printcircuit-logo.png',
+  '/icons/icon-maskable-512.png',
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL_ASSETS).catch(() => {}))
-      .then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((cache) => {
+      return Promise.allSettled(
+        CORE_SHELL.map((url) =>
+          fetch(url, { credentials: 'same-origin' })
+            .then((res) => {
+              if (res && res.ok) {
+                return cache.put(url, res);
+              }
+              return undefined;
+            })
+            .catch(() => undefined)
+        )
+      );
+    })
   );
+  self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
@@ -23,45 +57,114 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+        Promise.all(
+          keys
+            .filter((k) => k !== CACHE_NAME)
+            .map((k) => caches.delete(k))
+        )
       )
       .then(() => self.clients.claim())
   );
 });
 
-self.addEventListener('fetch', (event) => {
-  const req = event.request;
-  if (req.method !== 'GET') return;
+self.addEventListener('sync', (event) => {
+  if (event.tag === 'sb263-sync-queue') {
+    event.waitUntil(
+      self.clients.matchAll({ includeUncontrolled: true, type: 'window' }).then((clients) => {
+        for (const client of clients) {
+          client.postMessage({ type: 'SB263_FLUSH_SYNC' });
+        }
+      })
+    );
+  }
+});
 
-  const url = new URL(req.url);
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') {
+    if (request.url.includes('/api/')) {
+      event.respondWith(
+        fetch(request).catch(
+          () =>
+            new Response(
+              JSON.stringify({
+                offline: true,
+                error: 'Device is offline. Transaction will be queued locally in IndexedDB.',
+              }),
+              {
+                status: 503,
+                headers: { 'Content-Type': 'application/json' },
+              }
+            )
+        )
+      );
+    }
+    return;
+  }
+
+  const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never cache live accounting, POS, or auth API calls
-  if (url.pathname.startsWith('/api/')) return;
+  // Never serve stale /api/ GET responses except returning structured 503 when offline
+  if (url.pathname.startsWith('/api/')) {
+    event.respondWith(
+      fetch(request).catch(
+        () =>
+          new Response(
+            JSON.stringify({
+              offline: true,
+              error: 'Device is currently offline. Showing local IndexedDB data where available.',
+            }),
+            {
+              status: 503,
+              headers: { 'Content-Type': 'application/json' },
+            }
+          )
+      )
+    );
+    return;
+  }
 
-  // Network-first for HTML navigations & Next chunks with cached offline fallback
+  // Next.js static chunks, images, fonts & icons -> Cache First with background update
+  const isImmutableAsset =
+    url.pathname.startsWith('/_next/static/') ||
+    url.pathname.startsWith('/icons/') ||
+    /\.(?:png|jpg|jpeg|svg|webp|ico|css|js|woff2?)$/i.test(url.pathname);
+
+  if (isImmutableAsset) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        const networkFetch = fetch(request)
+          .then((res) => {
+            if (res && res.status === 200) {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            }
+            return res;
+          })
+          .catch(() => cached);
+        return cached || networkFetch;
+      })
+    );
+    return;
+  }
+
+  // App pages / RSC routes -> Network First with Cache Fallback
   event.respondWith(
-    fetch(req)
+    fetch(request)
       .then((res) => {
-        if (res.ok && (req.mode === 'navigate' || url.pathname.startsWith('/_next/static/') || url.pathname.startsWith('/icons/'))) {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+        if (res && res.status === 200 && request.mode === 'navigate') {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
         }
         return res;
       })
       .catch(async () => {
-        const cached = await caches.match(req);
-        if (cached) return cached;
-        if (req.mode === 'navigate') {
-          const posCached = await caches.match('/pos');
-          if (posCached) return posCached;
-          const rootCached = await caches.match('/');
-          if (rootCached) return rootCached;
-        }
-        return new Response('Offline — please reconnect to 263smartbooks.', {
-          status: 503,
-          headers: { 'Content-Type': 'text/plain' },
-        });
+        const exact = await caches.match(request);
+        if (exact) return exact;
+        const pathMatch = await caches.match(url.pathname);
+        if (pathMatch) return pathMatch;
+        return (await caches.match('/')) || Response.error();
       })
   );
 });

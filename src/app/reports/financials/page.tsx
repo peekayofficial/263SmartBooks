@@ -6,6 +6,7 @@ import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 import { exportTableToPdf, exportToExcel } from '@/lib/export-utils';
+import { computeOfflineFinancials } from '@/lib/offline/offline-reports';
 
 interface FinData {
   trialBalance: {
@@ -61,12 +62,23 @@ export default function FinancialStatementsPage() {
   const loadReports = useCallback(async () => {
     setQuerying(true);
     try {
-      const res = await fetch(`/api/reports/financials?from=${from}&to=${to}`, { cache: 'no-store' });
-      if (res.ok) setData(await res.json());
+      try {
+        const res = await fetch(`/api/reports/financials?from=${from}&to=${to}`, { cache: 'no-store' });
+        if (res.ok) {
+          setData(await res.json());
+          return;
+        }
+      } catch {
+        // Offline snapshot financials fallback below
+      }
+      if (session?.company.id) {
+        const offlineFin = await computeOfflineFinancials(session.company.id);
+        if (offlineFin) setData(offlineFin);
+      }
     } finally {
       setQuerying(false);
     }
-  }, [from, to]);
+  }, [from, to, session?.company.id]);
 
   const baseCurr = session?.company.baseCurrencyCode ?? 'USD';
 

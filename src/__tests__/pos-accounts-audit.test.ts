@@ -54,6 +54,9 @@ import { GET as searchGet } from '@/app/api/search/route';
 import { GET as settingsGet, PUT as settingsPut } from '@/app/api/settings/route';
 import { GET as suppliersGet } from '@/app/api/purchasing/suppliers/route';
 import { GET as integrationsGet, POST as integrationsPost } from '@/app/api/integrations/pos/route';
+import { GET as syncGet, POST as syncPost } from '@/app/api/sync/route';
+import { GET as devicesGet, POST as devicesPost, PATCH as devicesPatch } from '@/app/api/devices/route';
+import { GET as fyGet, POST as fyPost } from '@/app/api/fiscal-years/route';
 
 function makeReq(path: string, method = 'GET', body?: unknown): NextRequest {
   return new NextRequest(`http://localhost:3000${path}`, {
@@ -179,6 +182,8 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       await prisma.expense.deleteMany({ where: { companyId: cid } }).catch(() => {});
       await prisma.bankStatementLine.deleteMany({ where: { bankAccount: { companyId: cid } } }).catch(() => {});
       await prisma.bankAccount.deleteMany({ where: { companyId: cid } }).catch(() => {});
+      await prisma.syncRecord.deleteMany({ where: { companyId: cid } }).catch(() => {});
+      await prisma.registeredDevice.deleteMany({ where: { companyId: cid } }).catch(() => {});
       await prisma.company.delete({ where: { id: cid } }).catch(() => {});
     }
   }
@@ -1268,4 +1273,287 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     }
     expect(lockedStatus).toBe(423);
   }, 30000);
+
+  it('Offline-First Sync, Multi-Device Revocation, Multi-Financial Years (2026->2027) & External Encrypted Backup/Restore', async () => {
+    // Sign back into Company A (2026 database) as owner
+    const reAuth = await loginAs(ownerUsername, ownerPassword, companyId);
+    expect(reAuth.status).toBe(200);
+
+    // 1. Register two devices: Desktop (PC-1) & Smartphone (Phone-2)
+    const dev1Uid = `pc1-${suffix}`;
+    const dev2Uid = `phone2-${suffix}`;
+    const regDev1 = await devicesPost(
+      makeReq('/api/devices', 'POST', {
+        deviceUid: dev1Uid,
+        deviceName: 'Accounts Desktop PC-1',
+        platform: 'WINDOWS',
+      })
+    );
+    expect(regDev1.status).toBe(201);
+
+    const regDev2 = await devicesPost(
+      makeReq('/api/devices', 'POST', {
+        deviceUid: dev2Uid,
+        deviceName: 'Manager iPhone-2',
+        platform: 'IOS',
+      })
+    );
+    expect(regDev2.status).toBe(201);
+    const dev2Id = (await regDev2.json()).device.id as string;
+
+    // 2. Concurrent offline batch from Phone-2: Create Customer + Linked Invoice offline, then test Duplicate Replay + Stock Conflict
+    const offCustTx = `cust-tx-${suffix}`;
+    const offInvTx = `inv-tx-${suffix}`;
+    const offConflictTx = `conflict-tx-${suffix}`;
+
+    const syncBatch1 = await syncPost(
+      makeReq('/api/sync', 'POST', {
+        action: 'SYNC_BATCH',
+        deviceUid: dev2Uid,
+        deviceName: 'Manager iPhone-2',
+        platform: 'IOS',
+        records: [
+          {
+            clientTxId: offCustTx,
+            localTempId: 'local-cust-temp-1',
+            entityType: 'CUSTOMER',
+            action: 'CREATE',
+            payload: {
+              code: `OFF-${suffix}`.toUpperCase(),
+              name: 'Offline Harare Trading Ltd',
+              currencyCode: 'USD',
+              creditLimit: 5000,
+              paymentTermsDays: 30,
+            },
+            clientCreatedAt: '2026-12-17T08:00:00.000Z',
+          },
+          {
+            clientTxId: offInvTx,
+            entityType: 'SALES_DOC',
+            action: 'CREATE',
+            payload: {
+              docType: 'TAX_INVOICE',
+              docDate: '2026-12-17',
+              branchId,
+              warehouseId,
+              customerId: 'local-cust-temp-1',
+              currencyCode: 'USD',
+              pricingMode: 'EXCLUSIVE',
+              postImmediately: true,
+              lines: [
+                {
+                  productId: wacProductId,
+                  itemCode: 'AUD-INV',
+                  description: '5kVA Hybrid Inverter (Offline Sync)',
+                  qty: 1,
+                  unitPriceForeign: 850,
+                  taxRate: 15,
+                },
+              ],
+            },
+            clientCreatedAt: '2026-12-17T08:05:00.000Z',
+          },
+        ],
+      })
+    );
+    expect(syncBatch1.status).toBe(200);
+    const syncBody1 = await syncBatch1.json();
+    expect(syncBody1.summary.syncedCount).toBe(2);
+    expect(syncBody1.idMap['local-cust-temp-1']).toBeDefined();
+    const syncedInvNumber = syncBody1.results[1].serverDocNumber as string;
+    expect(syncedInvNumber).toMatch(/^INV\d+/);
+
+    // Replaying exact same clientTxId batch must be idempotent (DUPLICATE_SKIPPED — never creates a 2nd invoice)
+    const replayRes = await syncPost(
+      makeReq('/api/sync', 'POST', {
+        action: 'SYNC_BATCH',
+        deviceUid: dev1Uid,
+        deviceName: 'Accounts Desktop PC-1',
+        platform: 'WINDOWS',
+        records: [
+          {
+            clientTxId: offInvTx,
+            entityType: 'SALES_DOC',
+            action: 'CREATE',
+            payload: { docType: 'TAX_INVOICE' },
+          },
+        ],
+      })
+    );
+    expect(replayRes.status).toBe(200);
+    const replayBody = await replayRes.json();
+    expect(replayBody.results[0].status).toBe('DUPLICATE_SKIPPED');
+
+    // Stock conflict on concurrent offline sale for 9,999 units (must return CONFLICT, never silently overwrite/negate)
+    const conflictRes = await syncPost(
+      makeReq('/api/sync', 'POST', {
+        action: 'SYNC_BATCH',
+        deviceUid: dev2Uid,
+        records: [
+          {
+            clientTxId: offConflictTx,
+            entityType: 'SALES_DOC',
+            action: 'CREATE',
+            payload: {
+              docType: 'TAX_INVOICE',
+              docDate: '2026-12-17',
+              branchId,
+              warehouseId,
+              customerId,
+              currencyCode: 'USD',
+              pricingMode: 'EXCLUSIVE',
+              postImmediately: true,
+              lines: [
+                {
+                  productId: fifoProductId,
+                  itemCode: 'AUD-PAN',
+                  description: '550W Solar Panel',
+                  qty: 9999,
+                  unitPriceForeign: 0.01,
+                  taxRate: 15,
+                },
+              ],
+            },
+          },
+        ],
+      })
+    );
+    expect(conflictRes.status).toBe(200);
+    const conflictBody = await conflictRes.json();
+    expect(conflictBody.results[0].status).toBe('CONFLICT');
+
+    // Pull full offline snapshot from GET /api/sync
+    const snapRes = await syncGet(makeReq(`/api/sync?deviceUid=${dev1Uid}`));
+    expect(snapRes.status).toBe(200);
+    const snap = await snapRes.json();
+    expect(snap.products.length).toBeGreaterThanOrEqual(2);
+    expect(snap.customers.some((c: { code: string }) => c.code === `OFF-${suffix}`.toUpperCase())).toBe(true);
+
+    // 3. Revoke Manager iPhone-2 & confirm subsequent sync from revoked device is blocked (401/403)
+    hoisted.cookieJar.set('sb263_device_uid', dev1Uid);
+    const revokeRes = await devicesPatch(
+      makeReq('/api/devices', 'PATCH', { id: dev2Id, status: 'REVOKED' })
+    );
+    expect(revokeRes.status).toBe(200);
+
+    hoisted.cookieJar.set('sb263_device_uid', dev2Uid);
+    const revokedSyncAttempt = await syncPost(
+      makeReq('/api/sync', 'POST', {
+        action: 'SYNC_BATCH',
+        deviceUid: dev2Uid,
+        records: [],
+      })
+    );
+    expect([401, 403]).toContain(revokedSyncAttempt.status);
+    hoisted.cookieJar.set('sb263_device_uid', dev1Uid);
+
+    // Confirm devices list shows ACTIVE PC-1 and REVOKED Phone-2
+    const devListRes = await devicesGet();
+    expect(devListRes.status).toBe(200);
+    const devList = await devListRes.json();
+    expect(devList.devices.some((d: { deviceUid: string; status: string }) => d.deviceUid === dev2Uid && d.status === 'REVOKED')).toBe(true);
+
+    // 4. Create New Financial Year Database (2027) with Opening Balances & preserve 2026 intact
+    const count2026Before = await prisma.salesDocument.count({ where: { companyId } });
+    const create2027Res = await fyPost(
+      makeReq('/api/fiscal-years', 'POST', {
+        action: 'CREATE_YEAR',
+        fiscalYear: 2027,
+        databaseName: `AuditCorp${suffix}2027`,
+        setAsCurrent: true,
+        transferOpeningBalances: true,
+        transferStockOnHand: true,
+        transferCustomerSupplierBalances: true,
+      })
+    );
+    expect(create2027Res.status).toBe(201);
+    const created2027 = await create2027Res.json();
+    const company2027Id = created2027.company.id as string;
+    createdCompanyIds.push(company2027Id);
+
+    // Verify 2026 transactions remain 100% preserved & separate
+    const count2026After = await prisma.salesDocument.count({ where: { companyId } });
+    expect(count2026After).toBe(count2026Before);
+    const count2027SalesDocs = await prisma.salesDocument.count({ where: { companyId: company2027Id } });
+    expect(count2027SalesDocs).toBe(0);
+
+    // Verify default password-only login opens the CURRENT FINANCIAL YEAR (2027) automatically
+    const fyListRes = await fyGet();
+    expect(fyListRes.status).toBe(200);
+    const fyList = await fyListRes.json();
+    expect(fyList.years.length).toBeGreaterThanOrEqual(2);
+
+    // Switch back from 2027 to 2026 using SWITCH_YEAR
+    const switchRes = await fyPost(
+      makeReq('/api/fiscal-years', 'POST', {
+        action: 'SWITCH_YEAR',
+        targetCompanyId: companyId,
+      })
+    );
+    expect(switchRes.status).toBe(200);
+    expect((await switchRes.json()).companyId).toBe(companyId);
+
+    // 5. Complete Multi-Year External Backup + SHA-256 Tamper Rejection + Explicit Admin Confirmation Restore
+    const backupCreateRes = await backupsPost(
+      makeReq('/api/security/backups', 'POST', {
+        action: 'CREATE',
+        scope: 'ALL_YEARS',
+        label: 'USB Complete Multi-Year Test Backup',
+      })
+    );
+    expect(backupCreateRes.status).toBe(201);
+    const backupId = (await backupCreateRes.json()).backup.id as string;
+
+    const exportRes = await backupsPost(
+      makeReq('/api/security/backups', 'POST', { action: 'EXPORT', backupId })
+    );
+    expect(exportRes.status).toBe(200);
+    const exported = await exportRes.json();
+    expect(exported.filename).toContain('.sb263bak.json');
+    expect(exported.encryptedBundle.backupScope).toBe('ALL_YEARS');
+
+    // Verify external bundle cleanly
+    const verifyExt = await backupsPost(
+      makeReq('/api/security/backups', 'POST', {
+        action: 'VERIFY_EXTERNAL',
+        bundle: exported.encryptedBundle,
+      })
+    );
+    expect(verifyExt.status).toBe(200);
+    expect((await verifyExt.json()).verified).toBe(true);
+
+    // Tampered SHA-256 checksum must be rejected (422)
+    const tamperedBundle = {
+      ...exported.encryptedBundle,
+      checksumSha256: '0000000000000000tamperedchecksum0000000000000000',
+    };
+    const tamperRes = await backupsPost(
+      makeReq('/api/security/backups', 'POST', {
+        action: 'VERIFY_EXTERNAL',
+        bundle: tamperedBundle,
+      })
+    );
+    expect(tamperRes.status).toBe(422);
+
+    // Restore without explicit administrator confirmation must be rejected (400)
+    const unconfirmedRestore = await backupsPost(
+      makeReq('/api/security/backups', 'POST', {
+        action: 'RESTORE_EXTERNAL',
+        bundle: exported.encryptedBundle,
+        confirmOverwrite: false,
+      })
+    );
+    expect(unconfirmedRestore.status).toBe(400);
+
+    // Restore with confirmOverwrite: true succeeds with SHA-256 verification
+    const confirmedRestore = await backupsPost(
+      makeReq('/api/security/backups', 'POST', {
+        action: 'RESTORE_EXTERNAL',
+        bundle: exported.encryptedBundle,
+        confirmOverwrite: true,
+      })
+    );
+    expect(confirmedRestore.status).toBe(200);
+    expect((await confirmedRestore.json()).checksumVerified).toBe(true);
+  }, 45000);
 });

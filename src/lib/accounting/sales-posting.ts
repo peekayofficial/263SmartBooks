@@ -33,6 +33,7 @@ export interface CreateSalesDocInput {
   salespersonId?: string | null;
   salesCode?: string | null;
   reference?: string | null;
+  clientTxId?: string | null;
   sourceDocumentId?: string | null;
   reason?: string | null;
   currencyCode: string;
@@ -60,6 +61,26 @@ export async function createOrPostSalesDocument(
 ) {
   if (!input.lines || input.lines.length === 0) {
     throw new Error('At least one line item is required.');
+  }
+
+  if (input.clientTxId) {
+    const existingDoc = await tx.salesDocument.findUnique({
+      where: {
+        companyId_clientTxId: {
+          companyId: input.companyId,
+          clientTxId: input.clientTxId,
+        },
+      },
+      include: {
+        customer: true,
+        lines: true,
+        branch: true,
+        warehouse: true,
+      },
+    });
+    if (existingDoc) {
+      return existingDoc;
+    }
   }
 
   const company = await tx.company.findUnique({ where: { id: input.companyId } });
@@ -428,6 +449,7 @@ export async function createOrPostSalesDocument(
       salespersonId: input.salespersonId ?? input.userId,
       salesCode: input.salesCode ?? null,
       reference: input.reference ?? null,
+      clientTxId: input.clientTxId ?? null,
       sourceDocumentId: input.sourceDocumentId ?? null,
       reason: input.reason ?? null,
       currencyCode: input.currencyCode,

@@ -35,6 +35,11 @@ import {
   Bell,
   KeyRound,
   Link2,
+  RefreshCw,
+  HardDriveDownload,
+  Wifi,
+  WifiOff,
+  CalendarDays,
 } from 'lucide-react';
 import { useApp } from './AppContext';
 import { PwaInstallControl } from './PwaInstallControl';
@@ -65,7 +70,19 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { session, loading, darkMode, toggleDarkMode, refreshSession, notify } = useApp();
+  const {
+    session,
+    loading,
+    darkMode,
+    toggleDarkMode,
+    refreshSession,
+    notify,
+    networkStatus,
+    pendingSyncCount,
+    conflictCount,
+    failedSyncCount,
+    triggerSync,
+  } = useApp();
 
   React.useEffect(() => {
     if (!loading && !session) {
@@ -305,6 +322,8 @@ export function AppShell({
         { label: 'Users, Roles & Audit Log', href: '/users', icon: ShieldCheck, hidden: !canViewMod('USER_MANAGEMENT', perms.canManageUsers) },
         { label: 'Security, Approvals & Backups', href: '/security', icon: ShieldAlert, hidden: !canViewMod('USER_MANAGEMENT', perms.canManageUsers) && !perms.canApproveTransactions },
         { label: '263 POS ↔ Accounts Sync', href: '/integrations', icon: Link2, hidden: !canViewMod('GENERAL_LEDGER') && !canViewMod('POS', false) },
+        { label: 'Sync, Years & Devices', href: '/sync', icon: RefreshCw },
+        { label: 'Backup & Restore (USB)', href: '/backup-restore', icon: HardDriveDownload, hidden: !canViewMod('COMPANY_MANAGEMENT', perms.canManageSettings) },
         { label: 'Company & A4 Print Template', href: '/settings', icon: Settings, hidden: !canViewMod('SYSTEM_SETTINGS', perms.canManageSettings) },
       ],
     },
@@ -327,6 +346,8 @@ export function AppShell({
     { label: 'Sales Query', href: '/reports/sales', icon: BarChart3, show: perms.canViewFinancialReports || canViewMod('SALES_ANALYSIS', false), tone: 'text-purple-600 bg-purple-50 border-purple-200 hover:bg-purple-100 dark:bg-purple-950/50 dark:border-purple-800 dark:text-purple-400', activeTone: 'bg-purple-600 text-white border-purple-600' },
     { label: 'Financials', href: '/reports/financials', icon: FileSpreadsheet, show: perms.canViewFinancialReports || canViewMod('FINANCIAL_REPORTS', false), tone: 'text-indigo-700 bg-indigo-50 border-indigo-200 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:border-indigo-800 dark:text-indigo-400', activeTone: 'bg-indigo-700 text-white border-indigo-700' },
     { label: 'Security', href: '/security', icon: ShieldAlert, show: canViewMod('USER_MANAGEMENT', perms.canManageUsers) || perms.canApproveTransactions, tone: 'text-red-600 bg-red-50 border-red-200 hover:bg-red-100 dark:bg-red-950/50 dark:border-red-800 dark:text-red-400', activeTone: 'bg-red-600 text-white border-red-600' },
+    { label: 'Offline Sync & FY', href: '/sync', icon: RefreshCw, show: true, tone: 'text-sky-700 bg-sky-50 border-sky-200 hover:bg-sky-100 dark:bg-sky-950/50 dark:border-sky-800 dark:text-sky-300', activeTone: 'bg-sky-600 text-white border-sky-600' },
+    { label: 'Backup & USB', href: '/backup-restore', icon: HardDriveDownload, show: canViewMod('COMPANY_MANAGEMENT', perms.canManageSettings), tone: 'text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-300', activeTone: 'bg-amber-600 text-white border-amber-600' },
     { label: 'Settings', href: '/settings', icon: Settings, show: canViewMod('SYSTEM_SETTINGS', perms.canManageSettings), tone: 'text-slate-700 bg-slate-100 border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300', activeTone: 'bg-slate-800 text-white border-slate-800' },
   ].filter((t) => t.show);
 
@@ -430,8 +451,55 @@ export function AppShell({
             </nav>
           </div>
 
-          <div className="flex items-center gap-2.5 text-xs">
-            <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[11px]">
+          <div className="flex items-center gap-2 text-xs">
+            {/* Live ONLINE / OFFLINE / SYNCING Status Indicator */}
+            <Link
+              href="/sync"
+              title="Open Synchronisation, Financial Years & Device Control"
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-colors ${
+                networkStatus === 'OFFLINE'
+                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                  : networkStatus === 'SYNCING'
+                    ? 'bg-blue-500/25 text-blue-200 border-blue-400/50'
+                    : conflictCount > 0 || failedSyncCount > 0
+                      ? 'bg-rose-500/20 text-rose-200 border-rose-500/40'
+                      : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+              }`}
+            >
+              {networkStatus === 'OFFLINE' ? (
+                <WifiOff className="h-3 w-3 text-amber-300" />
+              ) : networkStatus === 'SYNCING' ? (
+                <RefreshCw className="h-3 w-3 text-blue-300 animate-spin" />
+              ) : (
+                <Wifi className="h-3 w-3 text-emerald-300" />
+              )}
+              <span>
+                {networkStatus === 'OFFLINE'
+                  ? 'OFFLINE'
+                  : networkStatus === 'SYNCING'
+                    ? 'SYNCING'
+                    : 'ONLINE'}
+              </span>
+              {(pendingSyncCount > 0 || conflictCount > 0 || failedSyncCount > 0) && (
+                <span className="px-1.5 py-0 rounded-full bg-slate-900/70 text-white font-mono-num">
+                  {pendingSyncCount + conflictCount + failedSyncCount}
+                </span>
+              )}
+            </Link>
+
+            {pendingSyncCount > 0 && networkStatus === 'ONLINE' && (
+              <button
+                type="button"
+                onClick={() => void triggerSync(false)}
+                title="Sync pending offline transactions now"
+                className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-bold"
+              >
+                <RefreshCw className="h-2.5 w-2.5" />
+                Sync Now
+              </button>
+            )}
+
+            <span className="hidden xl:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[11px]">
               <EyeOff className="h-3 w-3 text-blue-400" />
               Query-Only Privacy
             </span>
@@ -440,18 +508,27 @@ export function AppShell({
               <select
                 value={session.company.id}
                 onChange={(e) => void handleSwitchCompany(e.target.value)}
-                className="bg-slate-800 text-[11px] text-white rounded px-2 py-1 border border-slate-700 max-w-[160px]"
+                title="Switch Company / Financial Year Database"
+                className="bg-slate-800 text-[11px] text-white rounded px-2 py-1 border border-slate-700 max-w-[195px]"
               >
                 {session.companies.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name}
+                    {c.databaseName || c.name}
+                    {c.isCurrentFiscalYear ? ' (CURRENT FY)' : c.fiscalYear ? ` (${c.fiscalYear})` : ''}
                   </option>
                 ))}
               </select>
             ) : (
-              <span className="hidden sm:inline text-[11px] text-slate-400 truncate max-w-[160px]">
-                {session.company.tradingName || session.company.name}
-              </span>
+              <Link
+                href="/sync"
+                className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[11px] text-slate-200 hover:border-blue-500 truncate max-w-[180px]"
+                title="Active Financial Year Database"
+              >
+                <CalendarDays className="h-3 w-3 text-sky-400 shrink-0" />
+                <span className="truncate font-semibold">
+                  {session.company.databaseName || session.company.tradingName || session.company.name}
+                </span>
+              </Link>
             )}
 
             <span className="hidden sm:inline text-[11px] text-slate-300 font-medium">

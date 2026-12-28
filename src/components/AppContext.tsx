@@ -1,7 +1,17 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ModulePermissionMatrix, PermissionSet } from '@/lib/permissions';
+import { idbGetStorageSummary } from '@/lib/offline/db';
+import {
+  cacheLastActiveSession,
+  flushSyncQueue,
+  getCachedLastSession,
+  getOrCreateDeviceIdentitySync,
+  pullOfflineSnapshot,
+  subscribeSyncUpdates,
+  type DeviceIdentity,
+} from '@/lib/offline/sync-client';
 
 export interface PrinterProfile {
   id: string;
@@ -51,6 +61,10 @@ export interface AppSessionData {
     id: string;
     name: string;
     slug: string;
+    databaseName?: string | null;
+    companyGroupKey?: string | null;
+    fiscalYear?: number;
+    isCurrentFiscalYear?: boolean;
     tradingName: string | null;
     baseCurrencyCode: string;
     allowNegativeStock: boolean;
@@ -68,6 +82,12 @@ export interface AppSessionData {
     zimraIntegrationMode: string;
     fiscalYearStartMonth: number;
     invoiceTemplateJson: InvoiceTemplateSettings | null;
+    backupScheduleJson?: {
+      frequency?: 'MANUAL' | 'DAILY' | 'WEEKLY' | 'MONTHLY';
+      reminderEnabled?: boolean;
+      lastBackupAt?: string | null;
+      destinationHint?: string | null;
+    } | null;
   };
   role: string;
   customRoleId?: string | null;
@@ -97,14 +117,19 @@ export interface AppSessionData {
     currentBalance: number;
     isDefault: boolean;
   }[];
-  companies: { id: string; name: string; baseCurrencyCode: string; role: string }[];
+  companies: {
+    id: string;
+    name: string;
+    databaseName?: string | null;
+    fiscalYear?: number;
+    isCurrentFiscalYear?: boolean;
+    baseCurrencyCode: string;
+    role: string;
+  }[];
+  deviceUid?: string | null;
 }
 
-interface ToastMessage {
-  id: number;
-  type: 'success' | 'error' | 'info';
-  text: string;
-}
+export type NetworkStatusMode = 'ONLINE' | 'OFFLINE' | 'SYNCING';
 
 interface AppContextValue {
   session: AppSessionData | null;
@@ -113,6 +138,21 @@ interface AppContextValue {
   toggleDarkMode: () => void;
   refreshSession: () => Promise<void>;
   notify: (text: string, type?: 'success' | 'error' | 'info') => void;
+  networkStatus: NetworkStatusMode;
+  isOffline: boolean;
+  pendingSyncCount: number;
+  conflictCount: number;
+  failedSyncCount: number;
+  lastSyncAt: string | null;
+  deviceIdentity: DeviceIdentity;
+  triggerSync: (silent?: boolean) => Promise<{ synced: number; conflicts: number; failed: number }>;
+  refreshSyncStats: () => Promise<void>;
+}
+
+interface ToastMessage {
+  id: number;
+  type: 'success' | 'error' | 'info';
+  text: string;
 }
 
 const AppContext = createContext<AppContextValue | undefined>(undefined);
@@ -122,6 +162,122 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [darkMode, setDarkMode] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [networkStatus, setNetworkStatus] = useState<NetworkStatusMode>('ONLINE');
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [conflictCount, setConflictCount] = useState(0);
+  const [failedSyncCount, setFailedSyncCount] = useState(0);
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
+  const [deviceIdentity, setDeviceIdentity] = useState<DeviceIdentity>({
+    deviceUid: 'pending',
+    deviceName: 'Terminal',
+    platform: 'WEB',
+  });
+  const sessionCompanyIdRef = useRef<string | null>(null);
+
+  const notify = useCallback((text: string, type: 'success' | 'error' | 'info' = 'success') => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, type, text }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
+
+  const refreshSyncStats = useCallback(async () => {
+    const cid = sessionCompanyIdRef.current ?? undefined;
+    const summary = await idbGetStorageSummary(cid).catch(() => null);
+    if (!summary) return;
+    setPendingSyncCount(summary.pendingCount);
+    setConflictCount(summary.conflictCount);
+    setFailedSyncCount(summary.failedCount);
+    if (summary.lastSyncedAt) {
+      setLastSyncAt(summary.lastSyncedAt);
+    }
+  }, []);
+
+  const triggerSync = useCallback(
+    async (silent = false) => {
+      const cid = sessionCompanyIdRef.current;
+      if (!cid || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        if (!silent) {
+          notify('Device is currently offline. Transactions remain safely stored locally.', 'info');
+        }
+        return { synced: 0, conflicts: 0, failed: 0 };
+      }
+
+      setNetworkStatus('SYNCING');
+      try {
+        const res = await flushSyncQueue(cid);
+        await pullOfflineSnapshot(cid);
+        await refreshSyncStats();
+        if (!silent) {
+          if (res.conflicts > 0) {
+            notify(
+              `Synced ${res.synced} item(s), with ${res.conflicts} conflict(s) needing review in Sync Dashboard.`,
+              'error'
+            );
+          } else if (res.synced > 0) {
+            notify(`Synchronised ${res.synced} offline transaction(s) cleanly.`);
+          } else {
+            notify('Central company database & offline storage are up to date.');
+          }
+        }
+        return res;
+      } finally {
+        setNetworkStatus(
+          typeof navigator !== 'undefined' && !navigator.onLine ? 'OFFLINE' : 'ONLINE'
+        );
+      }
+    },
+    [notify, refreshSyncStats]
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const dev = getOrCreateDeviceIdentitySync();
+    Promise.resolve().then(() => {
+      setDeviceIdentity(dev);
+      setNetworkStatus(navigator.onLine ? 'ONLINE' : 'OFFLINE');
+    });
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {
+        // ignore SW registration failure in non-HTTPS contexts
+      });
+      const onSwMessage = (ev: MessageEvent) => {
+        if (ev.data?.type === 'SB263_FLUSH_SYNC') {
+          void triggerSync(true);
+        }
+      };
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
+
+    const onOnline = () => {
+      setNetworkStatus('ONLINE');
+      void triggerSync(false);
+    };
+    const onOffline = () => {
+      setNetworkStatus('OFFLINE');
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void triggerSync(true);
+      }
+    };
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    document.addEventListener('visibilitychange', onVisible);
+    const unsubSync = subscribeSyncUpdates(() => {
+      void refreshSyncStats();
+    });
+
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      document.removeEventListener('visibilitychange', onVisible);
+      unsubSync();
+    };
+  }, [refreshSyncStats, triggerSync]);
 
   useEffect(() => {
     const saved = typeof window !== 'undefined' ? localStorage.getItem('sb263_theme') : null;
@@ -147,34 +303,81 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshSession = useCallback(async () => {
     try {
-      const res = await fetch('/api/auth/me', { cache: 'no-store' });
+      const dev = getOrCreateDeviceIdentitySync();
+      const res = await fetch('/api/auth/me', {
+        cache: 'no-store',
+        headers: { 'x-sb263-device-uid': dev.deviceUid },
+      });
       if (res.ok) {
         const data = (await res.json()) as AppSessionData;
+        sessionCompanyIdRef.current = data.company.id;
         setSession(data);
+        await cacheLastActiveSession(data as unknown as Record<string, unknown>);
+        await refreshSyncStats();
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          void flushSyncQueue(data.company.id).then(() => pullOfflineSnapshot(data.company.id));
+        }
       } else if (res.status === 401) {
+        sessionCompanyIdRef.current = null;
         setSession(null);
+      } else if (res.status === 503) {
+        const cached = (await getCachedLastSession()) as AppSessionData | null;
+        if (cached) {
+          sessionCompanyIdRef.current = cached.company.id;
+          setSession(cached);
+          await refreshSyncStats();
+        }
       }
     } catch {
-      // Keep active session on transient network/offline errors
+      // Offline fallback from IndexedDB cached session
+      const cached = (await getCachedLastSession()) as AppSessionData | null;
+      if (cached) {
+        sessionCompanyIdRef.current = cached.company.id;
+        setSession(cached);
+        await refreshSyncStats();
+      }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [refreshSyncStats]);
 
   useEffect(() => {
     let active = true;
-    fetch('/api/auth/me', { cache: 'no-store' })
-      .then((res) => {
-        if (res.ok) return res.json();
+    const dev = getOrCreateDeviceIdentitySync();
+    fetch('/api/auth/me', {
+      cache: 'no-store',
+      headers: { 'x-sb263-device-uid': dev.deviceUid },
+    })
+      .then(async (res) => {
+        if (res.ok) return (await res.json()) as AppSessionData;
         if (res.status === 401) return null;
+        if (res.status === 503) {
+          return ((await getCachedLastSession()) as AppSessionData | null) ?? undefined;
+        }
         return undefined;
       })
-      .then((data: AppSessionData | null | undefined) => {
+      .then(async (data) => {
         if (!active) return;
-        if (data !== undefined) setSession(data);
+        if (data !== undefined) {
+          setSession(data);
+          if (data?.company?.id) {
+            sessionCompanyIdRef.current = data.company.id;
+            await cacheLastActiveSession(data as unknown as Record<string, unknown>);
+            await refreshSyncStats();
+            if (typeof navigator === 'undefined' || navigator.onLine) {
+              void flushSyncQueue(data.company.id).then(() => pullOfflineSnapshot(data.company.id));
+            }
+          }
+        }
       })
-      .catch(() => {
-        // Keep current session state on transient offline hiccup
+      .catch(async () => {
+        if (!active) return;
+        const cached = (await getCachedLastSession()) as AppSessionData | null;
+        if (cached) {
+          sessionCompanyIdRef.current = cached.company.id;
+          setSession(cached);
+          await refreshSyncStats();
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -182,19 +385,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
-
-  const notify = useCallback((text: string, type: 'success' | 'error' | 'info' = 'success') => {
-    const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev, { id, type, text }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4500);
-  }, []);
+  }, [refreshSyncStats]);
 
   return (
     <AppContext.Provider
-      value={{ session, loading, darkMode, toggleDarkMode, refreshSession, notify }}
+      value={{
+        session,
+        loading,
+        darkMode,
+        toggleDarkMode,
+        refreshSession,
+        notify,
+        networkStatus,
+        isOffline: networkStatus === 'OFFLINE',
+        pendingSyncCount,
+        conflictCount,
+        failedSyncCount,
+        lastSyncAt,
+        deviceIdentity,
+        triggerSync,
+        refreshSyncStats,
+      }}
     >
       {children}
       <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm no-print">

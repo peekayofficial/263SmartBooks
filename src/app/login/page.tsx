@@ -12,9 +12,19 @@ import {
   Moon,
   ArrowRight,
   Lock,
+  Wifi,
+  WifiOff,
+  CalendarDays,
 } from 'lucide-react';
 import { useApp } from '@/components/AppContext';
 import { PwaInstallControl } from '@/components/PwaInstallControl';
+import {
+  getOrCreateDeviceIdentitySync,
+  listOfflineUsersForLogin,
+  pullOfflineSnapshot,
+  saveOfflineUserCredentials,
+  verifyOfflineLogin,
+} from '@/lib/offline/sync-client';
 
 function deriveFromEmail(email: string) {
   const local = email.split('@')[0]?.trim() ?? '';
@@ -32,9 +42,14 @@ function deriveFromEmail(email: string) {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { session, darkMode, toggleDarkMode, refreshSession, notify } = useApp();
+  const { session, darkMode, toggleDarkMode, refreshSession, notify, networkStatus, deviceIdentity } =
+    useApp();
   const [mode, setMode] = useState<'signin' | 'register' | 'forgot'>('signin');
   const [password, setPassword] = useState('');
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>('');
+  const [availableDatabases, setAvailableDatabases] = useState<
+    { id: string; name: string; databaseName?: string | null; fiscalYear?: number; isCurrentFiscalYear?: boolean }[]
+  >([]);
   const [resetForm, setResetForm] = useState({
     identifier: '',
     token: '',
@@ -70,6 +85,63 @@ export default function LoginPage() {
       .catch(() => {
         if (active) setDbHealth({ ok: false });
       });
+
+    // Load offline cached databases & users so Company/Financial Year selector works offline too
+    listOfflineUsersForLogin()
+      .then((users) => {
+        if (!active || users.length === 0) return;
+        const map = new Map<
+          string,
+          { id: string; name: string; databaseName?: string | null; fiscalYear?: number; isCurrentFiscalYear?: boolean }
+        >();
+        for (const u of users) {
+          const comp = (u.sessionJson?.company ?? {}) as {
+            id?: string;
+            name?: string;
+            databaseName?: string | null;
+            fiscalYear?: number;
+            isCurrentFiscalYear?: boolean;
+          };
+          if (comp.id) {
+            map.set(comp.id, {
+              id: comp.id,
+              name: comp.name || 'Company',
+              databaseName: comp.databaseName,
+              fiscalYear: comp.fiscalYear,
+              isCurrentFiscalYear: comp.isCurrentFiscalYear,
+            });
+          }
+          const comps = Array.isArray(u.sessionJson?.companies)
+            ? (u.sessionJson.companies as {
+                id: string;
+                name: string;
+                databaseName?: string | null;
+                fiscalYear?: number;
+                isCurrentFiscalYear?: boolean;
+              }[])
+            : [];
+          for (const c of comps) {
+            if (!map.has(c.id)) map.set(c.id, c);
+          }
+        }
+        if (map.size > 0) {
+          setAvailableDatabases(Array.from(map.values()));
+        }
+      })
+      .catch(() => undefined);
+
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      fetch('/api/auth/lookup', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (!active || !d?.companies) return;
+          if (Array.isArray(d.companies) && d.companies.length > 0) {
+            setAvailableDatabases(d.companies);
+          }
+        })
+        .catch(() => undefined);
+    }
+
     return () => {
       active = false;
     };
@@ -79,22 +151,93 @@ export default function LoginPage() {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
+    const dev = getOrCreateDeviceIdentitySync();
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      try {
+        const offlineUser = await verifyOfflineLogin({
+          password,
+          companyId: selectedCompanyId || undefined,
+        });
+        if (!offlineUser) {
+          setError(
+            'Offline verification failed. Sign in online at least once on this device to unlock offline access.'
+          );
+          return;
+        }
+        await refreshSession();
+        const comp = offlineUser.sessionJson.company as { databaseName?: string; name?: string } | undefined;
+        notify(`Offline Login: Opened ${comp?.databaseName || comp?.name || 'Company'} locally`, 'info');
+        router.push('/');
+        return;
+      } finally {
+        setSubmitting(false);
+      }
+    }
+
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
+        headers: {
+          'Content-Type': 'application/json',
+          'x-sb263-device-uid': dev.deviceUid,
+        },
+        body: JSON.stringify({
+          password,
+          companyId: selectedCompanyId || undefined,
+          deviceUid: dev.deviceUid,
+          deviceName: dev.deviceName,
+          platform: dev.platform,
+        }),
       });
+      if (res.status === 503) {
+        const offlineUser = await verifyOfflineLogin({
+          password,
+          companyId: selectedCompanyId || undefined,
+        });
+        if (offlineUser) {
+          await refreshSession();
+          notify('Server unreachable — unlocked company workspace in Offline Mode.', 'info');
+          router.push('/');
+          return;
+        }
+      }
       const data = await res.json();
       if (!res.ok) {
         setError(data.error ?? 'Sign in failed');
         return;
       }
+      const meRes = await fetch('/api/auth/me', {
+        cache: 'no-store',
+        headers: { 'x-sb263-device-uid': dev.deviceUid },
+      });
+      if (meRes.ok) {
+        const meJson = (await meRes.json()) as Record<string, unknown>;
+        await saveOfflineUserCredentials({
+          companyId: data.companyId,
+          userId: data.user.id,
+          username: data.user.username || data.user.email || data.user.name,
+          email: data.user.email,
+          password,
+          sessionJson: meJson,
+        });
+        void pullOfflineSnapshot(data.companyId);
+      }
       await refreshSession();
-      notify(`Opened ${data.companyName} as ${data.user.name}`);
+      notify(`Opened ${data.databaseName || data.companyName} as ${data.user.name}`);
       router.push('/');
     } catch {
-      setError('Unable to reach server.');
+      const offlineUser = await verifyOfflineLogin({
+        password,
+        companyId: selectedCompanyId || undefined,
+      });
+      if (offlineUser) {
+        await refreshSession();
+        notify('Offline Login: Opened cached company database locally.', 'info');
+        router.push('/');
+        return;
+      }
+      setError('Unable to reach server and no matching offline credential cached on this device.');
     } finally {
       setSubmitting(false);
     }
@@ -173,6 +316,23 @@ export default function LoginPage() {
         setError(data.error ?? 'Account registration failed');
         return;
       }
+      const dev = getOrCreateDeviceIdentitySync();
+      const meRes = await fetch('/api/auth/me', {
+        cache: 'no-store',
+        headers: { 'x-sb263-device-uid': dev.deviceUid },
+      });
+      if (meRes.ok) {
+        const meJson = (await meRes.json()) as Record<string, unknown>;
+        await saveOfflineUserCredentials({
+          companyId: data.companyId,
+          userId: data.user.id,
+          username: regForm.username || regForm.email,
+          email: regForm.email,
+          password: regForm.password,
+          sessionJson: meJson,
+        });
+        void pullOfflineSnapshot(data.companyId);
+      }
       await refreshSession();
       notify(`Created company "${data.companyName}" & signed in as ${data.user.name}`);
       router.push('/');
@@ -201,7 +361,17 @@ export default function LoginPage() {
           <span className="text-xs text-slate-400 hidden sm:inline">• Partner &amp; POS Suite</span>
         </div>
         <div className="flex items-center gap-2.5">
-          {dbHealth && (
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+              networkStatus === 'OFFLINE'
+                ? 'bg-amber-500/20 border-amber-400/40 text-amber-300'
+                : 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
+            }`}
+          >
+            {networkStatus === 'OFFLINE' ? <WifiOff className="h-3 w-3" /> : <Wifi className="h-3 w-3" />}
+            {networkStatus === 'OFFLINE' ? 'OFFLINE MODE' : 'ONLINE'}
+          </span>
+          {dbHealth && networkStatus !== 'OFFLINE' && (
             <span
               className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono-num border ${
                 dbHealth.ok
@@ -210,9 +380,12 @@ export default function LoginPage() {
               }`}
             >
               <Database className="h-3 w-3" />
-              {dbHealth.ok ? `System Online (${dbHealth.latencyMs ?? 0}ms)` : 'System Check'}
+              {dbHealth.ok ? `Central DB (${dbHealth.latencyMs ?? 0}ms)` : 'DB Offline'}
             </span>
           )}
+          <span className="hidden md:inline text-[10px] text-slate-400">
+            {deviceIdentity.deviceName}
+          </span>
           <button
             type="button"
             onClick={toggleDarkMode}
@@ -364,10 +537,40 @@ export default function LoginPage() {
                         </button>
                       </div>
                       <p className="text-[11px] text-slate-400 mt-1.5">
-                        Automatically opens your assigned company workspace and role permissions.
+                        Automatically opens your assigned company workspace and role permissions (works offline too).
                       </p>
                     </div>
                   </div>
+
+                  {availableDatabases.length > 0 && (
+                    <div className="pt-1">
+                      <label
+                        htmlFor="login-company-fy"
+                        className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1"
+                      >
+                        <CalendarDays className="h-3.5 w-3.5 text-blue-600" />
+                        Company &amp; Financial Year Database
+                      </label>
+                      <select
+                        id="login-company-fy"
+                        value={selectedCompanyId}
+                        onChange={(e) => setSelectedCompanyId(e.target.value)}
+                        className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-medium"
+                      >
+                        <option value="">CURRENT FINANCIAL YEAR (Automatic Default)</option>
+                        {availableDatabases.map((db) => (
+                          <option key={db.id} value={db.id}>
+                            {db.databaseName || db.name}
+                            {db.isCurrentFiscalYear
+                              ? ' — CURRENT FINANCIAL YEAR'
+                              : db.fiscalYear
+                                ? ` (FY ${db.fiscalYear})`
+                                : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
                     <div className="flex flex-col gap-1">

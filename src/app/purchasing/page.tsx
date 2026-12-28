@@ -6,6 +6,7 @@ import { AppShell } from '@/components/AppShell';
 import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
 import { calculateDocumentLine, formatMoney } from '@/lib/money';
+import { getOfflineSnapshotData, offlineSubmit } from '@/lib/offline/sync-client';
 
 interface PurchaseDoc {
   id: string;
@@ -43,39 +44,64 @@ export default function PurchasingPage() {
   >([]);
 
   const loadLookups = useCallback(async () => {
-    const [sRes, pRes] = await Promise.all([
-      fetch('/api/purchasing/suppliers', { cache: 'no-store' }),
-      fetch('/api/inventory/products', { cache: 'no-store' }),
-    ]);
-    if (sRes.ok) setSuppliers((await sRes.json()).suppliers ?? []);
-    if (pRes.ok) setProducts((await pRes.json()).products ?? []);
-  }, []);
+    try {
+      const [sRes, pRes] = await Promise.all([
+        fetch('/api/purchasing/suppliers', { cache: 'no-store' }),
+        fetch('/api/inventory/products', { cache: 'no-store' }),
+      ]);
+      if (sRes.ok) setSuppliers((await sRes.json()).suppliers ?? []);
+      if (pRes.ok) setProducts((await pRes.json()).products ?? []);
+      if (sRes.ok || pRes.ok) return;
+    } catch {
+      // Offline snapshot fallback
+    }
+    if (session?.company.id) {
+      const snap = await getOfflineSnapshotData(session.company.id).catch(() => null);
+      if (snap) {
+        if (Array.isArray(snap.suppliers)) setSuppliers(snap.suppliers as typeof suppliers);
+        if (Array.isArray(snap.products)) setProducts(snap.products as typeof products);
+      }
+    }
+  }, [session]);
 
   const loadData = useCallback(async () => {
     setQueryLoading(true);
     try {
-      const dRes = await fetch(
-        `/api/purchasing/documents${tab !== 'ALL' ? `?docType=${tab}` : ''}`,
-        { cache: 'no-store' }
-      );
-      if (dRes.ok) {
-        const all = ((await dRes.json()).documents ?? []) as PurchaseDoc[];
-        const q = search.trim().toLowerCase();
-        setDocs(
-          q
-            ? all.filter(
-                (d) =>
-                  d.docNumber.toLowerCase().includes(q) ||
-                  d.supplier.name.toLowerCase().includes(q)
-              )
-            : all
+      let all: PurchaseDoc[] = [];
+      let ok = false;
+      try {
+        const dRes = await fetch(
+          `/api/purchasing/documents${tab !== 'ALL' ? `?docType=${tab}` : ''}`,
+          { cache: 'no-store' }
         );
-        setHasQueried(true);
+        if (dRes.ok) {
+          all = ((await dRes.json()).documents ?? []) as PurchaseDoc[];
+          ok = true;
+        }
+      } catch {
+        // Offline snapshot fallback
       }
+      if (!ok && session?.company.id) {
+        const snap = await getOfflineSnapshotData(session.company.id).catch(() => null);
+        all = ((snap?.purchaseDocuments ?? []) as PurchaseDoc[]).filter(
+          (d) => tab === 'ALL' || d.docType === tab
+        );
+      }
+      const q = search.trim().toLowerCase();
+      setDocs(
+        q
+          ? all.filter(
+              (d) =>
+                d.docNumber.toLowerCase().includes(q) ||
+                d.supplier.name.toLowerCase().includes(q)
+            )
+          : all
+      );
+      setHasQueried(true);
     } finally {
       setQueryLoading(false);
     }
-  }, [tab, search]);
+  }, [tab, search, session?.company.id]);
 
   useEffect(() => {
     let active = true;
@@ -112,38 +138,49 @@ export default function PurchasingPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch('/api/purchasing/documents', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        docType,
-        docDate,
-        branchId,
-        warehouseId,
-        supplierId,
-        reference: reference || null,
-        currencyCode,
-        pricingMode: 'EXCLUSIVE',
-        postImmediately:
-          docType === 'GOODS_RECEIVED_NOTE' ||
-          docType === 'SUPPLIER_INVOICE' ||
-          docType === 'SUPPLIER_CREDIT_NOTE',
-        lines,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      notify(data.error ?? 'Failed to save purchase document', 'error');
-      return;
-    }
-    if (data.pendingApproval) {
-      notify('Purchase Order submitted to Manager Approval queue.', 'info');
+    try {
+      const outcome = await offlineSubmit<{
+        document?: PurchaseDoc;
+        pendingApproval?: boolean;
+      }>({
+        companyId: session?.company.id ?? '',
+        entityType: 'PURCHASE_DOC',
+        summary: `${docType} (${currencyCode})`,
+        payload: {
+          docType,
+          docDate,
+          branchId,
+          warehouseId,
+          supplierId,
+          reference: reference || null,
+          currencyCode,
+          pricingMode: 'EXCLUSIVE',
+          postImmediately:
+            docType === 'GOODS_RECEIVED_NOTE' ||
+            docType === 'SUPPLIER_INVOICE' ||
+            docType === 'SUPPLIER_CREDIT_NOTE',
+          lines,
+        },
+        onlineEndpoint: '/api/purchasing/documents',
+      });
+      if (outcome.mode === 'OFFLINE_QUEUED') {
+        notify(`Offline: ${docType} (${outcome.queueItem.provisionalNumber}) queued for central sync.`, 'info');
+        setShowBuilder(false);
+        await loadData();
+        return;
+      }
+      const data = outcome.data;
+      if (data.pendingApproval) {
+        notify('Purchase Order submitted to Manager Approval queue.', 'info');
+        setShowBuilder(false);
+        return;
+      }
+      notify(`${data.document?.docNumber ?? docType} saved.`);
       setShowBuilder(false);
-      return;
+      await loadData();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to save purchase document', 'error');
     }
-    notify(`${data.document.docNumber} saved.`);
-    setShowBuilder(false);
-    await loadData();
   };
 
   const handleConvert = async (sourceId: string, targetDocType: string) => {

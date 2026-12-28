@@ -18,6 +18,7 @@ import { useApp } from '@/components/AppContext';
 import { A4DocumentPrintout } from '@/components/A4DocumentPrintout';
 import { calculateDocumentLine, formatMoney } from '@/lib/money';
 import { generateSalesDocumentPdf } from '@/lib/export-utils';
+import { getOfflineSnapshotData, offlineSubmit } from '@/lib/offline/sync-client';
 
 interface SalesDoc {
   id: string;
@@ -178,32 +179,67 @@ export default function SalesPage() {
   >([]);
 
   const loadLookups = useCallback(async () => {
-    const [cRes, pRes, seqRes] = await Promise.all([
-      fetch('/api/sales/customers', { cache: 'no-store' }),
-      fetch('/api/inventory/products', { cache: 'no-store' }),
-      fetch('/api/sales/documents?docType=QUOTATION', { cache: 'no-store' }),
-    ]);
-    if (seqRes.ok) {
-      const seqData = await seqRes.json();
-      if (seqData.nextNumbers) setNextNumbers(seqData.nextNumbers);
-    }
-    if (cRes.ok) {
-      const custs = ((await cRes.json()).customers ?? []) as CustomerOption[];
-      setCustomers(custs);
-      setCustomerId((prev) => prev || custs[0]?.id || '');
-      if (custs[0]) {
-        const first = custs[0];
-        setBillToName((prev) => prev || first.name);
-        setBillToAddress((prev) => prev || first.physicalAddress || first.billingAddress || '');
-        setBillToPhone((prev) => prev || first.phone || '');
-        setBillToVatNo((prev) => prev || first.vatNumber || '');
-        setBillToTinNo((prev) => prev || first.taxNumber || '');
+    try {
+      const [cRes, pRes, seqRes] = await Promise.all([
+        fetch('/api/sales/customers', { cache: 'no-store' }),
+        fetch('/api/inventory/products', { cache: 'no-store' }),
+        fetch('/api/sales/documents?docType=QUOTATION', { cache: 'no-store' }),
+      ]);
+      if (seqRes.ok) {
+        const seqData = await seqRes.json();
+        if (seqData.nextNumbers) setNextNumbers(seqData.nextNumbers);
       }
+      if (cRes.ok) {
+        const custs = ((await cRes.json()).customers ?? []) as CustomerOption[];
+        setCustomers(custs);
+        setCustomerId((prev) => prev || custs[0]?.id || '');
+        if (custs[0]) {
+          const first = custs[0];
+          setBillToName((prev) => prev || first.name);
+          setBillToAddress((prev) => prev || first.physicalAddress || first.billingAddress || '');
+          setBillToPhone((prev) => prev || first.phone || '');
+          setBillToVatNo((prev) => prev || first.vatNumber || '');
+          setBillToTinNo((prev) => prev || first.taxNumber || '');
+        }
+      }
+      if (pRes.ok) {
+        const prods = ((await pRes.json()).products ?? []) as ProductOption[];
+        setProducts(prods);
+        if (prods[0]) {
+          setLines((prev) =>
+            prev.length > 0
+              ? prev
+              : [
+                  {
+                    productId: prods[0].id,
+                    itemCode: prods[0].code,
+                    description: prods[0].name,
+                    unit: prods[0].unit,
+                    qty: 1,
+                    unitPriceForeign: prods[0].sellingPrice,
+                    discountPct: 0,
+                    taxRate: prods[0].taxCode?.rate ?? 15,
+                  },
+                ]
+          );
+        }
+      }
+      if (cRes.ok || pRes.ok) return;
+    } catch {
+      // Offline snapshot fallback below
     }
-    if (pRes.ok) {
-      const prods = ((await pRes.json()).products ?? []) as ProductOption[];
-      setProducts(prods);
-      if (prods[0]) {
+    const cid = session?.company.id || (typeof localStorage !== 'undefined' ? localStorage.getItem('sb263_last_company_id') || '' : '');
+    const snap = cid ? await getOfflineSnapshotData(cid).catch(() => null) : null;
+    if (snap) {
+      const custs = (snap.customers ?? []) as CustomerOption[];
+      const prods = (snap.products ?? []) as ProductOption[];
+      if (custs.length > 0) {
+        setCustomers(custs);
+        setCustomerId((prev) => prev || custs[0].id);
+        setBillToName((prev) => prev || custs[0].name);
+      }
+      if (prods.length > 0) {
+        setProducts(prods);
         setLines((prev) =>
           prev.length > 0
             ? prev
@@ -216,50 +252,65 @@ export default function SalesPage() {
                   qty: 1,
                   unitPriceForeign: prods[0].sellingPrice,
                   discountPct: 0,
-                  taxRate: prods[0].taxCode?.rate ?? 15,
+                  taxRate: 15,
                 },
               ]
         );
       }
+      return;
     }
-  }, []);
+  }, [session]);
 
   const runDocumentQuery = useCallback(
     async (overrideTab?: string) => {
       const activeType = overrideTab ?? tab;
       setQueryLoading(true);
       try {
-        const res = await fetch(
-          `/api/sales/documents${activeType !== 'ALL' ? `?docType=${activeType}` : ''}`,
-          { cache: 'no-store' }
-        );
-        if (res.ok) {
-          const resJson = await res.json();
-          if (resJson.nextNumbers) setNextNumbers(resJson.nextNumbers);
-          const allDocs = (resJson.documents ?? []) as SalesDoc[];
-          const searchLower = querySearch.trim().toLowerCase();
-          const filtered = allDocs.filter((d) => {
-            const iso = new Date(d.docDate).toISOString().slice(0, 10);
-            if (queryFrom && iso < queryFrom) return false;
-            if (queryTo && iso > queryTo) return false;
-            if (
-              searchLower &&
-              !d.docNumber.toLowerCase().includes(searchLower) &&
-              !d.customer.name.toLowerCase().includes(searchLower) &&
-              !d.customer.code.toLowerCase().includes(searchLower)
-            ) {
-              return false;
-            }
-            return true;
-          });
-          setDocs(filtered);
-          setHasQueried(true);
+        let allDocs: SalesDoc[] = [];
+        let fetchedOk = false;
+        try {
+          const res = await fetch(
+            `/api/sales/documents${activeType !== 'ALL' ? `?docType=${activeType}` : ''}`,
+            { cache: 'no-store' }
+          );
+          if (res.ok) {
+            const resJson = await res.json();
+            if (resJson.nextNumbers) setNextNumbers(resJson.nextNumbers);
+            allDocs = (resJson.documents ?? []) as SalesDoc[];
+            fetchedOk = true;
+          }
+        } catch {
+          // Offline fallback below
         }
+        if (!fetchedOk && session?.company.id) {
+          const snap = await getOfflineSnapshotData(session.company.id).catch(() => null);
+          const cachedDocs = ((snap?.salesDocuments ?? []) as SalesDoc[]).filter(
+            (d) => activeType === 'ALL' || d.docType === activeType
+          );
+          allDocs = cachedDocs;
+        }
+        const searchLower = querySearch.trim().toLowerCase();
+        const filtered = allDocs.filter((d) => {
+          const iso = new Date(d.docDate).toISOString().slice(0, 10);
+          if (queryFrom && iso < queryFrom) return false;
+          if (queryTo && iso > queryTo) return false;
+          if (
+            searchLower &&
+            !d.docNumber.toLowerCase().includes(searchLower) &&
+            !d.customer.name.toLowerCase().includes(searchLower) &&
+            !d.customer.code.toLowerCase().includes(searchLower)
+          ) {
+            return false;
+          }
+          return true;
+        });
+        setDocs(filtered);
+        setHasQueried(true);
       } finally {
         setQueryLoading(false);
       }
     },
-    [tab, queryFrom, queryTo, querySearch]
+    [tab, queryFrom, queryTo, querySearch, session?.company.id]
   );
 
   useEffect(() => {
@@ -398,67 +449,81 @@ export default function SalesPage() {
     }
     setSubmitting(true);
     try {
-      const res = await fetch('/api/sales/documents', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          docType,
-          docDate,
-          dueDate: dueDate || null,
-          expiryDate: docType === 'QUOTATION' ? dueDate || null : null,
-          branchId,
-          warehouseId,
-          customerId,
-          salesCode: salesRep || null,
-          reference: reference || null,
-          sourceDocumentId,
+      const payload = {
+        docType,
+        docDate,
+        dueDate: dueDate || null,
+        expiryDate: docType === 'QUOTATION' ? dueDate || null : null,
+        branchId,
+        warehouseId,
+        customerId,
+        salesCode: salesRep || null,
+        reference: reference || null,
+        sourceDocumentId,
+        reason: reason || null,
+        notes: notes || null,
+        currencyCode,
+        pricingMode,
+        overallDiscountPct,
+        restockItems,
+        terms: terms || null,
+        customerSnapshotJson: {
+          accountCode: selectedCustomer?.code || null,
+          name: billToName || selectedCustomer?.name || null,
+          address: billToAddress || null,
+          phone: billToPhone || null,
+          vatNumber: billToVatNo || null,
+          taxNumber: billToTinNo || null,
+          pageNumber: pageNumber || '1',
+          salesRep: salesRep || null,
+          validThrough: dueDate || null,
           reason: reason || null,
-          notes: notes || null,
-          currencyCode,
-          pricingMode,
-          overallDiscountPct,
-          restockItems,
-          terms: terms || null,
-          customerSnapshotJson: {
-            accountCode: selectedCustomer?.code || null,
-            name: billToName || selectedCustomer?.name || null,
-            address: billToAddress || null,
-            phone: billToPhone || null,
-            vatNumber: billToVatNo || null,
-            taxNumber: billToTinNo || null,
-            pageNumber: pageNumber || '1',
-            salesRep: salesRep || null,
-            validThrough: dueDate || null,
-            reason: reason || null,
-          },
-          postImmediately: !onHold && (docType === 'TAX_INVOICE' || docType === 'CREDIT_NOTE'),
-          lines: lines.map((l) => ({ ...l, productId: l.productId || null })),
-          immediatePayment:
-            docType === 'TAX_INVOICE' && payImmediately && Number(payAmount) > 0
-              ? {
-                  paymentMethod: payMethod,
-                  bankAccountId: payBankId || null,
-                  amountForeign: Number(payAmount),
-                }
-              : null,
-        }),
+        },
+        postImmediately: !onHold && (docType === 'TAX_INVOICE' || docType === 'CREDIT_NOTE'),
+        lines: lines.map((l) => ({ ...l, productId: l.productId || null })),
+        immediatePayment:
+          docType === 'TAX_INVOICE' && payImmediately && Number(payAmount) > 0
+            ? {
+                paymentMethod: payMethod,
+                bankAccountId: payBankId || null,
+                amountForeign: Number(payAmount),
+              }
+            : null,
+      };
+      const outcome = await offlineSubmit<{
+        document?: SalesDoc;
+        pendingApproval?: boolean;
+      }>({
+        companyId: session?.company.id ?? '',
+        entityType: 'SALES_DOC',
+        summary: `${docType} for ${billToName || selectedCustomer?.name || 'Customer'} (${currencyCode} ${totals.total.toFixed(2)})`,
+        payload,
+        onlineEndpoint: '/api/sales/documents',
       });
-    const d = await res.json();
-    if (!res.ok) {
-      notify(d.error ?? 'Failed to save document', 'error');
-      return;
-    }
-    if (d.pendingApproval) {
-      notify('Submitted for manager approval (Approval Workflow / SoD).', 'info');
-      return;
-    }
-    notify(`${d.document.docNumber} saved.`);
-    setPreviewDoc(d.document);
-    if (session?.company.invoiceTemplateJson?.autoPrintInvoice && d.document.docType === 'TAX_INVOICE') {
-      setTimeout(() => window.print(), 250);
-    }
-    void loadLookups();
-    if (hasQueried) await runDocumentQuery();
+      if (outcome.mode === 'OFFLINE_QUEUED') {
+        notify(
+          `Offline Mode: ${docType} (${outcome.queueItem.provisionalNumber}) saved locally & queued for automatic central sync.`,
+          'info'
+        );
+        if (hasQueried) await runDocumentQuery();
+        return;
+      }
+      const d = outcome.data;
+      if (d.pendingApproval) {
+        notify('Submitted for manager approval (Approval Workflow / SoD).', 'info');
+        return;
+      }
+      if (d.document) {
+        notify(`${d.document.docNumber} saved.`);
+        setPreviewDoc(d.document);
+        if (session?.company.invoiceTemplateJson?.autoPrintInvoice && d.document.docType === 'TAX_INVOICE') {
+          setTimeout(() => window.print(), 250);
+        }
+      }
+      void loadLookups();
+      if (hasQueried) await runDocumentQuery();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to save document', 'error');
     } finally {
       setSubmitting(false);
     }

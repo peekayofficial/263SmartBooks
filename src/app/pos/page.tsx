@@ -28,6 +28,11 @@ import { AppShell } from '@/components/AppShell';
 import { A4DocumentPrintout } from '@/components/A4DocumentPrintout';
 import { useApp } from '@/components/AppContext';
 import { calculateDocumentLine, formatMoney } from '@/lib/money';
+import {
+  getOfflineSnapshotData,
+  offlineSubmit,
+  queueOfflineTransaction,
+} from '@/lib/offline/sync-client';
 import { generateSalesDocumentPdf } from '@/lib/export-utils';
 
 interface PosProduct {
@@ -282,17 +287,25 @@ export default function PosPage() {
         } catch {}
       }
     } catch {
-      // Load cached catalog for offline POS continuity
+      // Load cached catalog from IndexedDB / localStorage for offline POS continuity
+      const cid = session?.company.id || localStorage.getItem('sb263_last_company_id') || '';
+      const snap = cid ? await getOfflineSnapshotData(cid).catch(() => null) : null;
+      if (snap) {
+        if (Array.isArray(snap.products)) setProducts(snap.products as PosProduct[]);
+        if (Array.isArray(snap.customers)) setCustomers(snap.customers as PosCustomer[]);
+        if (Array.isArray(snap.posShifts)) setShifts(snap.posShifts as PosShift[]);
+        if (Array.isArray(snap.posSales)) setSales(snap.posSales as PosSaleRow[]);
+      }
       try {
         const cachedP = localStorage.getItem('sb263_pos_products');
         const cachedC = localStorage.getItem('sb263_pos_customers');
         const cachedS = localStorage.getItem('sb263_pos_shifts');
-        if (cachedP) setProducts(JSON.parse(cachedP));
-        if (cachedC) setCustomers(JSON.parse(cachedC));
-        if (cachedS) setShifts(JSON.parse(cachedS));
+        if (!snap && cachedP) setProducts(JSON.parse(cachedP));
+        if (!snap && cachedC) setCustomers(JSON.parse(cachedC));
+        if (!snap && cachedS) setShifts(JSON.parse(cachedS));
       } catch {}
     }
-  }, []);
+  }, [session?.company.id]);
 
   const syncOfflineTransactions = useCallback(async () => {
     const raw = localStorage.getItem('sb263_pos_offline_queue');
@@ -467,31 +480,48 @@ export default function PosPage() {
       const code =
         custDetails.accountCode.trim().toUpperCase() ||
         `CUST-${Math.floor(100 + Math.random() * 900)}`;
-      const res = await fetch('/api/sales/customers', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          code,
-          name: custDetails.name.trim(),
-          phone: custDetails.phone || null,
-          billingAddress: custDetails.address || null,
-          physicalAddress: custDetails.address || null,
-          vatNumber: custDetails.vatNumber || null,
-          taxNumber: custDetails.taxNumber || null,
-          currencyCode: posCurrency || session?.company.baseCurrencyCode || 'USD',
-          creditLimit: 2000,
-          paymentTermsDays: 30,
-        }),
+      const custPayload = {
+        code,
+        name: custDetails.name.trim(),
+        phone: custDetails.phone || null,
+        billingAddress: custDetails.address || null,
+        physicalAddress: custDetails.address || null,
+        vatNumber: custDetails.vatNumber || null,
+        taxNumber: custDetails.taxNumber || null,
+        currencyCode: posCurrency || session?.company.baseCurrencyCode || 'USD',
+        creditLimit: 2000,
+        paymentTermsDays: 30,
+      };
+      const outcome = await offlineSubmit<{ customer: PosCustomer }>({
+        companyId: session?.company.id ?? '',
+        entityType: 'CUSTOMER',
+        summary: `New POS Customer ${code} (${custPayload.name})`,
+        provisionalNumber: code,
+        payload: custPayload,
+        onlineEndpoint: '/api/sales/customers',
       });
-      const data = await res.json();
-      if (!res.ok) {
-        notify(data.error ?? 'Failed to save customer', 'error');
+      if (outcome.mode === 'OFFLINE_QUEUED') {
+        const offlineCust: PosCustomer = {
+          id: outcome.queueItem.localTempId || outcome.queueItem.clientTxId,
+          code,
+          name: custPayload.name,
+          phone: custPayload.phone,
+          physicalAddress: custPayload.physicalAddress,
+          billingAddress: custPayload.billingAddress,
+          vatNumber: custPayload.vatNumber,
+          taxNumber: custPayload.taxNumber,
+        };
+        setCustomers((prev) => [offlineCust, ...prev]);
+        setCustomerId(offlineCust.id);
+        setCustDetails((p) => ({ ...p, accountCode: code }));
+        setShowCustomerDropdown(false);
+        notify(`Offline: Customer ${code} saved locally & queued for sync.`, 'info');
         return;
       }
-      notify(`Customer ${data.customer.code} added and selected.`);
+      notify(`Customer ${outcome.data.customer.code} added and selected.`);
       await loadPos();
-      setCustomerId(data.customer.id);
-      setCustDetails((p) => ({ ...p, accountCode: data.customer.code }));
+      setCustomerId(outcome.data.customer.id);
+      setCustDetails((p) => ({ ...p, accountCode: outcome.data.customer.code }));
       setShowCustomerDropdown(false);
     } finally {
       setSavingCustomer(false);
@@ -676,54 +706,63 @@ export default function PosPage() {
       ? `${salesmanCode.replace('SALES', 'Sales ')} (${salesmanName.trim()})`
       : salesmanCode.replace('SALES', 'Sales ');
 
-    const res = await fetch('/api/sales/documents', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        docType: 'QUOTATION',
-        docDate: new Date().toISOString().slice(0, 10),
-        dueDate: custDetails.validThrough || null,
-        expiryDate: custDetails.validThrough || null,
-        branchId,
-        warehouseId,
-        customerId: targetCustomerId,
-        salesCode: salesmanCode,
-        reference: orderNumber || 'POS Quotation',
+    const quotePayload = {
+      docType: 'QUOTATION',
+      docDate: new Date().toISOString().slice(0, 10),
+      dueDate: custDetails.validThrough || null,
+      expiryDate: custDetails.validThrough || null,
+      branchId,
+      warehouseId,
+      customerId: targetCustomerId,
+      salesCode: salesmanCode,
+      reference: orderNumber || 'POS Quotation',
+      reason: custDetails.reason || null,
+      currencyCode: posCurrency || session?.company.baseCurrencyCode || 'USD',
+      pricingMode: 'INCLUSIVE',
+      overallDiscountPct,
+      postImmediately: false,
+      customerSnapshotJson: {
+        accountCode: custDetails.accountCode || selectedCustomer?.code || 'CASH',
+        name: custDetails.name || selectedCustomer?.name || 'Walk-In Customer',
+        address: custDetails.address || null,
+        phone: custDetails.phone || null,
+        vatNumber: custDetails.vatNumber || null,
+        taxNumber: custDetails.taxNumber || null,
+        salesRep: repLabel,
+        validThrough: custDetails.validThrough || null,
         reason: custDetails.reason || null,
-        currencyCode: posCurrency || session?.company.baseCurrencyCode || 'USD',
-        pricingMode: 'INCLUSIVE',
-        overallDiscountPct,
-        postImmediately: false,
-        customerSnapshotJson: {
-          accountCode: custDetails.accountCode || selectedCustomer?.code || 'CASH',
-          name: custDetails.name || selectedCustomer?.name || 'Walk-In Customer',
-          address: custDetails.address || null,
-          phone: custDetails.phone || null,
-          vatNumber: custDetails.vatNumber || null,
-          taxNumber: custDetails.taxNumber || null,
-          salesRep: repLabel,
-          validThrough: custDetails.validThrough || null,
-          reason: custDetails.reason || null,
-        },
-        lines: cart.map((c) => ({
-          productId: c.productId,
-          itemCode: c.code,
-          description: c.name,
-          unit: 'Each',
-          qty: c.qty,
-          unitPriceForeign: c.price,
-          discountPct: c.discountPct,
-          taxRate: c.taxRate,
-        })),
-      }),
+      },
+      lines: cart.map((c) => ({
+        productId: c.productId,
+        itemCode: c.code,
+        description: c.name,
+        unit: 'Each',
+        qty: c.qty,
+        unitPriceForeign: c.price,
+        discountPct: c.discountPct,
+        taxRate: c.taxRate,
+      })),
+    };
+
+    const outcome = await offlineSubmit<{ document: Parameters<typeof A4DocumentPrintout>[0]['doc'] }>({
+      companyId: session?.company.id ?? '',
+      entityType: 'SALES_DOC',
+      summary: `POS Quotation by ${repLabel} (${quotePayload.currencyCode})`,
+      payload: quotePayload,
+      onlineEndpoint: '/api/sales/documents',
     });
-    const data = await res.json();
-    if (!res.ok) {
-      notify(data.error ?? 'Failed to save POS quotation', 'error');
+    if (outcome.mode === 'OFFLINE_QUEUED') {
+      notify(
+        `Offline: Quotation ${outcome.queueItem.provisionalNumber} saved locally & queued for sync.`,
+        'info'
+      );
+      setCart([]);
+      setOrderNumber('');
+      setRecalledQuoteId(null);
       return;
     }
-    notify(`Quotation ${data.document.docNumber} saved by ${repLabel}.`);
-    setQuotePreview(data.document);
+    notify(`Quotation ${outcome.data.document.docNumber} saved by ${repLabel}.`);
+    setQuotePreview(outcome.data.document);
     setCart([]);
     setOrderNumber('');
     setRecalledQuoteId(null);
@@ -796,6 +835,16 @@ export default function PosPage() {
         currencyCode: salePayload.currencyCode,
         payload: salePayload,
       };
+      if (session?.company.id) {
+        void queueOfflineTransaction({
+          companyId: session.company.id,
+          entityType: 'POS_SALE',
+          summary: `POS Split Sale ${salePayload.currencyCode} ${total.toFixed(2)}`,
+          provisionalNumber: queuedTx.receiptLabel,
+          payload: salePayload,
+          clientTxId,
+        });
+      }
       const nextQueue = [...offlineQueue, queuedTx];
       setOfflineQueue(nextQueue);
       try {
@@ -949,6 +998,16 @@ export default function PosPage() {
           currencyCode: salePayload.currencyCode,
           payload: salePayload,
         };
+        if (session?.company.id) {
+          void queueOfflineTransaction({
+            companyId: session.company.id,
+            entityType: 'POS_SALE',
+            summary: `POS ${method} Sale ${salePayload.currencyCode} ${total.toFixed(2)}`,
+            provisionalNumber: queuedTx.receiptLabel,
+            payload: salePayload,
+            clientTxId,
+          });
+        }
         const nextQueue = [...offlineQueue, queuedTx];
         setOfflineQueue(nextQueue);
         try {

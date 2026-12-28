@@ -6,6 +6,7 @@ import { AppShell } from '@/components/AppShell';
 import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
+import { getOfflineSnapshotData, offlineSubmit } from '@/lib/offline/sync-client';
 
 interface MovementRow {
   id: string;
@@ -39,14 +40,29 @@ export default function InventoryOperationsPage() {
   const [isDamaged, setIsDamaged] = useState(false);
 
   const loadProducts = useCallback(async () => {
-    const pRes = await fetch('/api/inventory/products', { cache: 'no-store' });
-    if (pRes.ok) {
-      const p = await pRes.json();
-      const nonServices = (p.products ?? []).filter((x: { isService: boolean }) => !x.isService);
-      setProducts(nonServices);
-      if (!productId && nonServices[0]) setProductId(nonServices[0].id);
+    try {
+      const pRes = await fetch('/api/inventory/products', { cache: 'no-store' });
+      if (pRes.ok) {
+        const p = await pRes.json();
+        const nonServices = (p.products ?? []).filter((x: { isService: boolean }) => !x.isService);
+        setProducts(nonServices);
+        if (!productId && nonServices[0]) setProductId(nonServices[0].id);
+        return;
+      }
+    } catch {
+      // Offline snapshot fallback
     }
-  }, [productId]);
+    if (session?.company.id) {
+      const snap = await getOfflineSnapshotData(session.company.id).catch(() => null);
+      if (snap && Array.isArray(snap.products)) {
+        const nonServices = (snap.products as { id: string; code: string; name: string; isService: boolean }[]).filter(
+          (x) => !x.isService
+        );
+        setProducts(nonServices);
+        if (!productId && nonServices[0]) setProductId(nonServices[0].id);
+      }
+    }
+  }, [productId, session]);
 
   const loadData = useCallback(async () => {
     setQueryLoading(true);
@@ -90,37 +106,44 @@ export default function InventoryOperationsPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch('/api/inventory/operations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        operationType: opType,
-        opDate,
-        fromWarehouseId,
-        toWarehouseId: opType === 'TRANSFER' ? toWarehouseId : null,
-        reason,
-        lines: [
-          {
-            productId,
-            qty: Number(qty),
-            isDamaged,
-          },
-        ],
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      notify(data.error ?? 'Operation failed', 'error');
-      return;
-    }
-    if (data.pendingApproval) {
-      notify('Stock adjustment exceeded approval limit and was queued in Security Center.', 'info');
+    try {
+      const outcome = await offlineSubmit<{ operation?: { docNumber: string }; pendingApproval?: boolean }>({
+        companyId: session?.company.id ?? '',
+        entityType: 'INVENTORY_OP',
+        summary: `Stock ${opType}: ${reason || 'Adjustment'}`,
+        payload: {
+          operationType: opType,
+          opDate,
+          fromWarehouseId,
+          toWarehouseId: opType === 'TRANSFER' ? toWarehouseId : null,
+          reason,
+          lines: [
+            {
+              productId,
+              qty: Number(qty),
+              isDamaged,
+            },
+          ],
+        },
+        onlineEndpoint: '/api/inventory/operations',
+      });
+      if (outcome.mode === 'OFFLINE_QUEUED') {
+        notify(`Offline: Stock ${opType} (${outcome.queueItem.provisionalNumber}) queued for sync.`, 'info');
+        setReason('');
+        return;
+      }
+      const data = outcome.data;
+      if (data.pendingApproval) {
+        notify('Stock adjustment exceeded approval limit and was queued in Security Center.', 'info');
+        setReason('');
+        return;
+      }
+      notify(`${data.operation?.docNumber ?? opType} posted & stock ledger updated.`);
       setReason('');
-      return;
+      await loadData();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Operation failed', 'error');
     }
-    notify(`${data.operation.docNumber} posted & stock ledger updated.`);
-    setReason('');
-    await loadData();
   };
 
   const baseCurr = session?.company.baseCurrencyCode ?? 'USD';
