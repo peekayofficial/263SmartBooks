@@ -67,9 +67,17 @@ export interface AuthContext {
     logoUrl: string | null;
     zimraIntegrationMode: string;
     fiscalYearStartMonth: number;
+    planCode: string;
+    planBillingCycle: string;
+    planTrialEndsAt: string | null;
+    defaultReorderLevel: number;
+    shopJoinCode: string | null;
     invoiceTemplateJson: unknown;
     securitySettingsJson: unknown;
     backupScheduleJson: unknown;
+    moneyPlanJson: unknown;
+    taxClearanceJson: unknown;
+    zimraConfigJson: unknown;
   };
   deviceUid?: string | null;
   role: UserRole;
@@ -322,9 +330,17 @@ export async function getAuthContext(): Promise<AuthContext | null> {
       logoUrl: membership.company.logoUrl,
       zimraIntegrationMode: membership.company.zimraIntegrationMode,
       fiscalYearStartMonth: membership.company.fiscalYearStartMonth,
+      planCode: membership.company.planCode ?? 'PREMIUM',
+      planBillingCycle: membership.company.planBillingCycle ?? 'MONTHLY',
+      planTrialEndsAt: membership.company.planTrialEndsAt?.toISOString() ?? null,
+      defaultReorderLevel: membership.company.defaultReorderLevel ?? 5,
+      shopJoinCode: membership.company.shopJoinCode ?? null,
       invoiceTemplateJson: membership.company.invoiceTemplateJson,
       securitySettingsJson: membership.company.securitySettingsJson,
       backupScheduleJson: membership.company.backupScheduleJson,
+      moneyPlanJson: membership.company.moneyPlanJson,
+      taxClearanceJson: membership.company.taxClearanceJson,
+      zimraConfigJson: membership.company.zimraConfigJson,
     },
     role: membership.role,
     customRoleId: membership.customRoleId ?? null,

@@ -48,6 +48,7 @@ import { GET as posGet, POST as posPost } from '@/app/api/pos/route';
 import { POST as usersPost } from '@/app/api/users/route';
 import { GET as notificationsGet, PATCH as notificationsPatch, PUT as notificationsPut } from '@/app/api/notifications/route';
 import { GET as backupsGet, POST as backupsPost } from '@/app/api/security/backups/route';
+import { GET as shopGet, POST as shopPost } from '@/app/api/shop/route';
 import { GET as dashboardGet } from '@/app/api/dashboard/route';
 import { GET as healthGet } from '@/app/api/health/route';
 import { GET as searchGet } from '@/app/api/search/route';
@@ -1608,4 +1609,93 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     expect(Array.isArray(posFetchBody.posDocuments)).toBe(true);
     expect(posFetchBody.posDocuments.some((d: { id: string }) => d.id === draftDocId)).toBe(true);
   }, 45000);
+
+  it('Shop Hub & Subscription Plans: FREE/BASIC/BUSINESS/PREMIUM limits, ZIMRA, ITF263, Money Plan & Feedback', async () => {
+    await loginAs(ownerUsername, ownerPassword, companyId);
+
+    // 1. GET /api/shop returns catalog, join code, usage & support contact
+    const getRes = await shopGet();
+    expect(getRes.status).toBe(200);
+    const getBody = await getRes.json();
+    expect(getBody.support.helplineDisplay).toBe('0717761048');
+    expect(getBody.support.email).toBe('percivalkufamusarira1@gmail.com');
+    expect(getBody.company.shopJoinCode).toBeTruthy();
+
+    const freePlan = getBody.catalog.find((p: { code: string }) => p.code === 'FREE');
+    const basicPlan = getBody.catalog.find((p: { code: string }) => p.code === 'BASIC');
+    const bizPlan = getBody.catalog.find((p: { code: string }) => p.code === 'BUSINESS');
+    const premPlan = getBody.catalog.find((p: { code: string }) => p.code === 'PREMIUM');
+    expect(freePlan.limits.products).toBe(10);
+    expect(basicPlan.monthlyPriceUsd).toBe(1.5);
+    expect(basicPlan.yearlyPriceUsd).toBe(18);
+    expect(basicPlan.limits.products).toBe(60);
+    expect(bizPlan.monthlyPriceUsd).toBe(4.5);
+    expect(bizPlan.yearlyPriceUsd).toBe(45);
+    expect(bizPlan.limits.products).toBe(550);
+    expect(bizPlan.limits.people).toBe(3);
+    expect(premPlan.monthlyPriceUsd).toBe(9.5);
+    expect(premPlan.yearlyPriceUsd).toBe(95);
+    expect(premPlan.limits.products).toBeNull();
+
+    // 2. Update Money Plan, Reorder At, ZIMRA & ITF263 Tax Clearance
+    const optRes = await shopPost(
+      makeReq('/api/shop', 'POST', {
+        action: 'UPDATE_SHOP_OPTIONS',
+        defaultReorderLevel: 7,
+        moneyPlanJson: { monthlySalesTarget: 25000, monthlyExpenseLimit: 8000, savingsReservePct: 12 },
+        taxClearanceJson: { certificateNumber: 'ITF263-2026-8891', validUntil: '2026-12-31', holderTin: '200011223' },
+        zimraConfigJson: { fiscalDeviceId: 'FD-263-001', bpNumber: '20009911', mode: 'FDMS_TEST' },
+        zimraIntegrationMode: 'FDMS_TEST',
+      })
+    );
+    expect(optRes.status).toBe(200);
+
+    // 3. Submit feedback / rating
+    const fbRes = await shopPost(
+      makeReq('/api/shop', 'POST', {
+        action: 'SUBMIT_FEEDBACK',
+        kind: 'RATING',
+        subject: 'App Rating',
+        message: 'Very fast offline accounting!',
+        rating: 5,
+      })
+    );
+    expect(fbRes.status).toBe(200);
+
+    // 4. Switch to FREE plan and confirm team member quota (1 person) rejects adding a new user
+    const switchFreeRes = await shopPost(
+      makeReq('/api/shop', 'POST', {
+        action: 'CHANGE_PLAN',
+        planCode: 'FREE',
+        billingCycle: 'MONTHLY',
+      })
+    );
+    expect(switchFreeRes.status).toBe(200);
+
+    const blockedUserRes = await usersPost(
+      makeReq('/api/users', 'POST', {
+        name: 'Extra Staff Blocked',
+        username: `blocked-${Date.now()}`,
+        email: `blocked-${Date.now()}@test.local`,
+        password: 'Password123!',
+        role: 'SALESPERSON',
+      })
+    );
+    expect(blockedUserRes.status).toBe(403);
+
+    // 5. Upgrade back to PREMIUM Yearly
+    const switchPremRes = await shopPost(
+      makeReq('/api/shop', 'POST', {
+        action: 'CHANGE_PLAN',
+        planCode: 'PREMIUM',
+        billingCycle: 'YEARLY',
+      })
+    );
+    expect(switchPremRes.status).toBe(200);
+    const verifyRes = await shopGet();
+    const verifyBody = await verifyRes.json();
+    expect(verifyBody.plan.code).toBe('PREMIUM');
+    expect(verifyBody.billingCycle).toBe('YEARLY');
+    expect(verifyBody.company.defaultReorderLevel).toBe(7);
+  }, 30000);
 });

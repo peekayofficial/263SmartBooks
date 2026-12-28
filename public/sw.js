@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sb263-shell-v4';
+const CACHE_NAME = 'sb263-shell-v5';
 const CORE_SHELL = [
   '/',
   '/login',
@@ -24,6 +24,8 @@ const CORE_SHELL = [
   '/users',
   '/sync',
   '/backup-restore',
+  '/shop',
+  '/plan',
   '/manifest.webmanifest',
   '/263smartbooks-logo.png',
   '/263smartbooks-logo-dark.png',

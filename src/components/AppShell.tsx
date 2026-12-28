@@ -40,6 +40,8 @@ import {
   Wifi,
   WifiOff,
   CalendarDays,
+  Store,
+  Crown,
 } from 'lucide-react';
 import { useApp } from './AppContext';
 import { BrandLoadingScreen, BrandLogo } from './BrandLogo';
@@ -312,6 +314,8 @@ export function AppShell({
       id: 'setup',
       label: 'Setup',
       items: [
+        { label: 'Shop Hub & Help', href: '/shop', icon: Store },
+        { label: 'Plan & Subscription', href: '/plan', icon: Crown },
         { label: 'Currencies & Exchange Rates', href: '/currencies', icon: Coins, hidden: !canViewMod('TAX_MANAGEMENT') },
         { label: 'Users, Roles & Audit Log', href: '/users', icon: ShieldCheck, hidden: !canViewMod('USER_MANAGEMENT', perms.canManageUsers) },
         { label: 'Security, Approvals & Backups', href: '/security', icon: ShieldAlert, hidden: !canViewMod('USER_MANAGEMENT', perms.canManageUsers) && !perms.canApproveTransactions },
@@ -342,6 +346,8 @@ export function AppShell({
     { label: 'Security', href: '/security', icon: ShieldAlert, show: canViewMod('USER_MANAGEMENT', perms.canManageUsers) || perms.canApproveTransactions, tone: 'text-red-600 bg-red-50 border-red-200 hover:bg-red-100 dark:bg-red-950/50 dark:border-red-800 dark:text-red-400', activeTone: 'bg-red-600 text-white border-red-600' },
     { label: 'Offline Sync & FY', href: '/sync', icon: RefreshCw, show: true, tone: 'text-sky-700 bg-sky-50 border-sky-200 hover:bg-sky-100 dark:bg-sky-950/50 dark:border-sky-800 dark:text-sky-300', activeTone: 'bg-sky-600 text-white border-sky-600' },
     { label: 'Backup & USB', href: '/backup-restore', icon: HardDriveDownload, show: canViewMod('COMPANY_MANAGEMENT', perms.canManageSettings), tone: 'text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-300', activeTone: 'bg-amber-600 text-white border-amber-600' },
+    { label: 'Shop Hub', href: '/shop', icon: Store, show: true, tone: 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-300', activeTone: 'bg-emerald-600 text-white border-emerald-600' },
+    { label: 'Plan', href: '/plan', icon: Crown, show: true, tone: 'text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-300', activeTone: 'bg-amber-600 text-white border-amber-600' },
     { label: 'Settings', href: '/settings', icon: Settings, show: canViewMod('SYSTEM_SETTINGS', perms.canManageSettings), tone: 'text-slate-700 bg-slate-100 border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300', activeTone: 'bg-slate-800 text-white border-slate-800' },
   ].filter((t) => t.show);
 

@@ -38,6 +38,15 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.sb263-blur-figures .font-mono-num {
+  filter: blur(5px);
+  transition: filter 150ms ease;
+}
+
+.sb263-blur-figures .font-mono-num:hover {
+  filter: blur(0px);
+}
+
 @page {
   size: A4;
   margin: 10mm;

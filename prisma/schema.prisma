@@ -255,7 +255,15 @@ model Company {
   salesmanSettingsJson  Json?
   securitySettingsJson  Json?
   backupScheduleJson    Json?
-  createdAt             DateTime @default(now())
+  planCode              String    @default("PREMIUM")
+  planBillingCycle      String    @default("MONTHLY")
+  planTrialEndsAt       DateTime?
+  defaultReorderLevel   Int       @default(5)
+  shopJoinCode          String?   @unique
+  moneyPlanJson         Json?
+  taxClearanceJson      Json?
+  zimraConfigJson       Json?
+  createdAt             DateTime  @default(now())
   updatedAt             DateTime @updatedAt
 
   branches               Branch[]

@@ -130,12 +130,17 @@ export interface AppSessionData {
 }
 
 export type NetworkStatusMode = 'ONLINE' | 'OFFLINE' | 'SYNCING';
+export type AppearanceMode = 'system' | 'light' | 'dark';
 
 interface AppContextValue {
   session: AppSessionData | null;
   loading: boolean;
   darkMode: boolean;
+  appearanceMode: AppearanceMode;
+  setAppearanceMode: (mode: AppearanceMode) => void;
   toggleDarkMode: () => void;
+  hideFigures: boolean;
+  setHideFigures: (hide: boolean) => void;
   refreshSession: () => Promise<void>;
   notify: (text: string, type?: 'success' | 'error' | 'info') => void;
   networkStatus: NetworkStatusMode;
@@ -160,7 +165,9 @@ const AppContext = createContext<AppContextValue | undefined>(undefined);
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<AppSessionData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [appearanceMode, setAppearanceModeState] = useState<AppearanceMode>('system');
   const [darkMode, setDarkMode] = useState(false);
+  const [hideFigures, setHideFiguresState] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [networkStatus, setNetworkStatus] = useState<NetworkStatusMode>('ONLINE');
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
@@ -279,27 +286,71 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refreshSyncStats, triggerSync]);
 
-  useEffect(() => {
-    const saved = typeof window !== 'undefined' ? localStorage.getItem('sb263_theme') : null;
-    if (saved === 'dark') {
+  const applyThemeChoice = useCallback((mode: AppearanceMode) => {
+    if (typeof window === 'undefined') return;
+    const prefersDark =
+      mode === 'dark' ||
+      (mode === 'system' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches);
+    if (prefersDark) {
       document.documentElement.classList.add('dark');
-      Promise.resolve().then(() => setDarkMode(true));
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+    setDarkMode(prefersDark);
+  }, []);
+
+  const setAppearanceMode = useCallback(
+    (mode: AppearanceMode) => {
+      setAppearanceModeState(mode);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('sb263_theme', mode);
+      }
+      applyThemeChoice(mode);
+    },
+    [applyThemeChoice]
+  );
+
+  const setHideFigures = useCallback((hide: boolean) => {
+    setHideFiguresState(hide);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('sb263_hide_figures', hide ? '1' : '0');
+      document.documentElement.classList.toggle('sb263-blur-figures', hide);
     }
   }, []);
 
-  const toggleDarkMode = useCallback(() => {
-    setDarkMode((prev) => {
-      const next = !prev;
-      if (next) {
-        document.documentElement.classList.add('dark');
-        localStorage.setItem('sb263_theme', 'dark');
-      } else {
-        document.documentElement.classList.remove('dark');
-        localStorage.setItem('sb263_theme', 'light');
-      }
-      return next;
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const saved = localStorage.getItem('sb263_theme');
+    const initialMode: AppearanceMode =
+      saved === 'dark' ? 'dark' : saved === 'light' ? 'light' : 'system';
+    const savedHide = localStorage.getItem('sb263_hide_figures') === '1';
+
+    Promise.resolve().then(() => {
+      setAppearanceModeState(initialMode);
+      applyThemeChoice(initialMode);
+      setHideFiguresState(savedHide);
+      document.documentElement.classList.toggle('sb263-blur-figures', savedHide);
     });
-  }, []);
+
+    if (typeof window.matchMedia === 'function') {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      const onChange = () => {
+        const cur = localStorage.getItem('sb263_theme');
+        if (!cur || cur === 'system') {
+          applyThemeChoice('system');
+        }
+      };
+      mq.addEventListener?.('change', onChange);
+      return () => mq.removeEventListener?.('change', onChange);
+    }
+  }, [applyThemeChoice]);
+
+  const toggleDarkMode = useCallback(() => {
+    const nextMode: AppearanceMode = darkMode ? 'light' : 'dark';
+    setAppearanceMode(nextMode);
+  }, [darkMode, setAppearanceMode]);
 
   const refreshSession = useCallback(async () => {
     try {
@@ -393,7 +444,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         session,
         loading,
         darkMode,
+        appearanceMode,
+        setAppearanceMode,
         toggleDarkMode,
+        hideFigures,
+        setHideFigures,
         refreshSession,
         notify,
         networkStatus,

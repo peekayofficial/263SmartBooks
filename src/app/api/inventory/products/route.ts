@@ -6,6 +6,7 @@ import { hasModulePermission, requireModuleAuth } from '@/lib/auth';
 import { checkRequiresApproval } from '@/lib/security';
 import { recordAudit } from '@/lib/audit';
 import { round2, toNum } from '@/lib/money';
+import { getPlanDefinition } from '@/lib/plans';
 import { handleApiError } from '@/lib/api-utils';
 
 export async function GET(req: NextRequest) {
@@ -149,6 +150,21 @@ export async function POST(req: NextRequest) {
   try {
     const ctx = await requireModuleAuth('INVENTORY', 'CREATE');
     const body = createProductSchema.parse(await req.json());
+
+    const plan = getPlanDefinition(ctx.company.planCode);
+    if (plan.limits.products !== null) {
+      const currentCount = await prisma.product.count({
+        where: { companyId: ctx.company.id, isActive: true },
+      });
+      if (currentCount >= plan.limits.products) {
+        return NextResponse.json(
+          {
+            error: `Your ${plan.name} plan allows up to ${plan.limits.products} products. Upgrade in Shop & Plan to add more items.`,
+          },
+          { status: 403 }
+        );
+      }
+    }
 
     let categoryId = body.categoryId ?? null;
     if (!categoryId && body.newCategoryName?.trim()) {

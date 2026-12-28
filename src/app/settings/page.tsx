@@ -1200,7 +1200,7 @@ export default function SettingsPage() {
       <form onSubmit={handleSaveCompany} className="space-y-6 mb-6 text-xs">
         {/* SECTION 2: ADD PRINTERS & ADJUST PRINTING OPTIONS */}
         {showSection('PRINTERS') && (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
+          <div id="printers" className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
             <div className="px-5 py-3 bg-[#0f172a] text-white flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-bold text-xs">
                 <Printer className="h-4 w-4 text-sky-400" />
@@ -1557,7 +1557,7 @@ export default function SettingsPage() {
         {/* SECTION 3: CUSTOM LOGO & A4 BRANDING */}
         {showSection('BRANDING') && (
           <>
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <div id="branding" className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h2 className="text-sm font-bold">A4 Document Branding &amp; Custom Logo</h2>

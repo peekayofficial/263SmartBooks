@@ -1,0 +1,231 @@
+export type PlanCode = 'FREE' | 'BASIC' | 'BUSINESS' | 'PREMIUM';
+export type BillingCycle = 'MONTHLY' | 'YEARLY';
+
+export interface PlanDefinition {
+  code: PlanCode;
+  name: string;
+  tagline: string;
+  badge?: string;
+  monthlyPriceUsd: number;
+  yearlyPriceUsd: number;
+  limits: {
+    products: number | null; // null = Unlimited
+    people: number | null;
+    shops: number | null;
+    salesPerMonth: number | null;
+    quotesPerMonth: number | null;
+    currenciesAtOnce: number | null;
+    expensesPerMonth: number | null;
+    cashbookEntriesPerMonth: number | null;
+    recordsKeptLabel: string;
+  };
+  includedEveryPlan: string[];
+  features: {
+    receiptPrinting: boolean;
+    logoOnQuotesAndInvoices: boolean;
+    invoicesAndWhoHasPaid: boolean;
+    receiptPhotosOnExpenses: boolean;
+    billsRecordedForYou: boolean;
+    spendingAlerts: boolean;
+    monthStatement: boolean;
+    spreadsheetImport: boolean;
+    creditCustomers: boolean;
+    zimraFiscalisation: boolean;
+    suppliersAndOrders: boolean;
+    staffSalesTillAndAttendance: boolean;
+    extraCashBooksAndLoans: boolean;
+    reportsScope: string;
+    salesAndProfitReport: boolean;
+    stockValueReport: boolean;
+    topSellersAndSlowMoving: boolean;
+    profitByProduct: boolean;
+    filesForAccountant: boolean;
+  };
+}
+
+export const SUPPORT_CONTACT = {
+  helplineDisplay: '0717761048',
+  helplineIntl: '+263717761048',
+  whatsappUrl:
+    'https://wa.me/263717761048?text=Hello%20263%20Smart%20Books%20Support%2C%20I%20would%20like%20assistance.',
+  whatsappGroupUrl:
+    'https://wa.me/263717761048?text=Hello%2C%20please%20add%20me%20to%20the%20263%20Smart%20Books%20WhatsApp%20community%20group.',
+  email: 'percivalkufamusarira1@gmail.com',
+};
+
+export const EVERY_PLAN_INCLUDES = [
+  'Working offline (PWA + local IndexedDB)',
+  'Barcodes & quick item search',
+  'Backup & restore (.sb263bak.json)',
+  'Help from us (0717761048 · percivalkufamusarira1@gmail.com)',
+];
+
+export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
+  FREE: {
+    code: 'FREE',
+    name: 'Free',
+    tagline: 'Just starting out. 10 products · 1 person · 1 shop.',
+    monthlyPriceUsd: 0,
+    yearlyPriceUsd: 0,
+    limits: {
+      products: 10,
+      people: 1,
+      shops: 1,
+      salesPerMonth: 200,
+      quotesPerMonth: 3,
+      currenciesAtOnce: 1,
+      expensesPerMonth: 100,
+      cashbookEntriesPerMonth: 50,
+      recordsKeptLabel: '6 months',
+    },
+    includedEveryPlan: EVERY_PLAN_INCLUDES,
+    features: {
+      receiptPrinting: false,
+      logoOnQuotesAndInvoices: false,
+      invoicesAndWhoHasPaid: false,
+      receiptPhotosOnExpenses: false,
+      billsRecordedForYou: false,
+      spendingAlerts: false,
+      monthStatement: false,
+      spreadsheetImport: false,
+      creditCustomers: false,
+      zimraFiscalisation: false,
+      suppliersAndOrders: false,
+      staffSalesTillAndAttendance: false,
+      extraCashBooksAndLoans: false,
+      reportsScope: 'Today only',
+      salesAndProfitReport: false,
+      stockValueReport: false,
+      topSellersAndSlowMoving: false,
+      profitByProduct: false,
+      filesForAccountant: false,
+    },
+  },
+  BASIC: {
+    code: 'BASIC',
+    name: 'Basic',
+    tagline: 'You run the shop alone. See what you really made and print receipts. 60 products · 1 person · 1 shop.',
+    monthlyPriceUsd: 1.5,
+    yearlyPriceUsd: 18,
+    limits: {
+      products: 60,
+      people: 1,
+      shops: 1,
+      salesPerMonth: null,
+      quotesPerMonth: null,
+      currenciesAtOnce: 2,
+      expensesPerMonth: null,
+      cashbookEntriesPerMonth: null,
+      recordsKeptLabel: '2 years',
+    },
+    includedEveryPlan: EVERY_PLAN_INCLUDES,
+    features: {
+      receiptPrinting: true,
+      logoOnQuotesAndInvoices: true,
+      invoicesAndWhoHasPaid: true,
+      receiptPhotosOnExpenses: false,
+      billsRecordedForYou: false,
+      spendingAlerts: true,
+      monthStatement: true,
+      spreadsheetImport: true,
+      creditCustomers: false,
+      zimraFiscalisation: false,
+      suppliersAndOrders: false,
+      staffSalesTillAndAttendance: false,
+      extraCashBooksAndLoans: false,
+      reportsScope: 'This month & custom dates',
+      salesAndProfitReport: true,
+      stockValueReport: true,
+      topSellersAndSlowMoving: false,
+      profitByProduct: false,
+      filesForAccountant: false,
+    },
+  },
+  BUSINESS: {
+    code: 'BUSINESS',
+    name: 'Business',
+    badge: 'Best for most shops',
+    tagline: 'For a shop with staff, credit customers or ZIMRA receipts. 550 products · 3 people · 1 shop.',
+    monthlyPriceUsd: 4.5,
+    yearlyPriceUsd: 45,
+    limits: {
+      products: 550,
+      people: 3,
+      shops: 1,
+      salesPerMonth: null,
+      quotesPerMonth: null,
+      currenciesAtOnce: 6,
+      expensesPerMonth: null,
+      cashbookEntriesPerMonth: null,
+      recordsKeptLabel: '5 years',
+    },
+    includedEveryPlan: EVERY_PLAN_INCLUDES,
+    features: {
+      receiptPrinting: true,
+      logoOnQuotesAndInvoices: true,
+      invoicesAndWhoHasPaid: true,
+      receiptPhotosOnExpenses: true,
+      billsRecordedForYou: true,
+      spendingAlerts: true,
+      monthStatement: true,
+      spreadsheetImport: true,
+      creditCustomers: true,
+      zimraFiscalisation: true,
+      suppliersAndOrders: true,
+      staffSalesTillAndAttendance: true,
+      extraCashBooksAndLoans: true,
+      reportsScope: 'All historical dates & periods',
+      salesAndProfitReport: true,
+      stockValueReport: true,
+      topSellersAndSlowMoving: false,
+      profitByProduct: false,
+      filesForAccountant: true,
+    },
+  },
+  PREMIUM: {
+    code: 'PREMIUM',
+    name: 'Premium',
+    badge: 'Everything Unlimited',
+    tagline: 'See what makes you money: top sellers, slow stock & profit on every product. Unlimited products, people & shops.',
+    monthlyPriceUsd: 9.5,
+    yearlyPriceUsd: 95,
+    limits: {
+      products: null,
+      people: null,
+      shops: null,
+      salesPerMonth: null,
+      quotesPerMonth: null,
+      currenciesAtOnce: null,
+      expensesPerMonth: null,
+      cashbookEntriesPerMonth: null,
+      recordsKeptLabel: 'Unlimited',
+    },
+    includedEveryPlan: EVERY_PLAN_INCLUDES,
+    features: {
+      receiptPrinting: true,
+      logoOnQuotesAndInvoices: true,
+      invoicesAndWhoHasPaid: true,
+      receiptPhotosOnExpenses: true,
+      billsRecordedForYou: true,
+      spendingAlerts: true,
+      monthStatement: true,
+      spreadsheetImport: true,
+      creditCustomers: true,
+      zimraFiscalisation: true,
+      suppliersAndOrders: true,
+      staffSalesTillAndAttendance: true,
+      extraCashBooksAndLoans: true,
+      reportsScope: 'All years & consolidated reports',
+      salesAndProfitReport: true,
+      stockValueReport: true,
+      topSellersAndSlowMoving: true,
+      profitByProduct: true,
+      filesForAccountant: true,
+    },
+  },
+};
+
+export function getPlanDefinition(code?: string | null): PlanDefinition {
+  const normalized = (code || 'PREMIUM').toUpperCase() as PlanCode;
+  return PLAN_CATALOG[normalized] ?? PLAN_CATALOG.PREMIUM;
+}
