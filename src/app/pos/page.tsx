@@ -606,12 +606,17 @@ export default function PosPage() {
   };
 
   const printThermalReceipt = useCallback((sale: PosSaleRow) => {
-    const win = window.open('', '_blank', 'width=380,height=660');
+    const win = window.open('', '_blank', 'width=390,height=680');
     if (!win) return;
     const compName = session?.company.tradingName || session?.company.name || '263 POS';
     const tpl = session?.company.invoiceTemplateJson;
     const posPaper = tpl?.posPaperSize ?? '80mm';
     const posPrinter = tpl?.posPrinterName;
+    const marginMm = Math.max(2, Math.min(12, Number(tpl?.printMarginMm ?? 4)));
+    const fontPx =
+      tpl?.receiptFontScale === 'COMPACT' ? '10px' : tpl?.receiptFontScale === 'LARGE' ? '14px' : '12px';
+    const showLogo = tpl?.showLogoOnReceipt !== false && Boolean(session?.company.logoUrl);
+    const showTax = tpl?.showTaxBreakdown !== false;
     const widthMm = posPaper === '58mm' ? '52mm' : posPaper === 'A4' ? '190mm' : '72mm';
     const pageCss = posPaper === '58mm' ? '58mm auto' : posPaper === 'A4' ? 'A4 portrait' : '80mm auto';
     const linesHtml = sale.lines
@@ -628,12 +633,13 @@ export default function PosPage() {
       .join('');
     win.document.write(`
       <html><head><title>Receipt ${sale.receiptNumber}${posPrinter ? ` — ${posPrinter}` : ''}</title>
-      <style>@page{margin:4mm;size:${pageCss};}body{font-family:monospace;font-size:${posPaper === '58mm' ? '11px' : '12px'};width:${widthMm};margin:0 auto;color:#000;}</style>
+      <style>@page{margin:${marginMm}mm;size:${pageCss};}body{font-family:monospace;font-size:${fontPx};width:${widthMm};margin:0 auto;color:#000;}</style>
       </head><body>
         <div style="text-align:center;border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;">
+          ${showLogo && session?.company.logoUrl ? `<img src="${session.company.logoUrl}" alt="logo" style="max-height:36px;margin:0 auto 4px auto;display:block;object-fit:contain;" />` : ''}
           <strong style="font-size:14px;">${compName}</strong><br/>
           ${session?.company.address1 ?? ''} ${session?.company.city ?? ''}<br/>
-          ${session?.company.phone ?? ''} | TIN:${session?.company.taxNumber ?? '-'}<br/>
+          ${session?.company.phone ?? ''}${showTax ? ` | TIN:${session?.company.taxNumber ?? '-'}` : ''}<br/>
           <strong>${sale.saleType === 'REFUND' ? 'CREDIT NOTE / RETURN' : 'TAX INVOICE RECEIPT'}</strong><br/>
           No: ${sale.receiptNumber} | ${new Date(sale.saleDate).toLocaleString()}
           ${posPrinter ? `<div style="font-size:9px;color:#555;margin-top:2px;">Printer: ${posPrinter} (${posPaper})</div>` : ''}
@@ -641,7 +647,8 @@ export default function PosPage() {
         <div>Customer: ${sale.customer?.name ?? 'CASH / Walk-In'}</div>
         ${sale.salesmanCode ? `<div>Salesman: ${sale.salesmanCode} ${sale.salesmanName ?? ''}</div>` : ''}
         <div style="border-top:1px dashed #000;border-bottom:1px dashed #000;padding:6px 0;margin:6px 0;">${linesHtml}</div>
-        <div style="display:flex;justify-content:space-between;font-weight:bold;font-size:14px;"><span>TOTAL</span><span>${formatMoney(sale.totalForeign, sale.currencyCode)}</span></div>
+        ${showTax ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>Subtotal Excl VAT</span><span>${formatMoney(sale.subtotalForeign, sale.currencyCode)}</span></div><div style="display:flex;justify-content:space-between;font-size:11px;"><span>VAT</span><span>${formatMoney(sale.taxForeign, sale.currencyCode)}</span></div>` : ''}
+        <div style="display:flex;justify-content:space-between;font-weight:bold;font-size:14px;margin-top:2px;"><span>TOTAL</span><span>${formatMoney(sale.totalForeign, sale.currencyCode)}</span></div>
         <div style="font-size:11px;margin-top:4px;">${paysHtml}</div>
         <div style="display:flex;justify-content:space-between;margin-top:4px;"><span>Tendered:</span><span>${formatMoney(sale.tenderedForeign, sale.currencyCode)}</span></div>
         <div style="display:flex;justify-content:space-between;"><span>Change:</span><span>${formatMoney(sale.changeForeign, sale.currencyCode)}</span></div>

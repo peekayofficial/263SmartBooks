@@ -82,7 +82,7 @@ const createUserSchema = z.object({
     .min(3)
     .max(40)
     .regex(/^[a-zA-Z0-9._-]+$/, 'Username may contain letters, numbers, dots, underscores, or hyphens.'),
-  email: z.string().email(),
+  email: z.string().email().optional().or(z.literal('')),
   name: z.string().min(2),
   password: z.string().min(8),
   role: z.nativeEnum(UserRole),
@@ -122,8 +122,14 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const email = body.email.toLowerCase().trim();
     const username = body.username.toLowerCase().trim();
+    const cleanSlug = (ctx.company.slug || '263smartbooks').replace(/[^a-z0-9-]/gi, '').toLowerCase() || 'company';
+    const email = (body.email && body.email.trim().length > 0
+      ? body.email
+      : `${username}@${cleanSlug}.local`
+    )
+      .toLowerCase()
+      .trim();
     const passwordHash = await hashPassword(body.password);
 
     let matrix = body.moduleMatrix

@@ -51,6 +51,8 @@ import { GET as backupsGet, POST as backupsPost } from '@/app/api/security/backu
 import { GET as dashboardGet } from '@/app/api/dashboard/route';
 import { GET as healthGet } from '@/app/api/health/route';
 import { GET as searchGet } from '@/app/api/search/route';
+import { GET as settingsGet, PUT as settingsPut } from '@/app/api/settings/route';
+import { GET as suppliersGet } from '@/app/api/purchasing/suppliers/route';
 import { GET as integrationsGet, POST as integrationsPost } from '@/app/api/integrations/pos/route';
 
 function makeReq(path: string, method = 'GET', body?: unknown): NextRequest {
@@ -1145,6 +1147,81 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       makeReq('/api/security/backups', 'POST', { action: 'RESTORE', backupId })
     );
     expect(bkRestore.status).toBe(200);
+
+    // 4b. Multi-printer setup & restricted Salesman password-only login + assigned module enforcement
+    const printerSave = await settingsPut(
+      makeReq('/api/settings', 'PUT', {
+        action: 'UPDATE_COMPANY',
+        payload: {
+          invoiceTemplateJson: {
+            accentColor: '#EC008C',
+            a4PrinterName: 'HP LaserJet Pro M404',
+            posPrinterName: 'Epson TM-T20III (80mm)',
+            posPaperSize: '80mm',
+            a4PaperSize: 'A4',
+            printCopies: 2,
+            printMarginMm: 5,
+            receiptFontScale: 'STANDARD',
+            showLogoOnReceipt: true,
+            showTaxBreakdown: true,
+            printers: [
+              {
+                id: 'prt_pos_1',
+                name: 'Epson TM-T20III (80mm)',
+                role: 'POS',
+                connection: 'USB_SYSTEM',
+                paperSize: '80mm',
+                copies: 1,
+                isDefaultPos: true,
+              },
+              {
+                id: 'prt_a4_1',
+                name: 'HP LaserJet Pro M404',
+                role: 'A4',
+                connection: 'NETWORK_IP',
+                address: '192.168.1.50:9100',
+                paperSize: 'A4',
+                copies: 2,
+                isDefaultA4: true,
+              },
+            ],
+          },
+        },
+      })
+    );
+    expect(printerSave.status).toBe(200);
+    const settingsVerify = await (await settingsGet()).json();
+    expect(settingsVerify.company.invoiceTemplateJson.printers).toHaveLength(2);
+    expect(settingsVerify.company.invoiceTemplateJson.printMarginMm).toBe(5);
+
+    const restrictedPwd = `RestrSales@${suffix}1!`;
+    const restrictedCreate = await usersPost(
+      makeReq('/api/users', 'POST', {
+        username: `sales3_${suffix}`,
+        name: 'Salesman Slot Three',
+        password: restrictedPwd,
+        role: 'SALESPERSON',
+        salesCode: 'SALES3',
+        moduleMatrix: {
+          POS: { VIEW: true, CREATE: true, POST: true, PRINT: true },
+          QUOTATIONS: { VIEW: true, CREATE: true, EDIT: true, PRINT: true },
+          FINANCIAL_REPORTS: { VIEW: false },
+          PURCHASES: { VIEW: false },
+          SUPPLIER_ACCOUNTS: { VIEW: false },
+          SYSTEM_SETTINGS: { VIEW: false },
+        },
+      })
+    );
+    expect(restrictedCreate.status).toBe(201);
+    createdUserIds.push((await restrictedCreate.json()).user.id);
+
+    const pwdLogin = await loginPost(makeReq('/api/auth/login', 'POST', { password: restrictedPwd }));
+    expect(pwdLogin.status).toBe(200);
+    const pwdUser = await pwdLogin.json();
+    expect(pwdUser.user.salesCode).toBe('SALES3');
+    expect((await suppliersGet(makeReq('/api/purchasing/suppliers'))).status).toBe(403);
+    expect((await financialsGet(makeReq('/api/reports/financials'))).status).toBe(403);
+    expect((await settingsGet()).status).toBe(403);
 
     // 5. Cross-company tenant isolation: Register Company B and verify postJournalEntry rejects Company A's GL account!
     const regB = await registerPost(

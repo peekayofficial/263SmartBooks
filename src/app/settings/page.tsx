@@ -1,12 +1,105 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { Save, Upload, RotateCcw, Building, Warehouse as WarehouseIcon, Printer } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Save,
+  Upload,
+  RotateCcw,
+  Building,
+  Warehouse as WarehouseIcon,
+  Printer,
+  Plus,
+  Trash2,
+  UserPlus,
+  ShieldCheck,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Sliders,
+  PackageX,
+  CheckCircle2,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import type { UserRole } from '@prisma/client';
 import { AppShell } from '@/components/AppShell';
-import { useApp } from '@/components/AppContext';
+import { useApp, type PrinterProfile } from '@/components/AppContext';
+import {
+  ALL_MODULES,
+  ALL_OPERATIONS,
+  ROLE_LABELS,
+  deriveLegacyPermissionsFromMatrix,
+  getDefaultModuleMatrixForRole,
+  type ModuleKey,
+  type ModulePermissionMatrix,
+} from '@/lib/permissions';
+
+interface StaffRow {
+  id: string;
+  username: string | null;
+  email: string;
+  name: string;
+  salesCode: string | null;
+  isActive: boolean;
+  role: UserRole;
+  branchAccessMode: string;
+  allowedBranchIds: string[];
+  maxDiscountPct: number;
+  moduleMatrix: ModulePermissionMatrix;
+}
+
+interface ProductOption {
+  id: string;
+  code: string;
+  name: string;
+  sellingPrice: number;
+}
+
+type SalesmanSlotConfig = Record<string, { name?: string; restrictedProductIds?: string[] }>;
+
+const SETTINGS_MODULES_ORDER: { key: ModuleKey; label: string }[] = ALL_MODULES.map((m) => ({
+  key: m.key,
+  label: m.label,
+}));
+
+const SALESMAN_SLOTS = Array.from({ length: 20 }, (_, i) => `SALES${i + 1}`);
+
+function buildEmptyMatrix(role: UserRole): ModulePermissionMatrix {
+  return JSON.parse(JSON.stringify(getDefaultModuleMatrixForRole(role))) as ModulePermissionMatrix;
+}
+
+function buildRestrictedMatrix(allowedKeys: ModuleKey[]): ModulePermissionMatrix {
+  const base = buildEmptyMatrix('READ_ONLY_USER');
+  for (const mod of ALL_MODULES) {
+    for (const op of ALL_OPERATIONS) {
+      base[mod.key][op.key] = false;
+    }
+  }
+  for (const key of allowedKeys) {
+    base[key].VIEW = true;
+    base[key].CREATE = true;
+    base[key].POST = true;
+    base[key].PRINT = true;
+    if (key === 'QUOTATIONS' || key === 'SALES_ORDERS' || key === 'CUSTOMER_ACCOUNTS') {
+      base[key].EDIT = true;
+    }
+  }
+  return base;
+}
+
+function generateStrongStaffPassword(): string {
+  const uppers = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lowers = 'abcdefghjkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '@#$!*';
+  const pick = (s: string) => s[Math.floor(Math.random() * s.length)];
+  return `${pick(uppers)}${pick(lowers)}${pick(lowers)}${pick(digits)}${pick(digits)}${pick(symbols)}${pick(uppers)}${pick(lowers)}${pick(digits)}${pick(symbols)}`;
+}
 
 export default function SettingsPage() {
-  const { notify, refreshSession } = useApp();
+  const { session, notify, refreshSession } = useApp();
+  const [activeTab, setActiveTab] = useState<'ALL' | 'USERS' | 'PRINTERS' | 'BRANDING' | 'BRANCHES'>('ALL');
+
   const [company, setCompany] = useState({
     name: '',
     tradingName: '',
@@ -33,9 +126,32 @@ export default function SettingsPage() {
     posPaperSize: '80mm' as '80mm' | '58mm' | 'A4',
     a4PaperSize: 'A4' as 'A4' | 'A4_LANDSCAPE' | 'LETTER',
     printCopies: 1,
+    printMarginMm: 8,
+    receiptFontScale: 'STANDARD' as 'COMPACT' | 'STANDARD' | 'LARGE',
+    showLogoOnReceipt: true,
+    showTaxBreakdown: true,
     autoPrintPosReceipt: false,
     autoPrintInvoice: false,
+    autoOpenDrawer: false,
+    printers: [] as PrinterProfile[],
   });
+
+  const [newPrinter, setNewPrinter] = useState<{
+    name: string;
+    role: 'POS' | 'A4';
+    connection: 'USB_SYSTEM' | 'NETWORK_IP' | 'BLUETOOTH' | 'PDF';
+    address: string;
+    paperSize: '80mm' | '58mm' | 'A4' | 'A4_LANDSCAPE' | 'LETTER';
+    copies: number;
+  }>({
+    name: '',
+    role: 'POS',
+    connection: 'USB_SYSTEM',
+    address: '',
+    paperSize: '80mm',
+    copies: 1,
+  });
+
   const [branches, setBranches] = useState<{ id: string; code: string; name: string }[]>([]);
   const [warehouses, setWarehouses] = useState<{ id: string; code: string; name: string }[]>([]);
   const [sequences, setSequences] = useState<
@@ -44,12 +160,46 @@ export default function SettingsPage() {
   const [newBranch, setNewBranch] = useState({ code: '', name: '' });
   const [newWh, setNewWh] = useState({ code: '', name: '' });
 
+  // Staff & Salesmen Creation + Access Control state
+  const [staff, setStaff] = useState<StaffRow[]>([]);
+  const [showCreatePwd, setShowCreatePwd] = useState(true);
+  const [manualUsername, setManualUsername] = useState(false);
+  const [savingUser, setSavingUser] = useState(false);
+  const [newUser, setNewUser] = useState({
+    name: '',
+    username: '',
+    email: '',
+    password: '',
+    role: 'SALESPERSON' as UserRole,
+    salesCode: 'SALES1',
+    branchAccessMode: 'ALL' as 'ALL' | 'RESTRICTED',
+    allowedBranchIds: [] as string[],
+    maxDiscountPct: 5,
+  });
+  const [newMatrix, setNewMatrix] = useState<ModulePermissionMatrix>(() => buildEmptyMatrix('SALESPERSON'));
+
+  const [editingStaff, setEditingStaff] = useState<(StaffRow & { newPassword?: string }) | null>(null);
+  const [showEditPwd, setShowEditPwd] = useState(false);
+
+  // Salesman Item Restrictions state
+  const [salesmanSlot, setSalesmanSlot] = useState('SALES1');
+  const [salesmanConfig, setSalesmanConfig] = useState<SalesmanSlotConfig>({});
+  const [products, setProducts] = useState<ProductOption[]>([]);
+  const [productSearch, setProductSearch] = useState('');
+  const [savingRestrictions, setSavingRestrictions] = useState(false);
+
+  const canManageUsers = Boolean(
+    session?.role === 'SYSTEM_ADMIN' ||
+      session?.role === 'BUSINESS_OWNER' ||
+      session?.permissions?.canManageUsers
+  );
+
   const loadSettings = useCallback(async () => {
     const res = await fetch('/api/settings', { cache: 'no-store' });
     if (!res.ok) return;
     const d = await res.json();
     if (d.company) {
-      const tpl = d.company.invoiceTemplateJson ?? {};
+      const tpl = (d.company.invoiceTemplateJson ?? {}) as Record<string, unknown>;
       setCompany({
         name: d.company.name ?? '',
         tradingName: d.company.tradingName ?? '',
@@ -67,17 +217,23 @@ export default function SettingsPage() {
         allowNegativeStock: Boolean(d.company.allowNegativeStock),
         fiscalYearStartMonth: Number(d.company.fiscalYearStartMonth ?? 1),
         zimraIntegrationMode: d.company.zimraIntegrationMode ?? 'ARCHITECTURAL_READY',
-        accentColor: tpl.accentColor || '#EC008C',
-        secondaryColor: tpl.secondaryColor || '#D8E4F0',
-        bankDetailsText: tpl.bankDetailsText ?? '',
-        footerNote: tpl.footerNote ?? '',
-        a4PrinterName: tpl.a4PrinterName ?? 'Default Office Printer (A4)',
-        posPrinterName: tpl.posPrinterName ?? 'Default Thermal Receipt Printer (80mm)',
-        posPaperSize: (tpl.posPaperSize as '80mm' | '58mm' | 'A4') ?? '80mm',
-        a4PaperSize: (tpl.a4PaperSize as 'A4' | 'A4_LANDSCAPE' | 'LETTER') ?? 'A4',
+        accentColor: (tpl.accentColor as string) || '#EC008C',
+        secondaryColor: (tpl.secondaryColor as string) || '#D8E4F0',
+        bankDetailsText: (tpl.bankDetailsText as string) ?? '',
+        footerNote: (tpl.footerNote as string) ?? '',
+        a4PrinterName: (tpl.a4PrinterName as string) ?? 'Default Office Printer (A4)',
+        posPrinterName: (tpl.posPrinterName as string) ?? 'Default Thermal Receipt Printer (80mm)',
+        posPaperSize: ((tpl.posPaperSize as string) as '80mm' | '58mm' | 'A4') ?? '80mm',
+        a4PaperSize: ((tpl.a4PaperSize as string) as 'A4' | 'A4_LANDSCAPE' | 'LETTER') ?? 'A4',
         printCopies: Number(tpl.printCopies ?? 1),
+        printMarginMm: Number(tpl.printMarginMm ?? 8),
+        receiptFontScale: ((tpl.receiptFontScale as string) as 'COMPACT' | 'STANDARD' | 'LARGE') ?? 'STANDARD',
+        showLogoOnReceipt: tpl.showLogoOnReceipt !== undefined ? Boolean(tpl.showLogoOnReceipt) : true,
+        showTaxBreakdown: tpl.showTaxBreakdown !== undefined ? Boolean(tpl.showTaxBreakdown) : true,
         autoPrintPosReceipt: Boolean(tpl.autoPrintPosReceipt),
         autoPrintInvoice: Boolean(tpl.autoPrintInvoice),
+        autoOpenDrawer: Boolean(tpl.autoOpenDrawer),
+        printers: Array.isArray(tpl.printers) ? (tpl.printers as PrinterProfile[]) : [],
       });
     }
     setBranches(d.branches ?? []);
@@ -85,15 +241,112 @@ export default function SettingsPage() {
     setSequences(d.sequences ?? []);
   }, []);
 
+  const loadUsersAndSalesmen = useCallback(async () => {
+    const [uRes, posRes, prodRes] = await Promise.all([
+      fetch('/api/users', { cache: 'no-store' }),
+      fetch('/api/pos', { cache: 'no-store' }),
+      fetch('/api/inventory/products', { cache: 'no-store' }),
+    ]);
+    if (uRes.ok) {
+      const ud = await uRes.json();
+      setStaff(ud.users ?? []);
+    }
+    if (posRes.ok) {
+      const pd = await posRes.json();
+      setSalesmanConfig((pd.salesmanSettings ?? {}) as SalesmanSlotConfig);
+    }
+    if (prodRes.ok) {
+      const pr = await prodRes.json();
+      setProducts(
+        (pr.products ?? []).map((p: { id: string; code: string; name: string; sellingPrice: number }) => ({
+          id: p.id,
+          code: p.code,
+          name: p.name,
+          sellingPrice: Number(p.sellingPrice),
+        }))
+      );
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
-      if (active) void loadSettings();
+      if (!active) return;
+      void loadSettings();
+      if (canManageUsers) void loadUsersAndSalesmen();
     });
     return () => {
       active = false;
     };
-  }, [loadSettings]);
+  }, [loadSettings, loadUsersAndSalesmen, canManageUsers]);
+
+  const buildTemplatePayload = (overrides?: Partial<typeof company>) => {
+    const merged = { ...company, ...overrides };
+    return {
+      accentColor: merged.accentColor,
+      secondaryColor: merged.secondaryColor,
+      headerStyle: 'PRINT_CIRCUIT_A4',
+      showBankDetails: false,
+      bankDetailsText: merged.bankDetailsText,
+      footerNote: merged.footerNote,
+      a4PrinterName: merged.a4PrinterName,
+      posPrinterName: merged.posPrinterName,
+      posPaperSize: merged.posPaperSize,
+      a4PaperSize: merged.a4PaperSize,
+      printCopies: Number(merged.printCopies || 1),
+      printMarginMm: Number(merged.printMarginMm ?? 8),
+      receiptFontScale: merged.receiptFontScale,
+      showLogoOnReceipt: merged.showLogoOnReceipt,
+      showTaxBreakdown: merged.showTaxBreakdown,
+      autoPrintPosReceipt: merged.autoPrintPosReceipt,
+      autoPrintInvoice: merged.autoPrintInvoice,
+      autoOpenDrawer: merged.autoOpenDrawer,
+      printers: merged.printers,
+    };
+  };
+
+  const persistCompanySettings = async (overrides?: Partial<typeof company>, toastMsg?: string) => {
+    const merged = { ...company, ...overrides };
+    const res = await fetch('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'UPDATE_COMPANY',
+        payload: {
+          name: merged.name,
+          tradingName: merged.tradingName,
+          logoUrl: merged.logoUrl,
+          address1: merged.address1,
+          city: merged.city,
+          country: merged.country,
+          phone: merged.phone,
+          email: merged.email,
+          website: merged.website,
+          taxNumber: merged.taxNumber,
+          vatNumber: merged.vatNumber,
+          defaultTaxRate: merged.defaultTaxRate,
+          vatEnabled: merged.vatEnabled,
+          allowNegativeStock: merged.allowNegativeStock,
+          fiscalYearStartMonth: merged.fiscalYearStartMonth,
+          zimraIntegrationMode: merged.zimraIntegrationMode,
+          invoiceTemplateJson: buildTemplatePayload(overrides),
+        },
+      }),
+    });
+    if (res.ok) {
+      notify(toastMsg ?? 'Company settings, access & printing saved.');
+      await refreshSession();
+      return true;
+    }
+    const d = await res.json().catch(() => ({}));
+    notify(d.error ?? 'Failed to save settings', 'error');
+    return false;
+  };
+
+  const handleSaveCompany = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await persistCompanySettings();
+  };
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -107,76 +360,119 @@ export default function SettingsPage() {
     reader.readAsDataURL(file);
   };
 
-  const handleSaveCompany = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = await fetch('/api/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'UPDATE_COMPANY',
-        payload: {
-          name: company.name,
-          tradingName: company.tradingName,
-          logoUrl: company.logoUrl,
-          address1: company.address1,
-          city: company.city,
-          country: company.country,
-          phone: company.phone,
-          email: company.email,
-          website: company.website,
-          taxNumber: company.taxNumber,
-          vatNumber: company.vatNumber,
-          defaultTaxRate: company.defaultTaxRate,
-          vatEnabled: company.vatEnabled,
-          allowNegativeStock: company.allowNegativeStock,
-          fiscalYearStartMonth: company.fiscalYearStartMonth,
-          zimraIntegrationMode: company.zimraIntegrationMode,
-          invoiceTemplateJson: {
-            accentColor: company.accentColor,
-            secondaryColor: company.secondaryColor,
-            headerStyle: 'PRINT_CIRCUIT_A4',
-            showBankDetails: false,
-            bankDetailsText: company.bankDetailsText,
-            footerNote: company.footerNote,
-            a4PrinterName: company.a4PrinterName,
-            posPrinterName: company.posPrinterName,
-            posPaperSize: company.posPaperSize,
-            a4PaperSize: company.a4PaperSize,
-            printCopies: Number(company.printCopies || 1),
-            autoPrintPosReceipt: company.autoPrintPosReceipt,
-            autoPrintInvoice: company.autoPrintInvoice,
-          },
-        },
-      }),
-    });
-    if (res.ok) {
-      notify('Company profile, printer settings & A4 template saved.');
-      await refreshSession();
-    } else {
-      const d = await res.json();
-      notify(d.error ?? 'Failed to save settings', 'error');
+  // Printer manager handlers
+  const handleAddPrinter = async () => {
+    const cleanName = newPrinter.name.trim();
+    if (!cleanName) {
+      notify('Enter a printer name before adding.', 'error');
+      return;
     }
+    const hasSameRoleDefault = company.printers.some((p) =>
+      newPrinter.role === 'POS' ? p.isDefaultPos : p.isDefaultA4
+    );
+    const created: PrinterProfile = {
+      id: `prt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      role: newPrinter.role,
+      connection: newPrinter.connection,
+      address: newPrinter.address.trim() || undefined,
+      paperSize: newPrinter.paperSize,
+      copies: Math.max(1, Math.min(3, Number(newPrinter.copies) || 1)),
+      isDefaultPos: newPrinter.role === 'POS' && !hasSameRoleDefault,
+      isDefaultA4: newPrinter.role === 'A4' && !hasSameRoleDefault,
+    };
+
+    const nextPrinters = [...company.printers, created];
+    const nextOverrides: Partial<typeof company> = { printers: nextPrinters };
+    if (created.isDefaultPos) {
+      nextOverrides.posPrinterName = created.name;
+      if (created.paperSize === '80mm' || created.paperSize === '58mm' || created.paperSize === 'A4') {
+        nextOverrides.posPaperSize = created.paperSize;
+      }
+    }
+    if (created.isDefaultA4) {
+      nextOverrides.a4PrinterName = created.name;
+      if (
+        created.paperSize === 'A4' ||
+        created.paperSize === 'A4_LANDSCAPE' ||
+        created.paperSize === 'LETTER'
+      ) {
+        nextOverrides.a4PaperSize = created.paperSize;
+      }
+    }
+
+    setCompany((prev) => ({ ...prev, ...nextOverrides }));
+    setNewPrinter({
+      name: '',
+      role: newPrinter.role,
+      connection: 'USB_SYSTEM',
+      address: '',
+      paperSize: newPrinter.role === 'POS' ? '80mm' : 'A4',
+      copies: 1,
+    });
+    await persistCompanySettings(nextOverrides, `Added printer "${cleanName}".`);
   };
 
-  const handleTestReceiptPrint = () => {
-    const widthMm = company.posPaperSize === '58mm' ? '52mm' : company.posPaperSize === 'A4' ? '190mm' : '72mm';
-    const pageSize = company.posPaperSize === '58mm' ? '58mm auto' : company.posPaperSize === 'A4' ? 'A4 portrait' : '80mm auto';
-    const win = window.open('', '_blank', 'width=380,height=520');
+  const handleSetDefaultPrinter = async (printer: PrinterProfile) => {
+    const nextPrinters = company.printers.map((p) => {
+      if (printer.role === 'POS') {
+        return p.role === 'POS' ? { ...p, isDefaultPos: p.id === printer.id } : p;
+      }
+      return p.role === 'A4' ? { ...p, isDefaultA4: p.id === printer.id } : p;
+    });
+    const nextOverrides: Partial<typeof company> = { printers: nextPrinters };
+    if (printer.role === 'POS') {
+      nextOverrides.posPrinterName = printer.name;
+      if (printer.paperSize === '80mm' || printer.paperSize === '58mm' || printer.paperSize === 'A4') {
+        nextOverrides.posPaperSize = printer.paperSize;
+      }
+    } else {
+      nextOverrides.a4PrinterName = printer.name;
+      if (
+        printer.paperSize === 'A4' ||
+        printer.paperSize === 'A4_LANDSCAPE' ||
+        printer.paperSize === 'LETTER'
+      ) {
+        nextOverrides.a4PaperSize = printer.paperSize;
+      }
+    }
+    nextOverrides.printCopies = printer.copies;
+    setCompany((prev) => ({ ...prev, ...nextOverrides }));
+    await persistCompanySettings(nextOverrides, `Default ${printer.role} printer set to "${printer.name}".`);
+  };
+
+  const handleRemovePrinter = async (id: string) => {
+    const nextPrinters = company.printers.filter((p) => p.id !== id);
+    const nextOverrides: Partial<typeof company> = { printers: nextPrinters };
+    setCompany((prev) => ({ ...prev, ...nextOverrides }));
+    await persistCompanySettings(nextOverrides, 'Printer removed.');
+  };
+
+  const handleTestReceiptPrint = (printerOverride?: PrinterProfile) => {
+    const targetName = printerOverride?.name ?? company.posPrinterName;
+    const paper = printerOverride?.paperSize ?? company.posPaperSize;
+    const copies = printerOverride?.copies ?? company.printCopies;
+    const widthMm = paper === '58mm' ? '52mm' : paper === 'A4' ? '190mm' : '72mm';
+    const pageSize = paper === '58mm' ? '58mm auto' : paper === 'A4' ? 'A4 portrait' : '80mm auto';
+    const fontSizePx =
+      company.receiptFontScale === 'COMPACT' ? '10px' : company.receiptFontScale === 'LARGE' ? '14px' : '12px';
+    const win = window.open('', '_blank', 'width=380,height=540');
     if (!win) {
       notify('Allow pop-ups to run test receipt printing.', 'error');
       return;
     }
     win.document.write(`
-      <html><head><title>Printer Test — ${company.posPrinterName}</title>
-      <style>@page{margin:4mm;size:${pageSize};}body{font-family:monospace;font-size:12px;width:${widthMm};margin:0 auto;color:#000;}</style>
+      <html><head><title>Printer Test — ${targetName}</title>
+      <style>@page{margin:${Math.max(2, Math.min(12, company.printMarginMm))}mm;size:${pageSize};}body{font-family:monospace;font-size:${fontSizePx};width:${widthMm};margin:0 auto;color:#000;}</style>
       </head><body>
         <div style="text-align:center;border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;">
           <strong>${company.tradingName || company.name || '263smartbooks'}</strong><br/>
           PRINTER TEST SLIP<br/>
-          Target Printer: ${company.posPrinterName}<br/>
-          Paper: ${company.posPaperSize} | Copies: ${company.printCopies}
+          Printer: ${targetName}<br/>
+          Paper: ${paper} | Copies: ${copies} | Scale: ${company.receiptFontScale}
         </div>
-        <div>Alignment: OK</div>
+        <div>Logo on Slip: ${company.showLogoOnReceipt ? 'Enabled' : 'Hidden'}</div>
+        <div>VAT/TIN Line: ${company.showTaxBreakdown ? 'Enabled' : 'Hidden'}</div>
         <div>Date: ${new Date().toLocaleString()}</div>
         <div style="text-align:center;border-top:1px dashed #000;margin-top:8px;padding-top:6px;">263 POS Printer Ready</div>
       </body></html>
@@ -186,11 +482,14 @@ export default function SettingsPage() {
     win.print();
   };
 
-  const handleTestA4Print = () => {
+  const handleTestA4Print = (printerOverride?: PrinterProfile) => {
+    const targetName = printerOverride?.name ?? company.a4PrinterName;
+    const format = printerOverride?.paperSize ?? company.a4PaperSize;
+    const copies = printerOverride?.copies ?? company.printCopies;
     const sizeCss =
-      company.a4PaperSize === 'A4_LANDSCAPE'
+      format === 'A4_LANDSCAPE'
         ? 'A4 landscape'
-        : company.a4PaperSize === 'LETTER'
+        : format === 'LETTER'
           ? 'letter portrait'
           : 'A4 portrait';
     const win = window.open('', '_blank', 'width=820,height=640');
@@ -199,14 +498,14 @@ export default function SettingsPage() {
       return;
     }
     win.document.write(`
-      <html><head><title>A4 Printer Test — ${company.a4PrinterName}</title>
-      <style>@page{margin:12mm;size:${sizeCss};}body{font-family:sans-serif;color:#111;padding:24px;}</style>
+      <html><head><title>A4 Printer Test — ${targetName}</title>
+      <style>@page{margin:${company.printMarginMm}mm;size:${sizeCss};}body{font-family:sans-serif;color:#111;padding:24px;}</style>
       </head><body>
         <h2 style="margin:0 0 8px 0;color:${company.accentColor};">${company.tradingName || company.name || '263smartbooks'} — A4 Printer Test</h2>
-        <p>Configured Document Printer: <strong>${company.a4PrinterName}</strong></p>
-        <p>Format: <strong>${company.a4PaperSize}</strong> • Default Copies: <strong>${company.printCopies}</strong></p>
+        <p>Configured Document Printer: <strong>${targetName}</strong></p>
+        <p>Paper Format: <strong>${format}</strong> • Margin: <strong>${company.printMarginMm}mm</strong> • Copies: <strong>${copies}</strong></p>
         <hr/>
-        <p style="font-size:12px;color:#555;">When browser print dialog opens, select <strong>${company.a4PrinterName}</strong> once and your browser will remember it for future A4 Quotations &amp; Tax Invoices.</p>
+        <p style="font-size:12px;color:#555;">When browser print dialog opens, choose <strong>${targetName}</strong> once and it will be remembered for A4 Quotes &amp; Tax Invoices.</p>
       </body></html>
     `);
     win.document.close();
@@ -214,483 +513,1538 @@ export default function SettingsPage() {
     win.print();
   };
 
+  // User & Salesman Account handlers inside Settings
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingUser(true);
+    try {
+      const payload = {
+        name: newUser.name.trim(),
+        username: newUser.username.trim(),
+        email: newUser.email.trim(),
+        password: newUser.password,
+        role: newUser.role,
+        salesCode: newUser.salesCode || undefined,
+        branchAccessMode: newUser.branchAccessMode,
+        allowedBranchIds: newUser.allowedBranchIds,
+        maxDiscountPct: Number(newUser.maxDiscountPct),
+        moduleMatrix: newMatrix,
+        permissions: deriveLegacyPermissionsFromMatrix(newMatrix),
+      };
+      const res = await fetch('/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        notify(d.error ?? 'Failed to create user account', 'error');
+        return;
+      }
+      notify(
+        `Created ${d.user.name} (${ROLE_LABELS[d.user.role as UserRole] ?? d.user.role}). They can now sign in with their password.`
+      );
+      setNewUser({
+        name: '',
+        username: '',
+        email: '',
+        password: '',
+        role: 'SALESPERSON',
+        salesCode: 'SALES1',
+        branchAccessMode: 'ALL',
+        allowedBranchIds: [],
+        maxDiscountPct: 5,
+      });
+      setManualUsername(false);
+      setNewMatrix(buildEmptyMatrix('SALESPERSON'));
+      await loadUsersAndSalesmen();
+    } finally {
+      setSavingUser(false);
+    }
+  };
+
+  const handleSaveEditedStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStaff) return;
+    setSavingUser(true);
+    try {
+      const payload: Record<string, unknown> = {
+        userId: editingStaff.id,
+        name: editingStaff.name,
+        username: editingStaff.username || undefined,
+        salesCode: editingStaff.salesCode || null,
+        role: editingStaff.role,
+        branchAccessMode: editingStaff.branchAccessMode,
+        allowedBranchIds: editingStaff.allowedBranchIds,
+        maxDiscountPct: Number(editingStaff.maxDiscountPct),
+        moduleMatrix: editingStaff.moduleMatrix,
+        permissions: deriveLegacyPermissionsFromMatrix(editingStaff.moduleMatrix),
+        isActive: editingStaff.isActive,
+      };
+      if (editingStaff.newPassword && editingStaff.newPassword.trim()) {
+        payload.newPassword = editingStaff.newPassword.trim();
+      }
+      const res = await fetch('/api/users', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        notify(d.error ?? 'Failed to update access settings', 'error');
+        return;
+      }
+      notify(`Updated access & credentials for ${editingStaff.name}.`);
+      setEditingStaff(null);
+      await loadUsersAndSalesmen();
+    } finally {
+      setSavingUser(false);
+    }
+  };
+
+  const handleToggleUserActive = async (u: StaffRow) => {
+    const res = await fetch('/api/users', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: u.id, isActive: !u.isActive }),
+    });
+    if (res.ok) {
+      notify(`${u.name} ${!u.isActive ? 'activated' : 'deactivated'}.`);
+      await loadUsersAndSalesmen();
+    } else {
+      const d = await res.json().catch(() => ({}));
+      notify(d.error ?? 'Failed to update status', 'error');
+    }
+  };
+
+  const toggleCreateMatrixMod = (mod: ModuleKey, enabled: boolean) => {
+    setNewMatrix((prev) => ({
+      ...prev,
+      [mod]: {
+        ...prev[mod],
+        VIEW: enabled,
+        CREATE: enabled,
+        EDIT: enabled && (mod === 'QUOTATIONS' || mod === 'SALES_ORDERS' || mod === 'CUSTOMER_ACCOUNTS'),
+        POST: enabled,
+        PRINT: enabled,
+        EXPORT: enabled,
+      },
+    }));
+  };
+
+  const toggleEditMatrixOp = (mod: ModuleKey, op: (typeof ALL_OPERATIONS)[number]['key']) => {
+    if (!editingStaff) return;
+    setEditingStaff({
+      ...editingStaff,
+      moduleMatrix: {
+        ...editingStaff.moduleMatrix,
+        [mod]: {
+          ...editingStaff.moduleMatrix[mod],
+          [op]: !editingStaff.moduleMatrix[mod][op],
+        },
+      },
+    });
+  };
+
+  const handleSaveSalesmanRestrictions = async () => {
+    setSavingRestrictions(true);
+    try {
+      const res = await fetch('/api/pos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'UPDATE_SALESMAN_RESTRICTIONS',
+          salesmanSettings: salesmanConfig,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        notify(d.error ?? 'Failed to save salesman item restrictions', 'error');
+        return;
+      }
+      notify(`Saved restricted items for ${salesmanSlot}.`);
+    } finally {
+      setSavingRestrictions(false);
+    }
+  };
+
+  const currentSlotRestrictedIds = useMemo(
+    () => new Set(salesmanConfig[salesmanSlot]?.restrictedProductIds ?? []),
+    [salesmanConfig, salesmanSlot]
+  );
+
+  const filteredRestrictionProducts = useMemo(() => {
+    const q = productSearch.trim().toLowerCase();
+    if (!q) return products.slice(0, 40);
+    return products
+      .filter((p) => p.code.toLowerCase().includes(q) || p.name.toLowerCase().includes(q))
+      .slice(0, 40);
+  }, [products, productSearch]);
+
+  const showSection = (section: typeof activeTab) => activeTab === 'ALL' || activeTab === section;
+
   return (
     <AppShell
-      title="Company & A4 Template Settings"
-      subtitle="Upload your own business logo, customize A4 printout colors & configure tax/branch settings"
+      title="Company Settings, User Access & Printers"
+      subtitle="Create user & salesman accounts with password-only login and restricted access, configure multiple printers, and customize A4 templates"
     >
-      <form onSubmit={handleSaveCompany} className="space-y-6 mb-6 text-xs">
-        {/* Custom Logo & Live A4 Header Preview */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h2 className="text-sm font-bold">A4 Document Branding &amp; Custom Logo</h2>
-              <p className="text-slate-500">
-                Every business can upload its own logo and brand colors for Quotes &amp; Invoices.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0f172a] text-white font-semibold cursor-pointer hover:bg-slate-800">
-                <Upload className="h-3.5 w-3.5" /> Upload Your Logo
-                <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
-              </label>
-              <button
-                type="button"
-                onClick={() =>
-                  setCompany((prev) => ({
-                    ...prev,
-                    logoUrl: '/printcircuit-logo.png',
-                    accentColor: '#EC008C',
-                    secondaryColor: '#D8E4F0',
-                  }))
-                }
-                className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 font-semibold"
-              >
-                <RotateCcw className="h-3.5 w-3.5" /> Reset to Print Circuit
-              </button>
-            </div>
-          </div>
-
-          {/* Live Mini A4 Header Preview */}
-          <div className="border border-slate-300 dark:border-slate-700 rounded-lg overflow-hidden bg-white text-slate-900">
-            <div
-              className="px-6 py-4 border-b-2 border-slate-800 flex items-center gap-4"
-              style={{ background: 'linear-gradient(180deg, #e5e7eb 0%, #cfd4dc 100%)' }}
-            >
-              <div className="w-12 h-12 shrink-0 flex items-center justify-center">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={company.logoUrl || '/printcircuit-logo.png'}
-                  alt="Preview logo"
-                  className="max-w-full max-h-full object-contain"
-                />
-              </div>
-              <div className="flex-1 text-center pr-12">
-                <div className="text-lg font-bold text-black">
-                  {company.tradingName || company.name || 'Print Circuit'} Quotation
-                </div>
-                <div className="text-[11px] font-semibold text-slate-800">
-                  {[company.address1, company.city].filter(Boolean).join(', ')}
-                </div>
-                <div className="text-[11px] font-semibold text-slate-800">
-                  {[company.email, company.phone].filter(Boolean).join(' | ')}
-                </div>
-              </div>
-            </div>
-            <div className="p-4">
-              <div
-                className="py-1.5 text-center text-white font-bold text-xs border border-black"
-                style={{ backgroundColor: company.accentColor }}
-              >
-                Pricing
-              </div>
-              <div
-                className="py-1 text-center text-black font-bold text-[11px] border-x border-b border-black grid grid-cols-5"
-                style={{ backgroundColor: company.secondaryColor }}
-              >
-                <span className="col-span-2">Name</span>
-                <span>Qty</span>
-                <span>Price</span>
-                <span>Total</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
-            <div>
-              <label className="block font-semibold mb-1">A4 Primary Accent Color</label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="color"
-                  value={company.accentColor}
-                  onChange={(e) => setCompany({ ...company, accentColor: e.target.value })}
-                  className="h-9 w-12 rounded border border-slate-200 cursor-pointer"
-                />
-                <input
-                  value={company.accentColor}
-                  onChange={(e) => setCompany({ ...company, accentColor: e.target.value })}
-                  className="flex-1 px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">A4 Table Header Tint</label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="color"
-                  value={company.secondaryColor}
-                  onChange={(e) => setCompany({ ...company, secondaryColor: e.target.value })}
-                  className="h-9 w-12 rounded border border-slate-200 cursor-pointer"
-                />
-                <input
-                  value={company.secondaryColor}
-                  onChange={(e) => setCompany({ ...company, secondaryColor: e.target.value })}
-                  className="flex-1 px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
-                />
-              </div>
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block font-semibold mb-1">Terms &amp; Conditions Bullets (One per line)</label>
-              <textarea
-                rows={2}
-                value={company.footerNote}
-                onChange={(e) => setCompany({ ...company, footerNote: e.target.value })}
-                className="w-full px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Company Profile & Tax Details */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
-          <h2 className="text-sm font-bold">Business Profile &amp; Tax Controls</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div>
-              <label className="block font-semibold mb-1">Registered Company Name</label>
-              <input value={company.name} onChange={(e) => setCompany({ ...company, name: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">Document Header Brand Name</label>
-              <input value={company.tradingName} onChange={(e) => setCompany({ ...company, tradingName: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">Website (Printed at A4 Footer)</label>
-              <input value={company.website} onChange={(e) => setCompany({ ...company, website: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">Street Address</label>
-              <input value={company.address1} onChange={(e) => setCompany({ ...company, address1: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">City</label>
-              <input value={company.city} onChange={(e) => setCompany({ ...company, city: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">Sales Email</label>
-              <input value={company.email} onChange={(e) => setCompany({ ...company, email: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">Phone</label>
-              <input value={company.phone} onChange={(e) => setCompany({ ...company, phone: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">TIN / VAT Registration #</label>
-              <div className="grid grid-cols-2 gap-2">
-                <input value={company.taxNumber} onChange={(e) => setCompany({ ...company, taxNumber: e.target.value })} placeholder="TIN" className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num" />
-                <input value={company.vatNumber} onChange={(e) => setCompany({ ...company, vatNumber: e.target.value })} placeholder="VAT" className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num" />
-              </div>
-            </div>
-            <div className="flex flex-col justify-end gap-2 pb-1">
-              <label className="flex items-center gap-2 font-semibold">
-                <input type="checkbox" checked={company.vatEnabled} onChange={(e) => setCompany({ ...company, vatEnabled: e.target.checked })} />
-                Enable VAT Calculation ({company.defaultTaxRate}%)
-              </label>
-              <label className="flex items-center gap-2 font-semibold">
-                <input type="checkbox" checked={company.allowNegativeStock} onChange={(e) => setCompany({ ...company, allowNegativeStock: e.target.checked })} />
-                Allow Negative Stock (Admin Override)
-              </label>
-            </div>
-          </div>
-
+      {/* Clean Section Filter Pills */}
+      <div className="mb-5 flex flex-wrap items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2 shadow-xs text-xs">
+        {(
+          [
+            { id: 'ALL', label: 'All Settings' },
+            ...(canManageUsers ? [{ id: 'USERS', label: 'Users & Salesmen Access' }] : []),
+            { id: 'PRINTERS', label: 'Printers & Printing' },
+            { id: 'BRANDING', label: 'Company & A4 Branding' },
+            { id: 'BRANCHES', label: 'Sequences, Branches & Warehouses' },
+          ] as { id: typeof activeTab; label: string }[]
+        ).map((t) => (
           <button
-            type="submit"
-            style={{ backgroundColor: company.accentColor }}
-            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg text-white font-semibold hover:opacity-90"
+            key={t.id}
+            type="button"
+            onClick={() => setActiveTab(t.id)}
+            className={`px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+              activeTab === t.id
+                ? 'bg-[#0f172a] text-white dark:bg-blue-600'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
           >
-            <Save className="h-3.5 w-3.5" /> Save Company, Template &amp; Printer Settings
+            {t.label}
           </button>
-        </div>
+        ))}
+      </div>
 
-        {/* Printer & Print Preferences Section */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-bold flex items-center gap-2">
-                <Printer className="h-4 w-4 text-blue-600" /> Printer &amp; Printing Settings
-              </h2>
-              <p className="text-slate-500">
-                Configure your office A4 document printer and 263 POS thermal receipt printer, paper width, copies, and test printing.
-              </p>
+      {/* SECTION 1: USERS, SALESMEN & RESTRICTED ACCESS */}
+      {canManageUsers && showSection('USERS') && (
+        <div className="space-y-5 mb-6 text-xs">
+          <form
+            onSubmit={handleCreateUser}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs"
+          >
+            <div className="px-5 py-3 bg-[#0f172a] text-white flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-xs tracking-wide">
+                <UserPlus className="h-4 w-4 text-emerald-400" />
+                Create User / Salesman Account (Password-Only Login + Assigned Access)
+              </div>
+              <span className="text-[11px] text-slate-300">
+                Assign a unique password — staff log in on /login with password only and see only checked modules
+              </span>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleTestReceiptPrint}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold hover:bg-slate-100 dark:hover:bg-slate-700"
-              >
-                <Printer className="h-3.5 w-3.5 text-emerald-600" /> Test POS Printer
-              </button>
-              <button
-                type="button"
-                onClick={handleTestA4Print}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold hover:bg-slate-100 dark:hover:bg-slate-700"
-              >
-                <Printer className="h-3.5 w-3.5 text-blue-600" /> Test A4 Printer
-              </button>
-            </div>
-          </div>
 
-          <datalist id="a4-printer-presets">
-            <option value="HP LaserJet Pro M404" />
-            <option value="Canon PIXMA G3411" />
-            <option value="Epson EcoTank L3250" />
-            <option value="Brother HL-L2350DW" />
-            <option value="Microsoft Print to PDF" />
-            <option value="Save as PDF" />
-          </datalist>
-          <datalist id="pos-printer-presets">
-            <option value="Epson TM-T20III (80mm Thermal)" />
-            <option value="Xprinter XP-80C (80mm)" />
-            <option value="Xprinter XP-58IIH (58mm)" />
-            <option value="Star TSP100 futurePRNT" />
-            <option value="Sunmi V2 Pro Built-in Thermal" />
-          </datalist>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div>
-              <label className="block font-semibold mb-1">Office A4 Document Printer Name</label>
-              <input
-                list="a4-printer-presets"
-                value={company.a4PrinterName}
-                onChange={(e) => setCompany({ ...company, a4PrinterName: e.target.value })}
-                placeholder="Enter printer name (e.g. HP LaserJet Pro)"
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">POS Receipt / Thermal Printer Name</label>
-              <input
-                list="pos-printer-presets"
-                value={company.posPrinterName}
-                onChange={(e) => setCompany({ ...company, posPrinterName: e.target.value })}
-                placeholder="Enter POS printer (e.g. Epson TM-T20III)"
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">POS Receipt Paper Size</label>
-              <select
-                value={company.posPaperSize}
-                onChange={(e) =>
-                  setCompany({ ...company, posPaperSize: e.target.value as '80mm' | '58mm' | 'A4' })
-                }
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-              >
-                <option value="80mm">80mm Thermal Roll (Standard POS)</option>
-                <option value="58mm">58mm Mini Thermal Roll</option>
-                <option value="A4">A4 Full Page</option>
-              </select>
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">A4 Document Layout &amp; Paper</label>
-              <select
-                value={company.a4PaperSize}
-                onChange={(e) =>
-                  setCompany({ ...company, a4PaperSize: e.target.value as 'A4' | 'A4_LANDSCAPE' | 'LETTER' })
-                }
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-              >
-                <option value="A4">A4 Portrait (210 × 297mm)</option>
-                <option value="A4_LANDSCAPE">A4 Landscape</option>
-                <option value="LETTER">US Letter (8.5 × 11in)</option>
-              </select>
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">Default Copies per Print</label>
-              <select
-                value={company.printCopies}
-                onChange={(e) => setCompany({ ...company, printCopies: Number(e.target.value) || 1 })}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
-              >
-                <option value={1}>1 Copy</option>
-                <option value={2}>2 Copies (Original + File)</option>
-                <option value={3}>3 Copies (Customer + Accounts + Dispatch)</option>
-              </select>
-            </div>
-            <div className="flex flex-col justify-end gap-2 pb-1">
-              <label className="flex items-center gap-2 font-semibold cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={company.autoPrintPosReceipt}
-                  onChange={(e) => setCompany({ ...company, autoPrintPosReceipt: e.target.checked })}
-                />
-                Auto-print slip after 263 POS sale
-              </label>
-              <label className="flex items-center gap-2 font-semibold cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={company.autoPrintInvoice}
-                  onChange={(e) => setCompany({ ...company, autoPrintInvoice: e.target.checked })}
-                />
-                Auto-open print preview on Tax Invoice
-              </label>
-            </div>
-          </div>
-
-          <div className="pt-1 flex justify-end">
-            <button
-              type="submit"
-              style={{ backgroundColor: company.accentColor }}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg text-white font-semibold hover:opacity-90"
-            >
-              <Save className="h-3.5 w-3.5" /> Save Printer Setup
-            </button>
-          </div>
-        </div>
-      </form>
-
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 mb-6 space-y-3 text-xs">
-        <div>
-          <h2 className="text-sm font-bold">
-            Shared Document Number Sequences (263 POS &amp; 263 Accounts)
-          </h2>
-          <p className="text-slate-500">
-            Quotations, Tax Invoices, and Credit Notes / Returns share one continuous Pastel-style sequence across 263 POS and 263 Accounts.
-          </p>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {sequences
-            .filter((s) =>
-              ['QUOTATION', 'TAX_INVOICE', 'CREDIT_NOTE', 'PROFORMA', 'SALES_ORDER', 'DELIVERY_NOTE'].includes(
-                s.docType
-              )
-            )
-            .map((seq) => (
-              <div
-                key={seq.id}
-                className="p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-2"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-800 dark:text-slate-100">
-                    {seq.docType.replace(/_/g, ' ')}
-                  </span>
-                  <span className="font-mono-num text-[11px] font-bold text-blue-600 dark:text-blue-400">
-                    Next: {seq.prefix}
-                    {String(seq.nextNumber).padStart(seq.padding, '0')}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Full Name *</label>
                   <input
-                    value={seq.prefix}
-                    onChange={(e) =>
-                      setSequences((prev) =>
-                        prev.map((x) => (x.id === seq.id ? { ...x, prefix: e.target.value } : x))
-                      )
-                    }
-                    className="w-20 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-num"
-                    placeholder="Prefix"
+                    required
+                    placeholder="e.g. Tinashe Sales 1"
+                    value={newUser.name}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const autoUser = val
+                        .toLowerCase()
+                        .replace(/[^a-z0-9]+/g, '.')
+                        .replace(/^\.+|\.+$/g, '')
+                        .slice(0, 30);
+                      setNewUser((prev) => ({
+                        ...prev,
+                        name: val,
+                        username: !manualUsername ? autoUser : prev.username,
+                      }));
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                   />
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1">Username *</label>
+                  <input
+                    required
+                    placeholder="e.g. tinashe.sales1"
+                    value={newUser.username}
+                    onChange={(e) => {
+                      setManualUsername(true);
+                      setNewUser({ ...newUser, username: e.target.value });
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1">Email (Optional)</label>
+                  <input
+                    type="email"
+                    placeholder="Auto-generated if blank"
+                    value={newUser.email}
+                    onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="font-semibold">Login Password *</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewUser((p) => ({ ...p, password: generateStrongStaffPassword() }));
+                        setShowCreatePwd(true);
+                      }}
+                      className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-600 hover:underline"
+                    >
+                      <Sparkles className="h-3 w-3" /> Generate Strong
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <input
+                      required
+                      minLength={8}
+                      type={showCreatePwd ? 'text' : 'password'}
+                      placeholder="8+ chars, Upper/Lower/Num/Sym"
+                      value={newUser.password}
+                      onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
+                      className="w-full px-3 py-2 pr-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCreatePwd((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+                      tabIndex={-1}
+                    >
+                      {showCreatePwd ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1">Role Profile</label>
+                  <select
+                    value={newUser.role}
+                    onChange={(e) => {
+                      const nextRole = e.target.value as UserRole;
+                      setNewUser((prev) => ({
+                        ...prev,
+                        role: nextRole,
+                        maxDiscountPct: nextRole === 'SALESPERSON' ? 5 : nextRole === 'CASHIER' ? 0 : 100,
+                      }));
+                      setNewMatrix(buildEmptyMatrix(nextRole));
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                  >
+                    {(Object.keys(ROLE_LABELS) as UserRole[]).map((r) => (
+                      <option key={r} value={r}>
+                        {ROLE_LABELS[r]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1">Salesman Slot (263 POS)</label>
+                  <select
+                    value={newUser.salesCode}
+                    onChange={(e) => setNewUser({ ...newUser, salesCode: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  >
+                    <option value="">None (Back-office User)</option>
+                    {SALESMAN_SLOTS.map((slot) => (
+                      <option key={slot} value={slot}>
+                        {slot}
+                        {salesmanConfig[slot]?.name ? ` — ${salesmanConfig[slot].name}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1">Max Discount % Limit</label>
                   <input
                     type="number"
-                    min={1}
-                    value={seq.nextNumber}
+                    min={0}
+                    max={100}
+                    value={newUser.maxDiscountPct}
                     onChange={(e) =>
-                      setSequences((prev) =>
-                        prev.map((x) =>
-                          x.id === seq.id ? { ...x, nextNumber: Math.max(1, Number(e.target.value) || 1) } : x
-                        )
-                      )
+                      setNewUser({ ...newUser, maxDiscountPct: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })
                     }
-                    className="flex-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-num"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
                   />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      fetch('/api/settings', {
-                        method: 'PUT',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          action: 'UPDATE_SEQUENCE',
-                          payload: {
-                            docType: seq.docType,
-                            prefix: seq.prefix,
-                            nextNumber: seq.nextNumber,
-                            padding: seq.padding,
-                          },
-                        }),
-                      }).then(async (r) => {
-                        if (r.ok) {
-                          notify(`Updated ${seq.docType} sequence.`);
-                          await loadSettings();
-                        } else {
-                          const err = await r.json();
-                          notify(err.error ?? 'Failed to update sequence', 'error');
-                        }
-                      })
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1">Branch Access</label>
+                  <select
+                    value={newUser.branchAccessMode}
+                    onChange={(e) =>
+                      setNewUser({ ...newUser, branchAccessMode: e.target.value as 'ALL' | 'RESTRICTED' })
                     }
-                    className="px-2.5 py-1 rounded bg-slate-900 text-white font-semibold"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                   >
-                    Save
+                    <option value="ALL">All Company Branches</option>
+                    <option value="RESTRICTED">Restrict to Selected Branches</option>
+                  </select>
+                </div>
+              </div>
+
+              {newUser.branchAccessMode === 'RESTRICTED' && branches.length > 0 && (
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-3">
+                  <span className="font-bold text-slate-600 dark:text-slate-300">Allowed Branches:</span>
+                  {branches.map((b) => {
+                    const checked = newUser.allowedBranchIds.includes(b.id);
+                    return (
+                      <label key={b.id} className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? [...newUser.allowedBranchIds, b.id]
+                              : newUser.allowedBranchIds.filter((x) => x !== b.id);
+                            setNewUser({ ...newUser, allowedBranchIds: next });
+                          }}
+                        />
+                        <span>
+                          {b.code} ({b.name})
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Quick Assigned Module Access Checkboxes */}
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                    <ShieldCheck className="h-4 w-4 text-blue-600" />
+                    Assigned Module Access (Unchecked modules are hidden &amp; blocked on server)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setNewMatrix(buildRestrictedMatrix(['POS', 'INVENTORY']))}
+                      className="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold hover:bg-emerald-100"
+                    >
+                      POS Till Only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNewMatrix(
+                          buildRestrictedMatrix([
+                            'POS',
+                            'QUOTATIONS',
+                            'TAX_INVOICES',
+                            'RECEIPTS',
+                            'CUSTOMER_ACCOUNTS',
+                            'INVENTORY',
+                          ])
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-md bg-blue-50 text-blue-700 border border-blue-200 font-semibold hover:bg-blue-100"
+                    >
+                      Salesman (POS + Quotes &amp; Invoices)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNewMatrix(buildEmptyMatrix(newUser.role))}
+                      className="px-2.5 py-1 rounded-md bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-semibold"
+                    >
+                      Reset to Role Default
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-1">
+                  {SETTINGS_MODULES_ORDER.map((m) => {
+                    const enabled = Boolean(newMatrix[m.key]?.VIEW);
+                    return (
+                      <label
+                        key={m.key}
+                        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
+                          enabled
+                            ? 'bg-blue-50/70 dark:bg-blue-950/30 border-blue-300 dark:border-blue-800 font-semibold text-slate-900 dark:text-white'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={enabled}
+                          onChange={(e) => toggleCreateMatrixMod(m.key, e.target.checked)}
+                        />
+                        <span className="truncate text-[11px]">{m.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingUser}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold shadow-xs disabled:opacity-60"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  {savingUser ? 'Creating User...' : 'Create User / Salesman Account'}
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {/* Existing Staff & Salesman Accounts Table */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
+            <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold">Company Users &amp; Salesman Accounts ({staff.length})</h2>
+                <p className="text-[11px] text-slate-500">
+                  Manage module restrictions, password-only login credentials, and salesman codes for every user.
+                </p>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 text-left">
+                  <tr>
+                    <th className="p-3">User</th>
+                    <th className="p-3">Role</th>
+                    <th className="p-3">Sales Slot</th>
+                    <th className="p-3">Allowed Modules</th>
+                    <th className="p-3">Status</th>
+                    <th className="p-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {staff.map((u) => {
+                    const allowedCount = ALL_MODULES.filter((m) => u.moduleMatrix[m.key]?.VIEW).length;
+                    return (
+                      <tr key={u.id} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
+                        <td className="p-3">
+                          <div className="font-bold text-slate-900 dark:text-white">{u.name}</div>
+                          <div className="text-[11px] text-slate-500 font-mono-num">
+                            @{u.username ?? u.email}
+                          </div>
+                        </td>
+                        <td className="p-3 font-semibold">{ROLE_LABELS[u.role] ?? u.role}</td>
+                        <td className="p-3 font-mono-num">
+                          {u.salesCode ? (
+                            <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-bold">
+                              {u.salesCode}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="p-3 font-mono-num">
+                          {u.role === 'SYSTEM_ADMIN' || u.role === 'BUSINESS_OWNER' ? (
+                            <span className="text-blue-600 font-semibold">Full Access (All 26)</span>
+                          ) : (
+                            <span>
+                              {allowedCount} / {ALL_MODULES.length} module(s) • Max Disc {u.maxDiscountPct}%
+                            </span>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              u.isActive
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                                : 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
+                            }`}
+                          >
+                            {u.isActive ? 'ACTIVE' : 'DISABLED'}
+                          </span>
+                        </td>
+                        <td className="p-3 text-right space-x-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingStaff({ ...u, newPassword: '' });
+                              setShowEditPwd(false);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-900 dark:bg-blue-600 text-white font-semibold"
+                          >
+                            <KeyRound className="h-3 w-3" /> Edit Access / Password
+                          </button>
+                          {u.id !== session?.user.id && (
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleUserActive(u)}
+                              className="px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+                            >
+                              {u.isActive ? 'Deactivate' : 'Activate'}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Salesman Item-Level Restrictions (Sales 1..Sales 20) */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold flex items-center gap-2">
+                  <PackageX className="h-4 w-4 text-rose-600" />
+                  Salesman Product Restrictions (Sales 1 – Sales 20)
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Block selected inventory items from being sold by a specific salesman slot in 263 POS.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingRestrictions}
+                onClick={() => void handleSaveSalesmanRestrictions()}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 text-white font-bold disabled:opacity-60"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {savingRestrictions ? 'Saving...' : `Save Restrictions for ${salesmanSlot}`}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block font-semibold mb-1">Salesman Slot</label>
+                <select
+                  value={salesmanSlot}
+                  onChange={(e) => setSalesmanSlot(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num font-bold"
+                >
+                  {SALESMAN_SLOTS.map((s) => (
+                    <option key={s} value={s}>
+                      {s} ({salesmanConfig[s]?.restrictedProductIds?.length ?? 0} restricted)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Salesman Label / Name</label>
+                <input
+                  placeholder="e.g. Tinashe Moyo"
+                  value={salesmanConfig[salesmanSlot]?.name ?? ''}
+                  onChange={(e) =>
+                    setSalesmanConfig((prev) => ({
+                      ...prev,
+                      [salesmanSlot]: {
+                        ...prev[salesmanSlot],
+                        name: e.target.value,
+                        restrictedProductIds: prev[salesmanSlot]?.restrictedProductIds ?? [],
+                      },
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Filter Inventory Items</label>
+                <input
+                  placeholder="Search item code or name..."
+                  value={productSearch}
+                  onChange={(e) => setProductSearch(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+              </div>
+            </div>
+
+            <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
+              {filteredRestrictionProducts.map((p) => {
+                const isBlocked = currentSlotRestrictedIds.has(p.id);
+                return (
+                  <label
+                    key={p.id}
+                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border cursor-pointer ${
+                      isBlocked
+                        ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200 font-semibold'
+                        : 'bg-slate-50/50 dark:bg-slate-800/30 border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isBlocked}
+                        onChange={(e) => {
+                          const existing = salesmanConfig[salesmanSlot]?.restrictedProductIds ?? [];
+                          const next = e.target.checked
+                            ? Array.from(new Set([...existing, p.id]))
+                            : existing.filter((x) => x !== p.id);
+                          setSalesmanConfig((prev) => ({
+                            ...prev,
+                            [salesmanSlot]: {
+                              name: prev[salesmanSlot]?.name ?? '',
+                              restrictedProductIds: next,
+                            },
+                          }));
+                        }}
+                      />
+                      <span className="truncate">
+                        <span className="font-mono-num font-bold mr-1">{p.code}</span>
+                        {p.name}
+                      </span>
+                    </div>
+                    <span className="text-[10px] shrink-0 font-bold">
+                      {isBlocked ? 'BLOCKED' : 'Allowed'}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Company & Branding + Printers Form */}
+      <form onSubmit={handleSaveCompany} className="space-y-6 mb-6 text-xs">
+        {/* SECTION 2: ADD PRINTERS & ADJUST PRINTING OPTIONS */}
+        {showSection('PRINTERS') && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
+            <div className="px-5 py-3 bg-[#0f172a] text-white flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-xs">
+                <Printer className="h-4 w-4 text-sky-400" />
+                Add Printers &amp; Printing Options
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleTestReceiptPrint()}
+                  className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-[11px] font-semibold"
+                >
+                  Test POS Receipt Print
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTestA4Print()}
+                  className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-[11px] font-semibold"
+                >
+                  Test A4 Invoice Print
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 space-y-5">
+              {/* Add New Printer Bar */}
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                  <Plus className="h-3.5 w-3.5 text-blue-600" /> Add a Printer
+                </div>
+                <datalist id="printer-name-presets">
+                  <option value="Epson TM-T20III (80mm Thermal)" />
+                  <option value="Xprinter XP-80C (80mm)" />
+                  <option value="Xprinter XP-58IIH (58mm)" />
+                  <option value="HP LaserJet Pro M404" />
+                  <option value="Canon PIXMA G3411" />
+                  <option value="Epson EcoTank L3250" />
+                  <option value="Microsoft Print to PDF" />
+                </datalist>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end">
+                  <div className="lg:col-span-2">
+                    <label className="block font-semibold mb-1">Printer Name</label>
+                    <input
+                      list="printer-name-presets"
+                      placeholder="e.g. Till 1 Epson 80mm / Front Desk HP"
+                      value={newPrinter.name}
+                      onChange={(e) => setNewPrinter({ ...newPrinter, name: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Printer Type</label>
+                    <select
+                      value={newPrinter.role}
+                      onChange={(e) => {
+                        const r = e.target.value as 'POS' | 'A4';
+                        setNewPrinter({
+                          ...newPrinter,
+                          role: r,
+                          paperSize: r === 'POS' ? '80mm' : 'A4',
+                        });
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                    >
+                      <option value="POS">POS Receipt (Thermal)</option>
+                      <option value="A4">Office A4 Document</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Connection</label>
+                    <select
+                      value={newPrinter.connection}
+                      onChange={(e) =>
+                        setNewPrinter({
+                          ...newPrinter,
+                          connection: e.target.value as typeof newPrinter.connection,
+                        })
+                      }
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    >
+                      <option value="USB_SYSTEM">USB / System Printer</option>
+                      <option value="NETWORK_IP">Network IP / LAN</option>
+                      <option value="BLUETOOTH">Bluetooth Mobile</option>
+                      <option value="PDF">PDF Document Driver</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Paper &amp; Port/IP</label>
+                    <div className="flex gap-1.5">
+                      <select
+                        value={newPrinter.paperSize}
+                        onChange={(e) =>
+                          setNewPrinter({
+                            ...newPrinter,
+                            paperSize: e.target.value as typeof newPrinter.paperSize,
+                          })
+                        }
+                        className="w-24 px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                      >
+                        <option value="80mm">80mm</option>
+                        <option value="58mm">58mm</option>
+                        <option value="A4">A4</option>
+                        <option value="A4_LANDSCAPE">A4 Wide</option>
+                        <option value="LETTER">Letter</option>
+                      </select>
+                      <input
+                        placeholder="IP / USB"
+                        value={newPrinter.address}
+                        onChange={(e) => setNewPrinter({ ...newPrinter, address: e.target.value })}
+                        className="flex-1 min-w-0 px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => void handleAddPrinter()}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Add Printer
+                    </button>
+                  </div>
+                </div>
+
+                {/* Configured Printers List */}
+                {company.printers.length > 0 && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-2">
+                    {company.printers.map((prt) => {
+                      const isDef = prt.role === 'POS' ? prt.isDefaultPos : prt.isDefaultA4;
+                      return (
+                        <div
+                          key={prt.id}
+                          className={`p-3 rounded-lg border flex flex-wrap items-center justify-between gap-2 ${
+                            isDef
+                              ? 'bg-white dark:bg-slate-900 border-blue-400 dark:border-blue-700'
+                              : 'bg-white/70 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  prt.role === 'POS'
+                                    ? 'bg-emerald-100 text-emerald-700'
+                                    : 'bg-indigo-100 text-indigo-700'
+                                }`}
+                              >
+                                {prt.role}
+                              </span>
+                              <span className="font-bold truncate">{prt.name}</span>
+                              {isDef && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[9px] font-bold">
+                                  <CheckCircle2 className="h-2.5 w-2.5" /> Default
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-500 font-mono-num mt-0.5">
+                              {prt.connection} {prt.address ? `(${prt.address})` : ''} • {prt.paperSize} •{' '}
+                              {prt.copies} cop{prt.copies === 1 ? 'y' : 'ies'}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {!isDef && (
+                              <button
+                                type="button"
+                                onClick={() => void handleSetDefaultPrinter(prt)}
+                                className="px-2 py-1 rounded border border-blue-300 text-blue-700 font-semibold hover:bg-blue-50"
+                              >
+                                Set Default
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                prt.role === 'POS' ? handleTestReceiptPrint(prt) : handleTestA4Print(prt)
+                              }
+                              className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 font-semibold"
+                            >
+                              Test
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleRemovePrinter(prt.id)}
+                              aria-label="Remove printer"
+                              className="p-1.5 rounded text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Adjust Printing Options */}
+              <div className="space-y-3">
+                <div className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                  <Sliders className="h-3.5 w-3.5 text-blue-600" /> Adjust Printing Options
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block font-semibold mb-1">Active Office A4 Printer</label>
+                    <input
+                      value={company.a4PrinterName}
+                      onChange={(e) => setCompany({ ...company, a4PrinterName: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Active POS Receipt Printer</label>
+                    <input
+                      value={company.posPrinterName}
+                      onChange={(e) => setCompany({ ...company, posPrinterName: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">POS Paper Width</label>
+                    <select
+                      value={company.posPaperSize}
+                      onChange={(e) =>
+                        setCompany({ ...company, posPaperSize: e.target.value as '80mm' | '58mm' | 'A4' })
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    >
+                      <option value="80mm">80mm Thermal Roll</option>
+                      <option value="58mm">58mm Mini Thermal Roll</option>
+                      <option value="A4">A4 Full Sheet</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">A4 Paper Layout</label>
+                    <select
+                      value={company.a4PaperSize}
+                      onChange={(e) =>
+                        setCompany({
+                          ...company,
+                          a4PaperSize: e.target.value as 'A4' | 'A4_LANDSCAPE' | 'LETTER',
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    >
+                      <option value="A4">A4 Portrait (210 × 297mm)</option>
+                      <option value="A4_LANDSCAPE">A4 Landscape</option>
+                      <option value="LETTER">US Letter (8.5 × 11in)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold mb-1">Page Margins</label>
+                    <select
+                      value={company.printMarginMm}
+                      onChange={(e) => setCompany({ ...company, printMarginMm: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                    >
+                      <option value={2}>Narrow (2mm)</option>
+                      <option value={5}>Compact (5mm)</option>
+                      <option value={8}>Standard (8mm)</option>
+                      <option value={12}>Wide (12mm)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold mb-1">Receipt Text Size</label>
+                    <select
+                      value={company.receiptFontScale}
+                      onChange={(e) =>
+                        setCompany({
+                          ...company,
+                          receiptFontScale: e.target.value as 'COMPACT' | 'STANDARD' | 'LARGE',
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    >
+                      <option value="COMPACT">Compact (10px)</option>
+                      <option value="STANDARD">Standard (12px)</option>
+                      <option value="LARGE">Large (14px)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold mb-1">Default Copies</label>
+                    <select
+                      value={company.printCopies}
+                      onChange={(e) => setCompany({ ...company, printCopies: Number(e.target.value) || 1 })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                    >
+                      <option value={1}>1 Copy</option>
+                      <option value={2}>2 Copies (Original + File)</option>
+                      <option value={3}>3 Copies (Customer + Accounts + Dispatch)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
+                  <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={company.showLogoOnReceipt}
+                      onChange={(e) => setCompany({ ...company, showLogoOnReceipt: e.target.checked })}
+                    />
+                    Print company logo on thermal receipts
+                  </label>
+                  <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={company.showTaxBreakdown}
+                      onChange={(e) => setCompany({ ...company, showTaxBreakdown: e.target.checked })}
+                    />
+                    Show VAT &amp; TIN breakdown on printouts
+                  </label>
+                  <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={company.autoPrintPosReceipt}
+                      onChange={(e) => setCompany({ ...company, autoPrintPosReceipt: e.target.checked })}
+                    />
+                    Auto-print slip after 263 POS sale
+                  </label>
+                  <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={company.autoPrintInvoice}
+                      onChange={(e) => setCompany({ ...company, autoPrintInvoice: e.target.checked })}
+                    />
+                    Auto-open print preview on Tax Invoice
+                  </label>
+                  <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={company.autoOpenDrawer}
+                      onChange={(e) => setCompany({ ...company, autoOpenDrawer: e.target.checked })}
+                    />
+                    Cash Drawer Kick signal on cash receipt
+                  </label>
+                </div>
+
+                <div className="pt-2 flex justify-end">
+                  <button
+                    type="submit"
+                    style={{ backgroundColor: company.accentColor }}
+                    className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg text-white font-semibold hover:opacity-90"
+                  >
+                    <Save className="h-3.5 w-3.5" /> Save Printer &amp; Print Options
                   </button>
                 </div>
               </div>
-            ))}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
-          <div className="font-bold text-sm flex items-center gap-2"><Building className="h-4 w-4" /> Branches</div>
-          <div className="flex gap-2">
-            <input placeholder="Code" value={newBranch.code} onChange={(e) => setNewBranch({ ...newBranch, code: e.target.value })} className="w-24 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-            <input placeholder="Branch Name" value={newBranch.name} onChange={(e) => setNewBranch({ ...newBranch, name: e.target.value })} className="flex-1 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-            <button
-              type="button"
-              onClick={() =>
-                fetch('/api/settings', {
-                  method: 'PUT',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ action: 'ADD_BRANCH', payload: newBranch }),
-                }).then(() => {
-                  setNewBranch({ code: '', name: '' });
-                  void loadSettings();
-                  void refreshSession();
-                })
-              }
-              className="px-3 py-1.5 rounded bg-slate-900 text-white font-semibold"
-            >
-              Add
-            </button>
-          </div>
-          {branches.map((b) => (
-            <div key={b.id} className="p-2 rounded bg-slate-50 dark:bg-slate-800/60 flex justify-between">
-              <span className="font-semibold">{b.name}</span>
-              <span className="font-mono-num text-slate-500">{b.code}</span>
             </div>
-          ))}
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
-          <div className="font-bold text-sm flex items-center gap-2"><WarehouseIcon className="h-4 w-4" /> Warehouses</div>
-          <div className="flex gap-2">
-            <input placeholder="Code" value={newWh.code} onChange={(e) => setNewWh({ ...newWh, code: e.target.value })} className="w-24 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-            <input placeholder="Warehouse Name" value={newWh.name} onChange={(e) => setNewWh({ ...newWh, name: e.target.value })} className="flex-1 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
-            <button
-              type="button"
-              onClick={() =>
-                fetch('/api/settings', {
-                  method: 'PUT',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ action: 'ADD_WAREHOUSE', payload: newWh }),
-                }).then(() => {
-                  setNewWh({ code: '', name: '' });
-                  void loadSettings();
-                  void refreshSession();
-                })
-              }
-              className="px-3 py-1.5 rounded bg-slate-900 text-white font-semibold"
-            >
-              Add
-            </button>
           </div>
-          {warehouses.map((w) => (
-            <div key={w.id} className="p-2 rounded bg-slate-50 dark:bg-slate-800/60 flex justify-between">
-              <span className="font-semibold">{w.name}</span>
-              <span className="font-mono-num text-slate-500">{w.code}</span>
+        )}
+
+        {/* SECTION 3: CUSTOM LOGO & A4 BRANDING */}
+        {showSection('BRANDING') && (
+          <>
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-sm font-bold">A4 Document Branding &amp; Custom Logo</h2>
+                  <p className="text-slate-500">
+                    Every business can upload its own logo and brand colors for Quotes &amp; Invoices.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0f172a] text-white font-semibold cursor-pointer hover:bg-slate-800">
+                    <Upload className="h-3.5 w-3.5" /> Upload Your Logo
+                    <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCompany((prev) => ({
+                        ...prev,
+                        logoUrl: '/printcircuit-logo.png',
+                        accentColor: '#EC008C',
+                        secondaryColor: '#D8E4F0',
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 font-semibold"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" /> Reset to Print Circuit
+                  </button>
+                </div>
+              </div>
+
+              <div className="border border-slate-300 dark:border-slate-700 rounded-lg overflow-hidden bg-white text-slate-900">
+                <div
+                  className="px-6 py-4 border-b-2 border-slate-800 flex items-center gap-4"
+                  style={{ background: 'linear-gradient(180deg, #e5e7eb 0%, #cfd4dc 100%)' }}
+                >
+                  <div className="w-12 h-12 shrink-0 flex items-center justify-center">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={company.logoUrl || '/printcircuit-logo.png'}
+                      alt="Preview logo"
+                      className="max-w-full max-h-full object-contain"
+                    />
+                  </div>
+                  <div className="flex-1 text-center pr-12">
+                    <div className="text-lg font-bold text-black">
+                      {company.tradingName || company.name || 'Print Circuit'} Quotation
+                    </div>
+                    <div className="text-[11px] font-semibold text-slate-800">
+                      {[company.address1, company.city].filter(Boolean).join(', ')}
+                    </div>
+                    <div className="text-[11px] font-semibold text-slate-800">
+                      {[company.email, company.phone].filter(Boolean).join(' | ')}
+                    </div>
+                  </div>
+                </div>
+                <div className="p-4">
+                  <div
+                    className="py-1.5 text-center text-white font-bold text-xs border border-black"
+                    style={{ backgroundColor: company.accentColor }}
+                  >
+                    Pricing
+                  </div>
+                  <div
+                    className="py-1 text-center text-black font-bold text-[11px] border-x border-b border-black grid grid-cols-5"
+                    style={{ backgroundColor: company.secondaryColor }}
+                  >
+                    <span className="col-span-2">Name</span>
+                    <span>Qty</span>
+                    <span>Price</span>
+                    <span>Total</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+                <div>
+                  <label className="block font-semibold mb-1">A4 Primary Accent Color</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={company.accentColor}
+                      onChange={(e) => setCompany({ ...company, accentColor: e.target.value })}
+                      className="h-9 w-12 rounded border border-slate-200 cursor-pointer"
+                    />
+                    <input
+                      value={company.accentColor}
+                      onChange={(e) => setCompany({ ...company, accentColor: e.target.value })}
+                      className="flex-1 px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">A4 Table Header Tint</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={company.secondaryColor}
+                      onChange={(e) => setCompany({ ...company, secondaryColor: e.target.value })}
+                      className="h-9 w-12 rounded border border-slate-200 cursor-pointer"
+                    />
+                    <input
+                      value={company.secondaryColor}
+                      onChange={(e) => setCompany({ ...company, secondaryColor: e.target.value })}
+                      className="flex-1 px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                    />
+                  </div>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block font-semibold mb-1">Terms &amp; Conditions Bullets (One per line)</label>
+                  <textarea
+                    rows={2}
+                    value={company.footerNote}
+                    onChange={(e) => setCompany({ ...company, footerNote: e.target.value })}
+                    className="w-full px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+              </div>
             </div>
-          ))}
+
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+              <h2 className="text-sm font-bold">Business Profile &amp; Tax Controls</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div>
+                  <label className="block font-semibold mb-1">Registered Company Name</label>
+                  <input value={company.name} onChange={(e) => setCompany({ ...company, name: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Document Header Brand Name</label>
+                  <input value={company.tradingName} onChange={(e) => setCompany({ ...company, tradingName: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Website (Printed at A4 Footer)</label>
+                  <input value={company.website} onChange={(e) => setCompany({ ...company, website: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Street Address</label>
+                  <input value={company.address1} onChange={(e) => setCompany({ ...company, address1: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">City</label>
+                  <input value={company.city} onChange={(e) => setCompany({ ...company, city: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Sales Email</label>
+                  <input value={company.email} onChange={(e) => setCompany({ ...company, email: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Phone</label>
+                  <input value={company.phone} onChange={(e) => setCompany({ ...company, phone: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">TIN / VAT Registration #</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input value={company.taxNumber} onChange={(e) => setCompany({ ...company, taxNumber: e.target.value })} placeholder="TIN" className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num" />
+                    <input value={company.vatNumber} onChange={(e) => setCompany({ ...company, vatNumber: e.target.value })} placeholder="VAT" className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num" />
+                  </div>
+                </div>
+                <div className="flex flex-col justify-end gap-2 pb-1">
+                  <label className="flex items-center gap-2 font-semibold">
+                    <input type="checkbox" checked={company.vatEnabled} onChange={(e) => setCompany({ ...company, vatEnabled: e.target.checked })} />
+                    Enable VAT Calculation ({company.defaultTaxRate}%)
+                  </label>
+                  <label className="flex items-center gap-2 font-semibold">
+                    <input type="checkbox" checked={company.allowNegativeStock} onChange={(e) => setCompany({ ...company, allowNegativeStock: e.target.checked })} />
+                    Allow Negative Stock (Admin Override)
+                  </label>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                style={{ backgroundColor: company.accentColor }}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg text-white font-semibold hover:opacity-90"
+              >
+                <Save className="h-3.5 w-3.5" /> Save Company &amp; Template
+              </button>
+            </div>
+          </>
+        )}
+      </form>
+
+      {/* SECTION 4: SEQUENCES, BRANCHES & WAREHOUSES */}
+      {showSection('BRANCHES') && (
+        <>
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 mb-6 space-y-3 text-xs">
+            <div>
+              <h2 className="text-sm font-bold">
+                Shared Document Number Sequences (263 POS &amp; 263 Accounts)
+              </h2>
+              <p className="text-slate-500">
+                Quotations, Tax Invoices, and Credit Notes / Returns share one continuous Pastel-style sequence across 263 POS and 263 Accounts.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {sequences
+                .filter((s) =>
+                  ['QUOTATION', 'TAX_INVOICE', 'CREDIT_NOTE', 'PROFORMA', 'SALES_ORDER', 'DELIVERY_NOTE'].includes(
+                    s.docType
+                  )
+                )
+                .map((seq) => (
+                  <div
+                    key={seq.id}
+                    className="p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-slate-800 dark:text-slate-100">
+                        {seq.docType.replace(/_/g, ' ')}
+                      </span>
+                      <span className="font-mono-num text-[11px] font-bold text-blue-600 dark:text-blue-400">
+                        Next: {seq.prefix}
+                        {String(seq.nextNumber).padStart(seq.padding, '0')}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        value={seq.prefix}
+                        onChange={(e) =>
+                          setSequences((prev) =>
+                            prev.map((x) => (x.id === seq.id ? { ...x, prefix: e.target.value } : x))
+                          )
+                        }
+                        className="w-20 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-num"
+                        placeholder="Prefix"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        value={seq.nextNumber}
+                        onChange={(e) =>
+                          setSequences((prev) =>
+                            prev.map((x) =>
+                              x.id === seq.id ? { ...x, nextNumber: Math.max(1, Number(e.target.value) || 1) } : x
+                            )
+                          )
+                        }
+                        className="flex-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-num"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          fetch('/api/settings', {
+                            method: 'PUT',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              action: 'UPDATE_SEQUENCE',
+                              payload: {
+                                docType: seq.docType,
+                                prefix: seq.prefix,
+                                nextNumber: seq.nextNumber,
+                                padding: seq.padding,
+                              },
+                            }),
+                          }).then(async (r) => {
+                            if (r.ok) {
+                              notify(`Updated ${seq.docType} sequence.`);
+                              await loadSettings();
+                            } else {
+                              const err = await r.json();
+                              notify(err.error ?? 'Failed to update sequence', 'error');
+                            }
+                          })
+                        }
+                        className="px-2.5 py-1 rounded bg-slate-900 text-white font-semibold"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
+              <div className="font-bold text-sm flex items-center gap-2"><Building className="h-4 w-4" /> Branches</div>
+              <div className="flex gap-2">
+                <input placeholder="Code" value={newBranch.code} onChange={(e) => setNewBranch({ ...newBranch, code: e.target.value })} className="w-24 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
+                <input placeholder="Branch Name" value={newBranch.name} onChange={(e) => setNewBranch({ ...newBranch, name: e.target.value })} className="flex-1 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
+                <button
+                  type="button"
+                  onClick={() =>
+                    fetch('/api/settings', {
+                      method: 'PUT',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ action: 'ADD_BRANCH', payload: newBranch }),
+                    }).then(() => {
+                      setNewBranch({ code: '', name: '' });
+                      void loadSettings();
+                      void refreshSession();
+                    })
+                  }
+                  className="px-3 py-1.5 rounded bg-slate-900 text-white font-semibold"
+                >
+                  Add
+                </button>
+              </div>
+              {branches.map((b) => (
+                <div key={b.id} className="p-2 rounded bg-slate-50 dark:bg-slate-800/60 flex justify-between">
+                  <span className="font-semibold">{b.name}</span>
+                  <span className="font-mono-num text-slate-500">{b.code}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
+              <div className="font-bold text-sm flex items-center gap-2"><WarehouseIcon className="h-4 w-4" /> Warehouses</div>
+              <div className="flex gap-2">
+                <input placeholder="Code" value={newWh.code} onChange={(e) => setNewWh({ ...newWh, code: e.target.value })} className="w-24 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
+                <input placeholder="Warehouse Name" value={newWh.name} onChange={(e) => setNewWh({ ...newWh, name: e.target.value })} className="flex-1 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800" />
+                <button
+                  type="button"
+                  onClick={() =>
+                    fetch('/api/settings', {
+                      method: 'PUT',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ action: 'ADD_WAREHOUSE', payload: newWh }),
+                    }).then(() => {
+                      setNewWh({ code: '', name: '' });
+                      void loadSettings();
+                      void refreshSession();
+                    })
+                  }
+                  className="px-3 py-1.5 rounded bg-slate-900 text-white font-semibold"
+                >
+                  Add
+                </button>
+              </div>
+              {warehouses.map((w) => (
+                <div key={w.id} className="p-2 rounded bg-slate-50 dark:bg-slate-800/60 flex justify-between">
+                  <span className="font-semibold">{w.name}</span>
+                  <span className="font-mono-num text-slate-500">{w.code}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Modal: Edit Existing User / Salesman Access & Password */}
+      {editingStaff && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={handleSaveEditedStaff}
+            className="w-full max-w-4xl bg-white dark:bg-slate-900 rounded-xl border border-slate-300 dark:border-slate-700 shadow-2xl overflow-hidden text-xs my-6"
+          >
+            <div className="px-5 py-3 bg-[#0f172a] text-white flex items-center justify-between">
+              <span className="font-bold flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                Edit User Access &amp; Password — {editingStaff.name}
+              </span>
+              <button type="button" onClick={() => setEditingStaff(null)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Full Name</label>
+                  <input
+                    required
+                    value={editingStaff.name}
+                    onChange={(e) => setEditingStaff({ ...editingStaff, name: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Role</label>
+                  <select
+                    value={editingStaff.role}
+                    onChange={(e) => {
+                      const nextRole = e.target.value as UserRole;
+                      setEditingStaff({
+                        ...editingStaff,
+                        role: nextRole,
+                        moduleMatrix: buildEmptyMatrix(nextRole),
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                  >
+                    {(Object.keys(ROLE_LABELS) as UserRole[]).map((r) => (
+                      <option key={r} value={r}>
+                        {ROLE_LABELS[r]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Salesman Slot</label>
+                  <select
+                    value={editingStaff.salesCode ?? ''}
+                    onChange={(e) => setEditingStaff({ ...editingStaff, salesCode: e.target.value || null })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  >
+                    <option value="">None</option>
+                    {SALESMAN_SLOTS.map((slot) => (
+                      <option key={slot} value={slot}>
+                        {slot}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="font-semibold">New Password (Optional)</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingStaff({ ...editingStaff, newPassword: generateStrongStaffPassword() });
+                        setShowEditPwd(true);
+                      }}
+                      className="text-[10px] font-bold text-blue-600 hover:underline"
+                    >
+                      Generate
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type={showEditPwd ? 'text' : 'password'}
+                      placeholder="Leave blank to keep"
+                      value={editingStaff.newPassword ?? ''}
+                      onChange={(e) => setEditingStaff({ ...editingStaff, newPassword: e.target.value })}
+                      className="w-full px-3 py-2 pr-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowEditPwd((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+                      tabIndex={-1}
+                    >
+                      {showEditPwd ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+                <table className="w-full text-[11px]">
+                  <thead className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700">
+                    <tr>
+                      <th className="p-2 text-left">Module</th>
+                      {['VIEW', 'CREATE', 'EDIT', 'POST', 'PRINT', 'APPROVE', 'DELETE'].map((op) => (
+                        <th key={op} className="p-2 text-center">
+                          {op}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ALL_MODULES.map((m) => (
+                      <tr key={m.key} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
+                        <td className="p-2 font-semibold">{m.label}</td>
+                        {(['VIEW', 'CREATE', 'EDIT', 'POST', 'PRINT', 'APPROVE', 'DELETE'] as const).map((op) => (
+                          <td key={op} className="p-2 text-center">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(editingStaff.moduleMatrix[m.key]?.[op])}
+                              onChange={() => toggleEditMatrixOp(m.key, op)}
+                            />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingStaff(null)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingUser}
+                  className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-60"
+                >
+                  {savingUser ? 'Saving...' : 'Save Access & Password'}
+                </button>
+              </div>
+            </div>
+          </form>
         </div>
-      </div>
+      )}
     </AppShell>
   );
 }

@@ -31,6 +31,7 @@ import {
 import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
+import type { ModuleKey } from '@/lib/permissions';
 
 interface DashboardData {
   range: { start: string; end: string; period: string };
@@ -323,6 +324,16 @@ export default function WorkspacePage() {
 
   const baseCurr = session?.company.baseCurrencyCode ?? 'USD';
   const perms = session?.permissions;
+  const matrix = session?.moduleMatrix;
+  const isAdminOwner = session?.role === 'SYSTEM_ADMIN' || session?.role === 'BUSINESS_OWNER';
+  const canViewMod = (mod: ModuleKey, fallback = true) => {
+    if (!session) return false;
+    if (isAdminOwner) return true;
+    return matrix ? Boolean(matrix[mod]?.VIEW) : fallback;
+  };
+  const canViewFin = Boolean(
+    isAdminOwner || perms?.canViewFinancialReports || canViewMod('FINANCIAL_REPORTS', false)
+  );
   const masked = (formatted: string) => (maskAmounts ? '••••••' : formatted);
 
   const quickActions = [
@@ -332,7 +343,7 @@ export default function WorkspacePage() {
       href: '/pos',
       icon: ShoppingCart,
       badgeCls: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400',
-      show: Boolean(perms?.canAccessPos),
+      show: Boolean(perms?.canAccessPos) && canViewMod('POS', Boolean(perms?.canAccessPos)),
     },
     {
       label: '263 Accounts',
@@ -340,7 +351,7 @@ export default function WorkspacePage() {
       href: '/sales',
       icon: FileText,
       badgeCls: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400',
-      show: true,
+      show: canViewMod('TAX_INVOICES') || canViewMod('QUOTATIONS'),
     },
     {
       label: 'Customer Receipts',
@@ -348,7 +359,15 @@ export default function WorkspacePage() {
       href: '/sales/receipts',
       icon: Receipt,
       badgeCls: 'bg-teal-50 text-teal-600 dark:bg-teal-950/60 dark:text-teal-400',
-      show: true,
+      show: canViewMod('RECEIPTS'),
+    },
+    {
+      label: 'Customers',
+      desc: 'Debtors, statements & credit limits',
+      href: '/customers',
+      icon: Building2,
+      badgeCls: 'bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400',
+      show: canViewMod('CUSTOMER_ACCOUNTS'),
     },
     {
       label: 'Inventory',
@@ -356,7 +375,7 @@ export default function WorkspacePage() {
       href: '/inventory',
       icon: Package,
       badgeCls: 'bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400',
-      show: true,
+      show: canViewMod('INVENTORY'),
     },
     {
       label: 'Purchasing & Bills',
@@ -364,7 +383,7 @@ export default function WorkspacePage() {
       href: '/purchasing',
       icon: Truck,
       badgeCls: 'bg-violet-50 text-violet-600 dark:bg-violet-950/60 dark:text-violet-400',
-      show: true,
+      show: canViewMod('PURCHASES'),
     },
     {
       label: 'General Ledger',
@@ -372,7 +391,7 @@ export default function WorkspacePage() {
       href: '/accounting',
       icon: BookOpen,
       badgeCls: 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400',
-      show: true,
+      show: canViewMod('GENERAL_LEDGER') || canViewMod('JOURNALS'),
     },
     {
       label: 'Payroll & Payslips',
@@ -380,7 +399,7 @@ export default function WorkspacePage() {
       href: '/payroll',
       icon: UserCheck,
       badgeCls: 'bg-fuchsia-50 text-fuchsia-600 dark:bg-fuchsia-950/60 dark:text-fuchsia-400',
-      show: Boolean(perms?.canAccessPayroll),
+      show: Boolean(perms?.canAccessPayroll) || canViewMod('PAYROLL', false),
     },
     {
       label: 'Sales Reports',
@@ -388,7 +407,7 @@ export default function WorkspacePage() {
       href: '/reports/sales',
       icon: BarChart3,
       badgeCls: 'bg-purple-50 text-purple-600 dark:bg-purple-950/60 dark:text-purple-400',
-      show: Boolean(perms?.canViewFinancialReports),
+      show: Boolean(perms?.canViewFinancialReports) || canViewMod('SALES_ANALYSIS', false),
     },
     {
       label: 'Financials',
@@ -396,7 +415,7 @@ export default function WorkspacePage() {
       href: '/reports/financials',
       icon: FileSpreadsheet,
       badgeCls: 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300',
-      show: Boolean(perms?.canViewFinancialReports),
+      show: Boolean(perms?.canViewFinancialReports) || canViewMod('FINANCIAL_REPORTS', false),
     },
   ].filter((a) => a.show);
 
@@ -757,9 +776,18 @@ export default function WorkspacePage() {
 
       {/* Clean Two-Column Workspace: Easy Navigation + Query-Only Financial Vault */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs overflow-hidden">
-          <div className="bg-[#0f172a] text-white px-4 py-2 text-xs font-bold tracking-wide">
-            Quick Navigation
+        <div
+          className={`${
+            canViewFin ? 'lg:col-span-7' : 'lg:col-span-12'
+          } bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs overflow-hidden`}
+        >
+          <div className="bg-[#0f172a] text-white px-4 py-2 text-xs font-bold tracking-wide flex items-center justify-between">
+            <span>Quick Navigation (Assigned Modules)</span>
+            {session?.user.salesCode && (
+              <span className="text-[10px] font-mono-num text-emerald-300">
+                Operator: {session.user.salesCode}
+              </span>
+            )}
           </div>
           <div className="p-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {quickActions.map((act) => {
@@ -783,11 +811,12 @@ export default function WorkspacePage() {
           </div>
         </div>
 
-        {/* Query Detailed Accounting Figures (P&L, Bank, Debtors, Creditors, Valuation) */}
-        <form
-          onSubmit={runDetailedQuery}
-          className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden text-xs"
-        >
+        {/* Query Detailed Accounting Figures (Only visible to users with Financial Report access) */}
+        {canViewFin && (
+          <form
+            onSubmit={runDetailedQuery}
+            className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden text-xs"
+          >
           <div className="bg-[#0f172a] text-white px-4 py-2.5 flex items-center justify-between">
             <span className="font-bold tracking-wide flex items-center gap-1.5">
               <SlidersHorizontal className="h-3.5 w-3.5 text-blue-400" />
@@ -853,7 +882,8 @@ export default function WorkspacePage() {
               </button>
             </div>
           </div>
-        </form>
+          </form>
+        )}
       </div>
 
       {/* Detailed Financial & Balance Query Results (On Demand) */}

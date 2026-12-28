@@ -3,6 +3,40 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { ModulePermissionMatrix, PermissionSet } from '@/lib/permissions';
 
+export interface PrinterProfile {
+  id: string;
+  name: string;
+  role: 'POS' | 'A4';
+  connection: 'USB_SYSTEM' | 'NETWORK_IP' | 'BLUETOOTH' | 'PDF';
+  address?: string;
+  paperSize: '80mm' | '58mm' | 'A4' | 'A4_LANDSCAPE' | 'LETTER';
+  copies: number;
+  isDefaultPos?: boolean;
+  isDefaultA4?: boolean;
+}
+
+export interface InvoiceTemplateSettings {
+  accentColor?: string;
+  secondaryColor?: string;
+  headerStyle?: string;
+  footerNote?: string;
+  bankDetailsText?: string;
+  showBankDetails?: boolean;
+  a4PrinterName?: string;
+  posPrinterName?: string;
+  posPaperSize?: '80mm' | '58mm' | 'A4';
+  a4PaperSize?: 'A4' | 'A4_LANDSCAPE' | 'LETTER';
+  printCopies?: number;
+  printMarginMm?: number;
+  receiptFontScale?: 'COMPACT' | 'STANDARD' | 'LARGE';
+  showLogoOnReceipt?: boolean;
+  showTaxBreakdown?: boolean;
+  autoPrintPosReceipt?: boolean;
+  autoPrintInvoice?: boolean;
+  autoOpenDrawer?: boolean;
+  printers?: PrinterProfile[];
+}
+
 export interface AppSessionData {
   authenticated: boolean;
   user: {
@@ -33,21 +67,7 @@ export interface AppSessionData {
     logoUrl: string | null;
     zimraIntegrationMode: string;
     fiscalYearStartMonth: number;
-    invoiceTemplateJson: {
-      accentColor?: string;
-      secondaryColor?: string;
-      headerStyle?: string;
-      footerNote?: string;
-      bankDetailsText?: string;
-      showBankDetails?: boolean;
-      a4PrinterName?: string;
-      posPrinterName?: string;
-      posPaperSize?: '80mm' | '58mm' | 'A4';
-      a4PaperSize?: 'A4' | 'A4_LANDSCAPE' | 'LETTER';
-      printCopies?: number;
-      autoPrintPosReceipt?: boolean;
-      autoPrintInvoice?: boolean;
-    } | null;
+    invoiceTemplateJson: InvoiceTemplateSettings | null;
   };
   role: string;
   customRoleId?: string | null;

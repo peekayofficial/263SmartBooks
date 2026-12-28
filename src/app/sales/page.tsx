@@ -454,6 +454,9 @@ export default function SalesPage() {
     }
     notify(`${d.document.docNumber} saved.`);
     setPreviewDoc(d.document);
+    if (session?.company.invoiceTemplateJson?.autoPrintInvoice && d.document.docType === 'TAX_INVOICE') {
+      setTimeout(() => window.print(), 250);
+    }
     void loadLookups();
     if (hasQueried) await runDocumentQuery();
     } finally {
@@ -560,8 +563,8 @@ export default function SalesPage() {
                 A4 Print Preview — {previewDoc.docNumber}
               </span>
               {session.company.invoiceTemplateJson?.a4PrinterName && (
-                <div className="text-[10px] text-slate-500">
-                  Printer: <span className="font-semibold">{session.company.invoiceTemplateJson.a4PrinterName}</span> ({session.company.invoiceTemplateJson.a4PaperSize ?? 'A4'})
+                <div className="text-[10px] text-slate-500 font-mono-num">
+                  Printer: <span className="font-semibold">{session.company.invoiceTemplateJson.a4PrinterName}</span> ({session.company.invoiceTemplateJson.a4PaperSize ?? 'A4'} • {session.company.invoiceTemplateJson.printCopies ?? 1}x • {session.company.invoiceTemplateJson.printMarginMm ?? 8}mm)
                 </div>
               )}
             </div>

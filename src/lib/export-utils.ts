@@ -155,6 +155,11 @@ export interface PrintableCompany {
     footerNote?: string;
     bankDetailsText?: string;
     showBankDetails?: boolean;
+    a4PaperSize?: 'A4' | 'A4_LANDSCAPE' | 'LETTER';
+    printMarginMm?: number;
+    showTaxBreakdown?: boolean;
+    a4PrinterName?: string;
+    printCopies?: number;
   } | null;
 }
 

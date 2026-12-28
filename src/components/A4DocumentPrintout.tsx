@@ -25,6 +25,13 @@ export function A4DocumentPrintout({
   const tpl = company.invoiceTemplateJson ?? {};
   const accentColor = tpl.accentColor || '#EC008C';
   const secondaryColor = tpl.secondaryColor || '#D8E4F0';
+  const pageSizeCss =
+    tpl.a4PaperSize === 'A4_LANDSCAPE'
+      ? 'A4 landscape'
+      : tpl.a4PaperSize === 'LETTER'
+        ? 'letter portrait'
+        : 'A4 portrait';
+  const pageMarginMm = Math.max(2, Math.min(18, Number(tpl.printMarginMm ?? 10)));
   const logoSrc = company.logoUrl || '/printcircuit-logo.png';
   const brandTitle = company.tradingName || company.name;
   const docLabel = DOC_TITLE_MAP[doc.docType] ?? doc.docType.replace(/_/g, ' ');
@@ -54,6 +61,7 @@ export function A4DocumentPrintout({
 
   return (
     <div className="a4-print-sheet bg-white text-slate-900 w-full max-w-[794px] min-h-[1040px] mx-auto shadow-md border border-slate-200 flex flex-col justify-between">
+      <style>{`@media print { @page { size: ${pageSizeCss}; margin: ${pageMarginMm}mm; } }`}</style>
       <div>
         {/* Top Gradient Banner matching Print Circuit A4 Template */}
         <div
