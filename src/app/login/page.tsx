@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   Eye,
@@ -13,6 +14,7 @@ import {
   Mail,
   Moon,
   Send,
+  Sparkles,
   Store,
   Sun,
   Wifi,
@@ -371,6 +373,42 @@ export default function LoginPage() {
             </div>
           )}
 
+          {/* Prominent Blue Highlighted Mode Switcher Tabs: Sign In | Create your shop */}
+          {mode !== 'forgot' && !(mode === 'register' && regStep === 3) && (
+            <div className="grid grid-cols-2 p-1.5 gap-1.5 bg-slate-100 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('signin');
+                  setError(null);
+                }}
+                className={`py-2.5 px-3 rounded-xl text-xs font-bold transition-all ${
+                  mode === 'signin'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm ring-1 ring-slate-300 dark:ring-slate-700'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('register');
+                  setRegStep(1);
+                  setError(null);
+                }}
+                className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 ${
+                  mode === 'register'
+                    ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md ring-2 ring-blue-400/50'
+                    : 'bg-blue-600/12 hover:bg-blue-600/20 text-blue-700 dark:bg-blue-500/20 dark:hover:bg-blue-500/30 dark:text-blue-200 border border-blue-400/60 shadow-xs'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                <span>Create your shop</span>
+              </button>
+            </div>
+          )}
+
           {/* SIGN IN (Clean Password-Only Entry — Company/FY/Databases hidden) */}
           {mode === 'signin' && (
             <form onSubmit={handleSignIn} autoComplete="off" className="p-6 sm:p-7 space-y-5">
@@ -427,13 +465,36 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-md disabled:opacity-60 transition-all"
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[#0f172a] hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-700 text-white text-sm font-bold shadow-md disabled:opacity-60 transition-all"
               >
                 {submitting ? 'Opening...' : 'Sign In'}
                 <ArrowRight className="h-4 w-4" />
               </button>
 
-              <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-100 dark:border-slate-800">
+              {/* Highlighted Create Your Shop Callout */}
+              <div className="p-3.5 rounded-xl bg-gradient-to-r from-blue-50 to-sky-50 dark:from-blue-950/50 dark:to-slate-900 border-2 border-blue-400/70 dark:border-blue-600/70 flex items-center justify-between gap-3">
+                <div className="text-xs">
+                  <div className="font-extrabold text-blue-900 dark:text-blue-100">
+                    New business or shop?
+                  </div>
+                  <div className="text-[11px] text-blue-700 dark:text-blue-300">
+                    Free to start · 30-day Premium trial
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('register');
+                    setRegStep(1);
+                    setError(null);
+                  }}
+                  className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-extrabold shadow-sm"
+                >
+                  Create your shop <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between text-xs pt-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -444,41 +505,36 @@ export default function LoginPage() {
                 >
                   Forgot password?
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('register');
-                    setRegStep(1);
-                    setError(null);
-                  }}
-                  className="font-bold text-blue-600 hover:underline"
-                >
-                  Create your shop →
-                </button>
-              </div>
-
-              <div className="text-center text-[11px] text-slate-500">
-                By signing in, you agree to the{' '}
-                <Link href="/terms" className="text-blue-600 hover:underline font-semibold">
-                  263 Smart Books Terms &amp; Conditions
+                <Link href="/terms" className="text-[11px] text-blue-600 hover:underline font-semibold">
+                  Terms &amp; Conditions
                 </Link>
-                .
               </div>
             </form>
           )}
 
-          {/* CREATE YOUR SHOP — Clean 3-Step Flow (Inspired by screenshots, Blue theme) */}
+          {/* CREATE YOUR SHOP — Clean 3-Step Flow (Inspired by screenshots, Blue theme, Go Back enabled) */}
           {mode === 'register' && (
             <div className="p-6 sm:p-7 space-y-5">
-              {/* Top Step Brand Header */}
+              {/* Top Step Brand Header + Always-Visible Go Back */}
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <BrandLogo compact className="!h-8 !w-8 rounded-lg" />
-                  <span className="text-sm font-extrabold text-slate-900 dark:text-white">
-                    263smartbooks
-                  </span>
-                </div>
-                <span className="px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    if (regStep === 1) {
+                      setMode('signin');
+                    } else if (regStep === 2) {
+                      setRegStep(1);
+                    } else {
+                      setRegStep(2);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>{regStep === 1 ? 'Back to Sign In' : 'Go Back'}</span>
+                </button>
+                <span className="px-2.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 text-[10px] font-bold">
                   Step {regStep} of 3
                 </span>
               </div>
@@ -695,17 +751,29 @@ export default function LoginPage() {
                     </div>
                   )}
 
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-md disabled:opacity-60 transition-colors"
-                  >
-                    {submitting
-                      ? 'Setting up...'
-                      : useJoinCode
-                        ? 'Join this shop'
-                        : 'Create my shop'}
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegStep(1);
+                        setError(null);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold shrink-0"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" /> Back
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-md disabled:opacity-60 transition-colors"
+                    >
+                      {submitting
+                        ? 'Setting up...'
+                        : useJoinCode
+                          ? 'Join this shop'
+                          : 'Create my shop'}
+                    </button>
+                  </div>
 
                   <div className="text-center text-xs text-slate-500 space-y-2 pt-1">
                     <div>
@@ -806,9 +874,21 @@ export default function LoginPage() {
           {/* PASSWORD RESET FLOW */}
           {mode === 'forgot' && (
             <form onSubmit={handlePasswordReset} className="p-6 space-y-3 text-xs">
-              <div className="flex items-center gap-2 font-bold text-sm text-slate-900 dark:text-white mb-1">
-                <KeyRound className="h-4 w-4 text-blue-600" />
-                Reset Account Password
+              <div className="flex items-center justify-between mb-1">
+                <div className="flex items-center gap-2 font-bold text-sm text-slate-900 dark:text-white">
+                  <KeyRound className="h-4 w-4 text-blue-600" />
+                  Reset Account Password
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('signin');
+                    setError(null);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" /> Go Back
+                </button>
               </div>
 
               {error && (
