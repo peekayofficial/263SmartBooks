@@ -40,6 +40,13 @@ export interface AppSessionData {
       footerNote?: string;
       bankDetailsText?: string;
       showBankDetails?: boolean;
+      a4PrinterName?: string;
+      posPrinterName?: string;
+      posPaperSize?: '80mm' | '58mm' | 'A4';
+      a4PaperSize?: 'A4' | 'A4_LANDSCAPE' | 'LETTER';
+      printCopies?: number;
+      autoPrintPosReceipt?: boolean;
+      autoPrintInvoice?: boolean;
     } | null;
   };
   role: string;

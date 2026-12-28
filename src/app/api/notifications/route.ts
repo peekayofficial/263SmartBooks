@@ -104,9 +104,11 @@ export async function PUT(req: NextRequest) {
     const body = settingsSchema.parse(await req.json());
 
     if (body.action === 'SEND_DAILY_SUMMARY') {
-      const today = new Date().toISOString().slice(0, 10);
-      const start = new Date(`${today}T00:00:00.000Z`);
-      const end = new Date(`${today}T23:59:59.999Z`);
+      const shiftMs = 120 * 60_000;
+      const localNow = new Date(Date.now() + shiftMs);
+      const today = localNow.toISOString().slice(0, 10);
+      const start = new Date(Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate(), 0, 0, 0) - shiftMs);
+      const end = new Date(Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate(), 23, 59, 59, 999) - shiftMs);
 
       const [posSales, salesDocs, setting] = await Promise.all([
         prisma.posSale.findMany({
@@ -171,9 +173,10 @@ export async function PUT(req: NextRequest) {
         companyId: ctx.company.id,
         category: 'DAILY_SUMMARY',
         severity: 'INFO',
-        title: `Daily Sales Summary (${today})`,
+        title: `Daily Sales Summary (${today}) — ${ctx.company.baseCurrencyCode} ${dailyTotal.toFixed(2)}`,
         message: `${txCount} transaction(s) • Combined Net: ${ctx.company.baseCurrencyCode} ${dailyTotal.toFixed(2)}. ${emailStatus}`,
         dedupeKey: `DAILY_SUMMARY:${today}`,
+        reopenUnreadOnChange: true,
       });
 
       return NextResponse.json({ ok: true, dailyTotal, txCount, emailSent, emailStatus });

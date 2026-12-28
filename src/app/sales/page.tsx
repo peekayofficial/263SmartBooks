@@ -554,10 +554,17 @@ export default function SalesPage() {
       {/* A4 Printout Modal */}
       {previewDoc && session && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 overflow-y-auto p-4 sm:p-6">
-          <div className="max-w-[820px] mx-auto mb-3 flex items-center justify-between bg-white dark:bg-slate-900 rounded-xl px-4 py-2.5 border border-slate-200 dark:border-slate-800 no-print">
-            <span className="text-xs font-bold">
-              A4 Print Preview — {previewDoc.docNumber}
-            </span>
+          <div className="max-w-[820px] mx-auto mb-3 flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 rounded-xl px-4 py-2.5 border border-slate-200 dark:border-slate-800 no-print">
+            <div>
+              <span className="text-xs font-bold">
+                A4 Print Preview — {previewDoc.docNumber}
+              </span>
+              {session.company.invoiceTemplateJson?.a4PrinterName && (
+                <div className="text-[10px] text-slate-500">
+                  Printer: <span className="font-semibold">{session.company.invoiceTemplateJson.a4PrinterName}</span> ({session.company.invoiceTemplateJson.a4PaperSize ?? 'A4'})
+                </div>
+              )}
+            </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"

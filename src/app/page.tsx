@@ -645,15 +645,15 @@ export default function WorkspacePage() {
         </div>
       </div>
 
-      {/* Compact 4-Column Sales & No. of Sales Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+      {/* Narrow Compact 4-Column Sales & No. of Sales Summary Cards */}
+      <div className="max-w-[780px] grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">
         {/* Card 1: Total Sales (Period) */}
-        <div className="bg-gradient-to-br from-[#0f172a] via-[#172554] to-[#1e3a8a] text-white rounded-xl p-3.5 shadow-sm border border-blue-900/40 relative overflow-hidden flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[11px] text-blue-200 font-medium gap-1">
-            <span className="truncate">Total Sales ({PERIOD_OPTIONS.find((p) => p.id === period)?.label})</span>
+        <div className="bg-gradient-to-br from-[#0f172a] via-[#172554] to-[#1e3a8a] text-white rounded-lg px-3 py-2 shadow-sm border border-blue-900/40 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-[10px] text-blue-200 font-medium gap-1">
+            <span className="truncate">Total Sales</span>
             {summary?.growthPct !== null && summary?.growthPct !== undefined && (
               <span
-                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                className={`inline-flex items-center gap-0.5 px-1 py-0.2 rounded text-[9px] font-bold shrink-0 ${
                   summary.growthPct >= 0
                     ? 'bg-emerald-500/20 text-emerald-300'
                     : 'bg-rose-500/20 text-rose-300'
@@ -665,13 +665,13 @@ export default function WorkspacePage() {
               </span>
             )}
           </div>
-          <div className="text-xl sm:text-2xl font-bold font-mono-num mt-1.5 tracking-tight">
+          <div className="text-base sm:text-lg font-bold font-mono-num mt-0.5 tracking-tight">
             {summary ? masked(formatMoney(summary.periodNetSalesIncl, baseCurr)) : '—'}
           </div>
-          <div className="mt-2 space-y-1">
-            <div className="flex justify-between text-[10px] text-blue-200/90 font-mono-num">
-              <span>POS {posSharePct}%: {summary ? masked(formatMoney(summary.posSalesBase, baseCurr)) : '—'}</span>
-              <span>Acc: {summary ? masked(formatMoney(summary.invoiceSalesBase, baseCurr)) : '—'}</span>
+          <div className="mt-1.5 space-y-1">
+            <div className="flex justify-between text-[9px] text-blue-200/90 font-mono-num">
+              <span>POS {posSharePct}%</span>
+              <span>Acc {invSharePct}%</span>
             </div>
             <div className="h-1 w-full rounded-full bg-white/15 overflow-hidden flex">
               <div className="bg-emerald-400 h-full transition-all duration-300" style={{ width: `${posSharePct}%` }} />
@@ -681,82 +681,75 @@ export default function WorkspacePage() {
         </div>
 
         {/* Card 2: No. of Sales */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 shadow-xs flex flex-col justify-between relative overflow-hidden">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 shadow-xs flex flex-col justify-between relative overflow-hidden">
           <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-emerald-500 to-teal-400" />
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-              No. of Sales ({PERIOD_OPTIONS.find((p) => p.id === period)?.label})
+            <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+              No. of Sales
             </span>
-            <div className="h-6 w-6 rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-              <Hash className="h-3.5 w-3.5" />
-            </div>
+            <Hash className="h-3 w-3 text-emerald-600 shrink-0" />
           </div>
-          <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="text-xl sm:text-2xl font-bold font-mono-num text-slate-900 dark:text-white">
+          <div className="mt-0.5 flex items-baseline gap-1.5">
+            <span className="text-base sm:text-lg font-bold font-mono-num text-slate-900 dark:text-white">
               {summary ? (maskAmounts ? '••' : summary.salesCount.toLocaleString()) : '—'}
             </span>
-            <span className="text-[11px] text-slate-500">sales</span>
+            <span className="text-[10px] text-slate-500">sales</span>
           </div>
-          <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-1 text-[10px] font-mono-num">
-            <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-semibold">
+          <div className="mt-1.5 pt-1 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-1 text-[9px] font-mono-num">
+            <span className="px-1 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-semibold">
               {summary?.posCount ?? 0} POS
             </span>
-            <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-semibold">
-              {summary?.invoiceCount ?? 0} Invoices
+            <span className="px-1 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-semibold">
+              {summary?.invoiceCount ?? 0} Inv
             </span>
-            {(summary?.returnsCount ?? 0) > 0 && (
-              <span className="text-rose-600 font-semibold">{summary?.returnsCount} Ret</span>
-            )}
           </div>
         </div>
 
         {/* Card 3: Today's Live Sales & Count */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 shadow-xs flex flex-col justify-between relative overflow-hidden">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 shadow-xs flex flex-col justify-between relative overflow-hidden">
           <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-blue-600 to-sky-400" />
           <div className="flex items-center justify-between gap-1">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-              Today&apos;s Sales
+              Today
             </span>
-            <span className="px-1.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-[10px] font-bold font-mono-num shrink-0">
-              {summary ? `${summary.todaySalesCount} today` : 'Today'}
+            <span className="px-1 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-[9px] font-bold font-mono-num shrink-0">
+              {summary ? `${summary.todaySalesCount}x` : '0x'}
             </span>
           </div>
-          <div className="text-xl sm:text-2xl font-bold font-mono-num text-slate-900 dark:text-white mt-1.5">
+          <div className="text-base sm:text-lg font-bold font-mono-num text-slate-900 dark:text-white mt-0.5">
             {summary ? masked(formatMoney(summary.todaySalesTotal, baseCurr)) : '—'}
           </div>
-          <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px]">
-            <span className="text-slate-500 truncate">
-              {pulse ? `${pulse.openShiftsCount} open shift(s)` : 'Live till & invoices'}
-            </span>
+          <div className="mt-1.5 pt-1 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[9px]">
+            <span className="text-slate-500 truncate">{pulse ? `${pulse.openShiftsCount} shift` : 'Live'}</span>
             <Link href="/pos" className="inline-flex items-center gap-0.5 font-bold text-emerald-600 hover:underline shrink-0">
-              Open POS <ArrowUpRight className="h-3 w-3" />
+              POS <ArrowUpRight className="h-2.5 w-2.5" />
             </Link>
           </div>
         </div>
 
         {/* Card 4: Avg Sale Value & Open Quotes */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 shadow-xs flex flex-col justify-between relative overflow-hidden">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 shadow-xs flex flex-col justify-between relative overflow-hidden">
           <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-indigo-600 to-violet-500" />
           <div className="flex items-center justify-between gap-1">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-              Average Sale
+            <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+              Avg Sale
             </span>
             {data?.canViewFinancials && (
-              <span className="px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[10px] font-bold font-mono-num shrink-0">
+              <span className="text-[9px] font-bold font-mono-num text-slate-500 shrink-0">
                 GP {data.kpis.grossMarginPct}%
               </span>
             )}
           </div>
-          <div className="text-xl sm:text-2xl font-bold font-mono-num text-slate-900 dark:text-white mt-1.5">
+          <div className="text-base sm:text-lg font-bold font-mono-num text-slate-900 dark:text-white mt-0.5">
             {summary ? masked(formatMoney(summary.avgSaleBase, baseCurr)) : '—'}
           </div>
-          <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px]">
+          <div className="mt-1.5 pt-1 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[9px]">
             <span className="text-slate-500 font-mono-num truncate">
-              {summary?.openQuotesCount ?? 0} open quote(s)
+              {summary?.openQuotesCount ?? 0} quotes
             </span>
             <Link href="/reports/sales" className="inline-flex items-center gap-0.5 font-bold text-blue-600 hover:underline shrink-0">
-              Reports <ArrowUpRight className="h-3 w-3" />
+              Reports <ArrowUpRight className="h-2.5 w-2.5" />
             </Link>
           </div>
         </div>

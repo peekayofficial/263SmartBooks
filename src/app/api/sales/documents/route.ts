@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { PaymentMethod, PricingMode, SalesDocType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { assertBranchAccess, hasModulePermission, requireModuleAuth } from '@/lib/auth';
-import { checkRequiresApproval, createNotification } from '@/lib/security';
+import { checkRequiresApproval, createNotification, notifyDailySalesUpdate } from '@/lib/security';
 import { createOrPostSalesDocument } from '@/lib/accounting/sales-posting';
 import { peekNextDocumentNumbers } from '@/lib/sequence';
 import { recordAudit } from '@/lib/audit';
@@ -499,6 +499,13 @@ export async function POST(req: NextRequest) {
         immediatePayment: body.immediatePayment,
       })
     );
+
+    if (
+      body.postImmediately &&
+      (doc.docType === 'TAX_INVOICE' || doc.docType === 'CREDIT_NOTE')
+    ) {
+      await notifyDailySalesUpdate(ctx.company.id, ctx.company.baseCurrencyCode);
+    }
 
     return NextResponse.json({ document: doc }, { status: 201 });
   } catch (err) {

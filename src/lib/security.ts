@@ -290,12 +290,24 @@ export async function createNotification(params: {
   entityType?: string | null;
   entityId?: string | null;
   dedupeKey?: string | null;
+  reopenUnreadOnChange?: boolean;
 }) {
   try {
     if (params.dedupeKey) {
+      const existing = await prisma.notification.findUnique({
+        where: { companyId_dedupeKey: { companyId: params.companyId, dedupeKey: params.dedupeKey } },
+        select: { id: true, title: true, message: true },
+      });
+      const changed =
+        !existing || existing.title !== params.title || existing.message !== params.message;
       await prisma.notification.upsert({
         where: { companyId_dedupeKey: { companyId: params.companyId, dedupeKey: params.dedupeKey } },
-        update: { title: params.title, message: params.message, severity: params.severity ?? 'INFO' },
+        update: {
+          title: params.title,
+          message: params.message,
+          severity: params.severity ?? 'INFO',
+          ...(params.reopenUnreadOnChange && changed ? { isRead: false } : {}),
+        },
         create: {
           companyId: params.companyId,
           branchId: params.branchId ?? null,
@@ -327,9 +339,69 @@ export async function createNotification(params: {
   }
 }
 
+export async function notifyDailySalesUpdate(companyId: string, currencyCode?: string) {
+  try {
+    const shiftMs = 120 * 60_000; // Default Harare CAT UTC+2 business day
+    const localNow = new Date(Date.now() + shiftMs);
+    const todayKey = localNow.toISOString().slice(0, 10);
+    const start = new Date(Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate(), 0, 0, 0) - shiftMs);
+    const end = new Date(Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate(), 23, 59, 59, 999) - shiftMs);
+
+    const [comp, posSales, salesDocs] = await Promise.all([
+      currencyCode
+        ? Promise.resolve({ baseCurrencyCode: currencyCode })
+        : prisma.company.findUnique({ where: { id: companyId }, select: { baseCurrencyCode: true } }),
+      prisma.posSale.findMany({
+        where: { companyId, saleDate: { gte: start, lte: end }, status: { not: 'VOIDED' } },
+        select: { saleType: true, totalBase: true },
+      }),
+      prisma.salesDocument.findMany({
+        where: {
+          companyId,
+          docType: { in: ['TAX_INVOICE', 'CREDIT_NOTE'] },
+          status: { in: ['POSTED', 'PARTIALLY_PAID', 'PAID'] },
+          docDate: { gte: start, lte: end },
+        },
+        select: { docType: true, totalBase: true },
+      }),
+    ]);
+
+    const curr = comp?.baseCurrencyCode ?? 'USD';
+    const posNet = posSales.reduce(
+      (s, p) => s + (p.saleType === 'REFUND' ? -Number(p.totalBase) : Number(p.totalBase)),
+      0
+    );
+    const accNet = salesDocs.reduce(
+      (s, d) => s + (d.docType === 'CREDIT_NOTE' ? -Number(d.totalBase) : Number(d.totalBase)),
+      0
+    );
+    const total = posNet + accNet;
+    const posCount = posSales.filter((p) => p.saleType === 'SALE').length;
+    const invCount = salesDocs.filter((d) => d.docType === 'TAX_INVOICE').length;
+    const txCount = posCount + invCount;
+
+    if (txCount === 0) return;
+
+    await createNotification({
+      companyId,
+      category: 'DAILY_SUMMARY',
+      severity: 'INFO',
+      title: `Daily Sales Update (${todayKey}) — ${curr} ${total.toFixed(2)}`,
+      message: `${txCount} sale(s) today (${posCount} POS: ${curr} ${posNet.toFixed(2)}, ${invCount} Accounts: ${curr} ${accNet.toFixed(2)}).`,
+      entityType: 'DailySales',
+      dedupeKey: `DAILY_SUMMARY:${todayKey}`,
+      reopenUnreadOnChange: true,
+    });
+  } catch {
+    // Non-blocking daily sales notification
+  }
+}
+
 export async function evaluateOperationalAlerts(companyId: string) {
   const setting = await getNotificationSetting(companyId);
   const todayKey = new Date().toISOString().slice(0, 10);
+
+  await notifyDailySalesUpdate(companyId);
 
   if (setting.enableLowStock || setting.enableOutOfStock) {
     const products = await prisma.product.findMany({

@@ -82,28 +82,110 @@ export function AppShell({
   const [showPwdModal, setShowPwdModal] = useState(false);
   const [pwdForm, setPwdForm] = useState({ currentPassword: '', newPassword: '' });
 
+  const lastAlertIdRef = React.useRef<string | null>(null);
+
+  const syncNotifications = React.useCallback(
+    async (evaluate = true) => {
+      try {
+        const res = await fetch(`/api/notifications?evaluate=${evaluate ? 'true' : 'false'}`, {
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const d = await res.json();
+        const list = (d.notifications ?? []) as {
+          id: string;
+          category: string;
+          severity: string;
+          title: string;
+          message: string;
+          isRead: boolean;
+          createdAt: string;
+        }[];
+        setUnreadAlerts(d.unreadCount ?? 0);
+        setAlerts(list);
+
+        const latestDaily = list.find((a) => !a.isRead && a.category === 'DAILY_SUMMARY');
+        if (
+          latestDaily &&
+          lastAlertIdRef.current !== `${latestDaily.id}:${latestDaily.title}`
+        ) {
+          lastAlertIdRef.current = `${latestDaily.id}:${latestDaily.title}`;
+          if (
+            typeof window !== 'undefined' &&
+            'Notification' in window &&
+            window.Notification.permission === 'granted'
+          ) {
+            try {
+              new window.Notification(latestDaily.title, {
+                body: latestDaily.message,
+                icon: '/icons/icon-192.png',
+              });
+            } catch {}
+          }
+        }
+      } catch {}
+    },
+    []
+  );
+
   React.useEffect(() => {
     if (!session) return;
     let active = true;
-    fetch('/api/notifications?evaluate=false', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (!active || !d) return;
-        setUnreadAlerts(d.unreadCount ?? 0);
-        setAlerts(d.notifications ?? []);
-      })
-      .catch(() => {});
+    Promise.resolve().then(() => {
+      if (active) void syncNotifications(true);
+    });
+    const timer = setInterval(() => {
+      if (active) void syncNotifications(true);
+    }, 60_000);
     return () => {
       active = false;
+      clearInterval(timer);
     };
-  }, [session]);
+  }, [session, syncNotifications]);
 
   const loadNotifications = async () => {
-    const res = await fetch('/api/notifications?evaluate=true', { cache: 'no-store' });
+    await syncNotifications(true);
+  };
+
+  const sendDailySalesAlertNow = async () => {
+    const res = await fetch('/api/notifications', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'SEND_DAILY_SUMMARY' }),
+    });
+    const d = await res.json();
     if (res.ok) {
-      const d = await res.json();
-      setUnreadAlerts(d.unreadCount ?? 0);
-      setAlerts(d.notifications ?? []);
+      notify(
+        `Daily sales alert sent: ${d.txCount} transaction(s), Net ${session?.company.baseCurrencyCode ?? 'USD'} ${Number(d.dailyTotal ?? 0).toFixed(2)}.`
+      );
+      if (
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        window.Notification.permission === 'granted'
+      ) {
+        try {
+          new window.Notification('Daily Sales Summary', {
+            body: `${d.txCount} sale(s) • Total ${session?.company.baseCurrencyCode ?? 'USD'} ${Number(d.dailyTotal ?? 0).toFixed(2)}`,
+            icon: '/icons/icon-192.png',
+          });
+        } catch {}
+      }
+      await syncNotifications(false);
+    } else {
+      notify(d.error ?? 'Failed to send daily sales notification', 'error');
+    }
+  };
+
+  const enableBrowserNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      notify('Browser notifications are not supported on this device.', 'info');
+      return;
+    }
+    const perm = await window.Notification.requestPermission();
+    if (perm === 'granted') {
+      notify('Desktop/mobile push alerts enabled for Daily Sales & stock notifications.');
+    } else {
+      notify('Notification permission was not granted.', 'info');
     }
   };
 
@@ -403,6 +485,13 @@ export function AppShell({
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
+                        onClick={() => void sendDailySalesAlertNow()}
+                        className="text-[10px] px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                      >
+                        Send Daily Sales
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => void markAllAlertsRead()}
                         className="text-[11px] text-blue-300 hover:underline font-medium"
                       >
@@ -412,6 +501,16 @@ export function AppShell({
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
+                  </div>
+                  <div className="px-3 py-1.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-[10px] text-slate-500">
+                    <span>Automatic Daily Sales updates enabled</span>
+                    <button
+                      type="button"
+                      onClick={() => void enableBrowserNotifications()}
+                      className="text-blue-600 dark:text-blue-400 font-semibold hover:underline"
+                    >
+                      Enable Push Alerts
+                    </button>
                   </div>
                   <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
                     {alerts.length === 0 ? (

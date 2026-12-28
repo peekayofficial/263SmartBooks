@@ -605,10 +605,15 @@ export default function PosPage() {
     });
   };
 
-  const printThermalReceipt = (sale: PosSaleRow) => {
-    const win = window.open('', '_blank', 'width=360,height=640');
+  const printThermalReceipt = useCallback((sale: PosSaleRow) => {
+    const win = window.open('', '_blank', 'width=380,height=660');
     if (!win) return;
     const compName = session?.company.tradingName || session?.company.name || '263 POS';
+    const tpl = session?.company.invoiceTemplateJson;
+    const posPaper = tpl?.posPaperSize ?? '80mm';
+    const posPrinter = tpl?.posPrinterName;
+    const widthMm = posPaper === '58mm' ? '52mm' : posPaper === 'A4' ? '190mm' : '72mm';
+    const pageCss = posPaper === '58mm' ? '58mm auto' : posPaper === 'A4' ? 'A4 portrait' : '80mm auto';
     const linesHtml = sale.lines
       .map(
         (l) =>
@@ -622,8 +627,8 @@ export default function PosPage() {
       )
       .join('');
     win.document.write(`
-      <html><head><title>Receipt ${sale.receiptNumber}</title>
-      <style>@page{margin:4mm;size:80mm auto;}body{font-family:monospace;font-size:12px;width:72mm;margin:0 auto;color:#000;}</style>
+      <html><head><title>Receipt ${sale.receiptNumber}${posPrinter ? ` — ${posPrinter}` : ''}</title>
+      <style>@page{margin:4mm;size:${pageCss};}body{font-family:monospace;font-size:${posPaper === '58mm' ? '11px' : '12px'};width:${widthMm};margin:0 auto;color:#000;}</style>
       </head><body>
         <div style="text-align:center;border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;">
           <strong style="font-size:14px;">${compName}</strong><br/>
@@ -631,6 +636,7 @@ export default function PosPage() {
           ${session?.company.phone ?? ''} | TIN:${session?.company.taxNumber ?? '-'}<br/>
           <strong>${sale.saleType === 'REFUND' ? 'CREDIT NOTE / RETURN' : 'TAX INVOICE RECEIPT'}</strong><br/>
           No: ${sale.receiptNumber} | ${new Date(sale.saleDate).toLocaleString()}
+          ${posPrinter ? `<div style="font-size:9px;color:#555;margin-top:2px;">Printer: ${posPrinter} (${posPaper})</div>` : ''}
         </div>
         <div>Customer: ${sale.customer?.name ?? 'CASH / Walk-In'}</div>
         ${sale.salesmanCode ? `<div>Salesman: ${sale.salesmanCode} ${sale.salesmanName ?? ''}</div>` : ''}
@@ -645,7 +651,7 @@ export default function PosPage() {
     win.document.close();
     win.focus();
     win.print();
-  };
+  }, [session]);
 
   const savePosQuotation = useCallback(async () => {
     if (cart.length === 0) {
@@ -812,6 +818,9 @@ export default function PosPage() {
       }
       notify(`Tax Invoice ${data.sale.receiptNumber} completed.`);
       setLastReceipt(data.sale);
+      if (session?.company.invoiceTemplateJson?.autoPrintPosReceipt) {
+        printThermalReceipt(data.sale);
+      }
       setCart([]);
       setRecalledQuoteId(null);
       clearTenders();
@@ -819,7 +828,7 @@ export default function PosPage() {
     } catch {
       queueOfflineSale();
     }
-  }, [openShift, cart, enteredPayments, totalTenderedEntered, cartTotals.total, customerId, recalledQuoteId, salesmanCode, salesmanName, posCurrency, session, overallDiscountPct, custDetails.name, orderNumber, offlineQueue, notify, loadPos]);
+  }, [openShift, cart, enteredPayments, totalTenderedEntered, cartTotals.total, customerId, recalledQuoteId, salesmanCode, salesmanName, posCurrency, session, overallDiscountPct, custDetails.name, orderNumber, offlineQueue, notify, loadPos, printThermalReceipt]);
 
   const processTender = useCallback(
     async (method: TenderMethod) => {
@@ -962,6 +971,9 @@ export default function PosPage() {
         }
         notify(`Tax Invoice ${data.sale.receiptNumber} completed (${method}).`);
         setLastReceipt(data.sale);
+        if (session?.company.invoiceTemplateJson?.autoPrintPosReceipt) {
+          printThermalReceipt(data.sale);
+        }
         setCart([]);
         setRecalledQuoteId(null);
         clearTenders();
@@ -970,7 +982,7 @@ export default function PosPage() {
         queueSingleOffline();
       }
     },
-    [openShift, cart, mode, customerId, recalledQuoteId, cartTotals.total, enteredPayments.length, tenderAmounts, submitSplitSale, salesmanCode, salesmanName, posCurrency, session, overallDiscountPct, custDetails, orderNumber, offlineQueue, notify, loadPos]
+    [openShift, cart, mode, customerId, recalledQuoteId, cartTotals.total, enteredPayments.length, tenderAmounts, submitSplitSale, salesmanCode, salesmanName, posCurrency, session, overallDiscountPct, custDetails, orderNumber, offlineQueue, notify, loadPos, printThermalReceipt]
   );
 
   const handleSaveRestrictions = async () => {

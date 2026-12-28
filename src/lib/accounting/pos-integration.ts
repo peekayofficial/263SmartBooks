@@ -6,7 +6,7 @@ import { nextDocumentNumber } from '@/lib/sequence';
 import { convertForeignToBase, resolveExchangeRate } from '@/lib/accounting/currency';
 import { issueStock } from '@/lib/accounting/inventory';
 import { getSystemAccount, postJournalEntry } from '@/lib/accounting/ledger';
-import { createNotification, getNotificationSetting, logSecurityEvent } from '@/lib/security';
+import { createNotification, getNotificationSetting, logSecurityEvent, notifyDailySalesUpdate } from '@/lib/security';
 import { recordAudit } from '@/lib/audit';
 import { calculateDocumentLine, round2, toNum } from '@/lib/money';
 
@@ -659,6 +659,8 @@ export async function executePosSaleWithIntegration(params: {
         dedupeKey: `UNUSUAL_SALE:${created.id}`,
       });
     }
+
+    await notifyDailySalesUpdate(ctx.company.id, ctx.company.baseCurrencyCode);
 
     return { sale: created, deduplicated: false };
   } catch (err) {

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Save, Upload, RotateCcw, Building, Warehouse as WarehouseIcon } from 'lucide-react';
+import { Save, Upload, RotateCcw, Building, Warehouse as WarehouseIcon, Printer } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
 
@@ -28,6 +28,13 @@ export default function SettingsPage() {
     secondaryColor: '#D8E4F0',
     bankDetailsText: '',
     footerNote: '',
+    a4PrinterName: 'Default Office Printer (A4)',
+    posPrinterName: 'Default Thermal Receipt Printer (80mm)',
+    posPaperSize: '80mm' as '80mm' | '58mm' | 'A4',
+    a4PaperSize: 'A4' as 'A4' | 'A4_LANDSCAPE' | 'LETTER',
+    printCopies: 1,
+    autoPrintPosReceipt: false,
+    autoPrintInvoice: false,
   });
   const [branches, setBranches] = useState<{ id: string; code: string; name: string }[]>([]);
   const [warehouses, setWarehouses] = useState<{ id: string; code: string; name: string }[]>([]);
@@ -64,6 +71,13 @@ export default function SettingsPage() {
         secondaryColor: tpl.secondaryColor || '#D8E4F0',
         bankDetailsText: tpl.bankDetailsText ?? '',
         footerNote: tpl.footerNote ?? '',
+        a4PrinterName: tpl.a4PrinterName ?? 'Default Office Printer (A4)',
+        posPrinterName: tpl.posPrinterName ?? 'Default Thermal Receipt Printer (80mm)',
+        posPaperSize: (tpl.posPaperSize as '80mm' | '58mm' | 'A4') ?? '80mm',
+        a4PaperSize: (tpl.a4PaperSize as 'A4' | 'A4_LANDSCAPE' | 'LETTER') ?? 'A4',
+        printCopies: Number(tpl.printCopies ?? 1),
+        autoPrintPosReceipt: Boolean(tpl.autoPrintPosReceipt),
+        autoPrintInvoice: Boolean(tpl.autoPrintInvoice),
       });
     }
     setBranches(d.branches ?? []);
@@ -124,17 +138,80 @@ export default function SettingsPage() {
             showBankDetails: false,
             bankDetailsText: company.bankDetailsText,
             footerNote: company.footerNote,
+            a4PrinterName: company.a4PrinterName,
+            posPrinterName: company.posPrinterName,
+            posPaperSize: company.posPaperSize,
+            a4PaperSize: company.a4PaperSize,
+            printCopies: Number(company.printCopies || 1),
+            autoPrintPosReceipt: company.autoPrintPosReceipt,
+            autoPrintInvoice: company.autoPrintInvoice,
           },
         },
       }),
     });
     if (res.ok) {
-      notify('Company profile, custom logo & A4 template saved.');
+      notify('Company profile, printer settings & A4 template saved.');
       await refreshSession();
     } else {
       const d = await res.json();
       notify(d.error ?? 'Failed to save settings', 'error');
     }
+  };
+
+  const handleTestReceiptPrint = () => {
+    const widthMm = company.posPaperSize === '58mm' ? '52mm' : company.posPaperSize === 'A4' ? '190mm' : '72mm';
+    const pageSize = company.posPaperSize === '58mm' ? '58mm auto' : company.posPaperSize === 'A4' ? 'A4 portrait' : '80mm auto';
+    const win = window.open('', '_blank', 'width=380,height=520');
+    if (!win) {
+      notify('Allow pop-ups to run test receipt printing.', 'error');
+      return;
+    }
+    win.document.write(`
+      <html><head><title>Printer Test — ${company.posPrinterName}</title>
+      <style>@page{margin:4mm;size:${pageSize};}body{font-family:monospace;font-size:12px;width:${widthMm};margin:0 auto;color:#000;}</style>
+      </head><body>
+        <div style="text-align:center;border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;">
+          <strong>${company.tradingName || company.name || '263smartbooks'}</strong><br/>
+          PRINTER TEST SLIP<br/>
+          Target Printer: ${company.posPrinterName}<br/>
+          Paper: ${company.posPaperSize} | Copies: ${company.printCopies}
+        </div>
+        <div>Alignment: OK</div>
+        <div>Date: ${new Date().toLocaleString()}</div>
+        <div style="text-align:center;border-top:1px dashed #000;margin-top:8px;padding-top:6px;">263 POS Printer Ready</div>
+      </body></html>
+    `);
+    win.document.close();
+    win.focus();
+    win.print();
+  };
+
+  const handleTestA4Print = () => {
+    const sizeCss =
+      company.a4PaperSize === 'A4_LANDSCAPE'
+        ? 'A4 landscape'
+        : company.a4PaperSize === 'LETTER'
+          ? 'letter portrait'
+          : 'A4 portrait';
+    const win = window.open('', '_blank', 'width=820,height=640');
+    if (!win) {
+      notify('Allow pop-ups to run test A4 printing.', 'error');
+      return;
+    }
+    win.document.write(`
+      <html><head><title>A4 Printer Test — ${company.a4PrinterName}</title>
+      <style>@page{margin:12mm;size:${sizeCss};}body{font-family:sans-serif;color:#111;padding:24px;}</style>
+      </head><body>
+        <h2 style="margin:0 0 8px 0;color:${company.accentColor};">${company.tradingName || company.name || '263smartbooks'} — A4 Printer Test</h2>
+        <p>Configured Document Printer: <strong>${company.a4PrinterName}</strong></p>
+        <p>Format: <strong>${company.a4PaperSize}</strong> • Default Copies: <strong>${company.printCopies}</strong></p>
+        <hr/>
+        <p style="font-size:12px;color:#555;">When browser print dialog opens, select <strong>${company.a4PrinterName}</strong> once and your browser will remember it for future A4 Quotations &amp; Tax Invoices.</p>
+      </body></html>
+    `);
+    win.document.close();
+    win.focus();
+    win.print();
   };
 
   return (
@@ -320,8 +397,145 @@ export default function SettingsPage() {
             style={{ backgroundColor: company.accentColor }}
             className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg text-white font-semibold hover:opacity-90"
           >
-            <Save className="h-3.5 w-3.5" /> Save Company &amp; Template
+            <Save className="h-3.5 w-3.5" /> Save Company, Template &amp; Printer Settings
           </button>
+        </div>
+
+        {/* Printer & Print Preferences Section */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold flex items-center gap-2">
+                <Printer className="h-4 w-4 text-blue-600" /> Printer &amp; Printing Settings
+              </h2>
+              <p className="text-slate-500">
+                Configure your office A4 document printer and 263 POS thermal receipt printer, paper width, copies, and test printing.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleTestReceiptPrint}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold hover:bg-slate-100 dark:hover:bg-slate-700"
+              >
+                <Printer className="h-3.5 w-3.5 text-emerald-600" /> Test POS Printer
+              </button>
+              <button
+                type="button"
+                onClick={handleTestA4Print}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold hover:bg-slate-100 dark:hover:bg-slate-700"
+              >
+                <Printer className="h-3.5 w-3.5 text-blue-600" /> Test A4 Printer
+              </button>
+            </div>
+          </div>
+
+          <datalist id="a4-printer-presets">
+            <option value="HP LaserJet Pro M404" />
+            <option value="Canon PIXMA G3411" />
+            <option value="Epson EcoTank L3250" />
+            <option value="Brother HL-L2350DW" />
+            <option value="Microsoft Print to PDF" />
+            <option value="Save as PDF" />
+          </datalist>
+          <datalist id="pos-printer-presets">
+            <option value="Epson TM-T20III (80mm Thermal)" />
+            <option value="Xprinter XP-80C (80mm)" />
+            <option value="Xprinter XP-58IIH (58mm)" />
+            <option value="Star TSP100 futurePRNT" />
+            <option value="Sunmi V2 Pro Built-in Thermal" />
+          </datalist>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div>
+              <label className="block font-semibold mb-1">Office A4 Document Printer Name</label>
+              <input
+                list="a4-printer-presets"
+                value={company.a4PrinterName}
+                onChange={(e) => setCompany({ ...company, a4PrinterName: e.target.value })}
+                placeholder="Enter printer name (e.g. HP LaserJet Pro)"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">POS Receipt / Thermal Printer Name</label>
+              <input
+                list="pos-printer-presets"
+                value={company.posPrinterName}
+                onChange={(e) => setCompany({ ...company, posPrinterName: e.target.value })}
+                placeholder="Enter POS printer (e.g. Epson TM-T20III)"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">POS Receipt Paper Size</label>
+              <select
+                value={company.posPaperSize}
+                onChange={(e) =>
+                  setCompany({ ...company, posPaperSize: e.target.value as '80mm' | '58mm' | 'A4' })
+                }
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+              >
+                <option value="80mm">80mm Thermal Roll (Standard POS)</option>
+                <option value="58mm">58mm Mini Thermal Roll</option>
+                <option value="A4">A4 Full Page</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">A4 Document Layout &amp; Paper</label>
+              <select
+                value={company.a4PaperSize}
+                onChange={(e) =>
+                  setCompany({ ...company, a4PaperSize: e.target.value as 'A4' | 'A4_LANDSCAPE' | 'LETTER' })
+                }
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+              >
+                <option value="A4">A4 Portrait (210 × 297mm)</option>
+                <option value="A4_LANDSCAPE">A4 Landscape</option>
+                <option value="LETTER">US Letter (8.5 × 11in)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Default Copies per Print</label>
+              <select
+                value={company.printCopies}
+                onChange={(e) => setCompany({ ...company, printCopies: Number(e.target.value) || 1 })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+              >
+                <option value={1}>1 Copy</option>
+                <option value={2}>2 Copies (Original + File)</option>
+                <option value={3}>3 Copies (Customer + Accounts + Dispatch)</option>
+              </select>
+            </div>
+            <div className="flex flex-col justify-end gap-2 pb-1">
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={company.autoPrintPosReceipt}
+                  onChange={(e) => setCompany({ ...company, autoPrintPosReceipt: e.target.checked })}
+                />
+                Auto-print slip after 263 POS sale
+              </label>
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={company.autoPrintInvoice}
+                  onChange={(e) => setCompany({ ...company, autoPrintInvoice: e.target.checked })}
+                />
+                Auto-open print preview on Tax Invoice
+              </label>
+            </div>
+          </div>
+
+          <div className="pt-1 flex justify-end">
+            <button
+              type="submit"
+              style={{ backgroundColor: company.accentColor }}
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg text-white font-semibold hover:opacity-90"
+            >
+              <Save className="h-3.5 w-3.5" /> Save Printer Setup
+            </button>
+          </div>
         </div>
       </form>
 
