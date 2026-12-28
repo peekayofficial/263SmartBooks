@@ -258,6 +258,9 @@ model Company {
   planCode              String    @default("PREMIUM")
   planBillingCycle      String    @default("MONTHLY")
   planTrialEndsAt       DateTime?
+  planActivatedByLicense Boolean  @default(false)
+  planLicenseExpiresAt  DateTime?
+  planLicenseCodeUsed   String?
   defaultReorderLevel   Int       @default(5)
   shopJoinCode          String?   @unique
   moneyPlanJson         Json?
@@ -1819,4 +1822,48 @@ model SyncRecord {
   @@unique([companyId, clientTxId])
   @@index([companyId, status, createdAt])
   @@index([companyId, deviceId, createdAt])
+}
+
+model PlanLicenseKey {
+  id                  String    @id @default(cuid())
+  code                String    @unique
+  planCode            String
+  billingCycle        String    @default("MONTHLY")
+  durationDays        Int       @default(30)
+  issuedForLabel      String?
+  issuedByUserId      String
+  issuedByUsername    String
+  status              String    @default("AVAILABLE") // AVAILABLE | REDEEMED | REVOKED
+  redeemedCompanyId   String?
+  redeemedCompanyName String?
+  redeemedByUserId    String?
+  redeemedAt          DateTime?
+  createdAt           DateTime  @default(now())
+
+  @@index([status, createdAt])
+  @@index([planCode, status])
+}
+
+model PlanPaymentRequest {
+  id                 String    @id @default(cuid())
+  companyId          String
+  companyName        String
+  requestedByUserId  String
+  requestedByName    String
+  requestedByEmail   String?
+  planCode           String
+  billingCycle       String    @default("MONTHLY")
+  amountUsd          Decimal   @db.Decimal(10, 2)
+  paymentMethod      String    @default("ECOCASH")
+  reference          String
+  popNotes           String?
+  popAttachmentUrl   String?
+  status             String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  generatedLicenseId String?
+  reviewedByUsername String?
+  reviewedAt         DateTime?
+  createdAt          DateTime  @default(now())
+
+  @@index([companyId, createdAt])
+  @@index([status, createdAt])
 }

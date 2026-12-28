@@ -225,6 +225,101 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
   },
 };
 
+export const FIRST_TIME_TRIAL_DAYS = 30;
+
+export function generate24DigitLicenseCode(): string {
+  // Cryptographically strong 24-digit numeric license code
+  const cryptoMod =
+    typeof globalThis !== 'undefined' && globalThis.crypto ? globalThis.crypto : null;
+  let out = '';
+  if (cryptoMod && typeof cryptoMod.getRandomValues === 'function') {
+    const bytes = new Uint8Array(24);
+    cryptoMod.getRandomValues(bytes);
+    for (let i = 0; i < 24; i += 1) {
+      out += String(bytes[i] % 10);
+    }
+    return out;
+  }
+  for (let i = 0; i < 24; i += 1) {
+    out += String(Math.floor(Math.random() * 10));
+  }
+  return out;
+}
+
+export function normalize24DigitCode(raw: string): string {
+  return raw.replace(/[\s-]+/g, '').trim();
+}
+
+export function isValid24DigitCode(raw: string): boolean {
+  return /^\d{24}$/.test(normalize24DigitCode(raw));
+}
+
+export function format24DigitCode(raw: string): string {
+  const clean = normalize24DigitCode(raw);
+  return clean.replace(/(\d{4})(?=\d)/g, '$1-');
+}
+
+export interface EffectivePlanState {
+  plan: PlanDefinition;
+  billingCycle: BillingCycle;
+  isOnTrial: boolean;
+  trialDaysLeft: number;
+  trialEndsAt: string | null;
+  activatedByLicense: boolean;
+  licenseExpiresAt: string | null;
+  trialOrLicenseExpired: boolean;
+}
+
+export function resolveEffectivePlanState(company: {
+  planCode?: string | null;
+  planBillingCycle?: string | null;
+  planTrialEndsAt?: Date | string | null;
+  planActivatedByLicense?: boolean | null;
+  planLicenseExpiresAt?: Date | string | null;
+}): EffectivePlanState {
+  const now = new Date();
+  const billingCycle = (company.planBillingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY') as BillingCycle;
+  const trialDate = company.planTrialEndsAt ? new Date(company.planTrialEndsAt) : null;
+  const licenseExpDate = company.planLicenseExpiresAt
+    ? new Date(company.planLicenseExpiresAt)
+    : null;
+  const activatedByLicense = Boolean(company.planActivatedByLicense);
+
+  let effectiveCode = (company.planCode || 'PREMIUM').toUpperCase() as PlanCode;
+  if (!PLAN_CATALOG[effectiveCode]) effectiveCode = 'PREMIUM';
+
+  let trialOrLicenseExpired = false;
+  if (effectiveCode !== 'FREE') {
+    if (activatedByLicense) {
+      if (licenseExpDate && licenseExpDate <= now) {
+        effectiveCode = 'FREE';
+        trialOrLicenseExpired = true;
+      }
+    } else if (trialDate && trialDate <= now) {
+      effectiveCode = 'FREE';
+      trialOrLicenseExpired = true;
+    }
+  }
+
+  const isOnTrial = Boolean(
+    effectiveCode === 'PREMIUM' && !activatedByLicense && trialDate && trialDate > now
+  );
+  const trialDaysLeft = isOnTrial && trialDate
+    ? Math.max(0, Math.ceil((trialDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)))
+    : 0;
+
+  return {
+    plan: getPlanDefinition(effectiveCode),
+    billingCycle,
+    isOnTrial,
+    trialDaysLeft,
+    trialEndsAt: trialDate ? trialDate.toISOString() : null,
+    activatedByLicense,
+    licenseExpiresAt: licenseExpDate ? licenseExpDate.toISOString() : null,
+    trialOrLicenseExpired,
+  };
+}
+
 export function getPlanDefinition(code?: string | null): PlanDefinition {
   const normalized = (code || 'PREMIUM').toUpperCase() as PlanCode;
   return PLAN_CATALOG[normalized] ?? PLAN_CATALOG.PREMIUM;

@@ -96,6 +96,7 @@ export interface AppSessionData {
   branchAccessMode?: string;
   allowedBranchIds?: string[];
   maxDiscountPct?: number;
+  isPlatformAdmin?: boolean;
   branches: { id: string; code: string; name: string; isDefault: boolean }[];
   warehouses: { id: string; code: string; name: string; branchId: string | null; isDefault: boolean }[];
   currencies: {

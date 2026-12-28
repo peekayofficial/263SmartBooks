@@ -3,23 +3,63 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
+  ArrowLeft,
+  Barcode,
   Check,
-  Minus,
+  CheckCircle2,
   ChevronDown,
+  Copy,
   Crown,
-  Phone,
+  HardDriveDownload,
+  KeyRound,
+  LifeBuoy,
   Mail,
   MessageCircle,
+  Minus,
+  Phone,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
   WifiOff,
-  Barcode,
-  HardDriveDownload,
-  LifeBuoy,
-  CheckCircle2,
-  ArrowLeft,
+  X,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
 import type { BillingCycle, PlanCode, PlanDefinition } from '@/lib/plans';
+
+interface LicenseKeyItem {
+  id: string;
+  code: string;
+  formattedCode: string;
+  planCode: string;
+  billingCycle: string;
+  durationDays: number;
+  issuedForLabel: string | null;
+  status: 'AVAILABLE' | 'REDEEMED' | 'REVOKED';
+  redeemedCompanyName: string | null;
+  redeemedAt: string | null;
+  createdAt: string;
+}
+
+interface PopRequestItem {
+  id: string;
+  companyId: string;
+  companyName: string;
+  requestedByName: string;
+  requestedByEmail: string | null;
+  planCode: string;
+  billingCycle: string;
+  amountUsd: number;
+  paymentMethod: string;
+  reference: string;
+  popNotes: string | null;
+  popAttachmentUrl: string | null;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  generatedLicenseId: string | null;
+  createdAt: string;
+}
 
 interface PlanApiResponse {
   company: {
@@ -29,10 +69,14 @@ interface PlanApiResponse {
     planCode: string;
     planBillingCycle: string;
   };
+  isPlatformAdmin: boolean;
   plan: PlanDefinition;
   billingCycle: BillingCycle;
+  isOnTrial: boolean;
   trialDaysLeft: number;
   trialEndsAt: string | null;
+  activatedByLicense: boolean;
+  licenseExpiresAt: string | null;
   usage: {
     productsCount: number;
     usersCount: number;
@@ -44,19 +88,101 @@ interface PlanApiResponse {
     whatsappUrl: string;
     email: string;
   };
+  licenseKeys: LicenseKeyItem[];
+  popRequests: PopRequestItem[];
 }
+
+function formatCodeInput(val: string): string {
+  const digits = val.replace(/\D/g, '').slice(0, 24);
+  return digits.replace(/(\d{4})(?=\d)/g, '$1-');
+}
+
+const PLAN_CARD_THEME: Record<
+  PlanCode,
+  {
+    border: string;
+    headerAccent: string;
+    badgeCls: string;
+    btnCls: string;
+  }
+> = {
+  PREMIUM: {
+    border: 'border-violet-400/80 dark:border-violet-500/50',
+    headerAccent: 'from-violet-600 to-blue-600',
+    badgeCls: 'bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300',
+    btnCls: 'bg-gradient-to-r from-violet-600 to-blue-600 hover:from-violet-700 hover:to-blue-700 text-white',
+  },
+  BUSINESS: {
+    border: 'border-amber-400/85 dark:border-amber-500/50',
+    headerAccent: 'from-amber-400 to-orange-500',
+    badgeCls: 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300',
+    btnCls: 'bg-amber-400 hover:bg-amber-300 text-slate-950',
+  },
+  BASIC: {
+    border: 'border-cyan-400/80 dark:border-cyan-500/50',
+    headerAccent: 'from-cyan-500 to-sky-600',
+    badgeCls: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-950 dark:text-cyan-300',
+    btnCls: 'bg-cyan-600 hover:bg-cyan-500 text-white',
+  },
+  FREE: {
+    border: 'border-slate-300 dark:border-slate-700',
+    headerAccent: 'from-slate-500 to-slate-600',
+    badgeCls: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
+    btnCls: 'bg-slate-900 hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 text-white',
+  },
+};
 
 export default function PlanPage() {
   const { notify, refreshSession } = useApp();
   const [data, setData] = useState<PlanApiResponse | null>(null);
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('MONTHLY');
   const [expandedPlan, setExpandedPlan] = useState<Record<PlanCode, boolean>>({
-    FREE: true,
+    FREE: false,
     BASIC: false,
     BUSINESS: false,
     PREMIUM: false,
   });
+  const [showAllIncludes, setShowAllIncludes] = useState(false);
+  const [showAdminDrawer, setShowAdminDrawer] = useState(false);
   const [savingCode, setSavingCode] = useState<PlanCode | null>(null);
+
+  // 24-Digit License Activation Modal
+  const [licenseModalOpen, setLicenseModalOpen] = useState(false);
+  const [targetPaidPlan, setTargetPaidPlan] = useState<Exclude<PlanCode, 'FREE'> | null>(null);
+  const [licenseCodeInput, setLicenseCodeInput] = useState('');
+  const [redeeming, setRedeeming] = useState(false);
+
+  // Contact Admin & POP Submission Modal
+  const [popModalOpen, setPopModalOpen] = useState(false);
+  const [popForm, setPopForm] = useState<{
+    planCode: Exclude<PlanCode, 'FREE'>;
+    billingCycle: BillingCycle;
+    paymentMethod: string;
+    reference: string;
+    popNotes: string;
+    popAttachmentUrl: string;
+  }>({
+    planCode: 'BUSINESS',
+    billingCycle: 'MONTHLY',
+    paymentMethod: 'ECOCASH',
+    reference: '',
+    popNotes: '',
+    popAttachmentUrl: '',
+  });
+  const [submittingPop, setSubmittingPop] = useState(false);
+
+  // Admin 24-Digit Generator State
+  const [genForm, setGenForm] = useState<{
+    planCode: Exclude<PlanCode, 'FREE'>;
+    billingCycle: BillingCycle;
+    issuedForLabel: string;
+  }>({
+    planCode: 'BUSINESS',
+    billingCycle: 'MONTHLY',
+    issuedForLabel: '',
+  });
+  const [generatingKey, setGeneratingKey] = useState(false);
+  const [lastGeneratedCode, setLastGeneratedCode] = useState<string | null>(null);
 
   const loadPlan = useCallback(async () => {
     const res = await fetch('/api/shop', { cache: 'no-store' });
@@ -76,232 +202,553 @@ export default function PlanPage() {
     };
   }, [loadPlan]);
 
-  const handleChoosePlan = async (planCode: PlanCode) => {
-    setSavingCode(planCode);
+  const handlePlanButtonClick = async (planCode: PlanCode) => {
+    if (planCode === 'FREE') {
+      setSavingCode('FREE');
+      try {
+        const res = await fetch('/api/shop', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'CHANGE_PLAN', planCode: 'FREE', billingCycle }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          notify(json.error ?? 'Failed to switch to Free plan', 'error');
+          return;
+        }
+        notify('Switched to Free Plan ($0 · No licence code needed).');
+        await loadPlan();
+        await refreshSession();
+      } finally {
+        setSavingCode(null);
+      }
+      return;
+    }
+
+    setTargetPaidPlan(planCode);
+    setLicenseCodeInput('');
+    setPopForm((prev) => ({ ...prev, planCode, billingCycle }));
+    setLicenseModalOpen(true);
+  };
+
+  const handleRedeemLicense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const digits = licenseCodeInput.replace(/\D/g, '');
+    if (digits.length !== 24) {
+      notify(`Enter all 24 digits of your licence code (currently ${digits.length}/24).`, 'error');
+      return;
+    }
+    setRedeeming(true);
     try {
       const res = await fetch('/api/shop', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'CHANGE_PLAN', planCode, billingCycle }),
+        body: JSON.stringify({
+          action: 'REDEEM_LICENSE_KEY',
+          licenseCode: digits,
+          expectedPlanCode: targetPaidPlan ?? undefined,
+        }),
       });
       const json = await res.json();
       if (!res.ok) {
-        notify(json.error ?? 'Failed to switch plan', 'error');
+        notify(json.error ?? 'Licence activation failed', 'error');
         return;
       }
-      notify(`Active subscription updated to ${json.plan.name} (${billingCycle}).`);
+      notify(
+        `Activated ${json.plan.name} (${json.billingCycle}) cleanly with 24-digit licence code!`
+      );
+      setLicenseModalOpen(false);
+      setLicenseCodeInput('');
       await loadPlan();
       await refreshSession();
     } finally {
-      setSavingCode(null);
+      setRedeeming(false);
     }
   };
 
-  // Order cards Premium -> Business -> Basic -> Free just like your reference
+  const handlePopFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 180_000) {
+      notify('POP image too large (keep under 180KB) or paste payment reference number.', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setPopForm((prev) => ({ ...prev, popAttachmentUrl: reader.result as string }));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSubmitPop = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmittingPop(true);
+    try {
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'SUBMIT_POP_REQUEST',
+          planCode: popForm.planCode,
+          billingCycle: popForm.billingCycle,
+          paymentMethod: popForm.paymentMethod,
+          reference: popForm.reference,
+          popNotes: popForm.popNotes,
+          popAttachmentUrl: popForm.popAttachmentUrl || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        notify(json.error ?? 'Failed to submit POP request', 'error');
+        return;
+      }
+      notify(
+        `POP submitted to Admin! Contact 0717761048 on WhatsApp or await your 24-digit code.`
+      );
+      setPopModalOpen(false);
+      setPopForm((p) => ({ ...p, reference: '', popNotes: '', popAttachmentUrl: '' }));
+      await loadPlan();
+    } finally {
+      setSubmittingPop(false);
+    }
+  };
+
+  const handleGenerateKey = async (override?: {
+    planCode: Exclude<PlanCode, 'FREE'>;
+    billingCycle: BillingCycle;
+    issuedForLabel?: string;
+    popRequestId?: string;
+  }) => {
+    setGeneratingKey(true);
+    try {
+      const payload = override ?? genForm;
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'GENERATE_LICENSE_KEY',
+          planCode: payload.planCode,
+          billingCycle: payload.billingCycle,
+          issuedForLabel: payload.issuedForLabel || null,
+          popRequestId: override?.popRequestId ?? null,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        notify(json.error ?? 'Failed to generate 24-digit licence', 'error');
+        return;
+      }
+      setLastGeneratedCode(json.licenseKey.formattedCode);
+      notify(`Generated 24-digit code: ${json.licenseKey.formattedCode}`);
+      if (!override) setGenForm((p) => ({ ...p, issuedForLabel: '' }));
+      await loadPlan();
+    } finally {
+      setGeneratingKey(false);
+    }
+  };
+
+  const handleRevokeKey = async (licenseKeyId: string) => {
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'REVOKE_LICENSE_KEY', licenseKeyId }),
+    });
+    if (res.ok) {
+      notify('Licence key revoked.');
+      await loadPlan();
+    }
+  };
+
+  const copyText = async (txt: string, msg = 'Copied 24-digit licence code!') => {
+    try {
+      await navigator.clipboard.writeText(txt);
+      notify(msg);
+    } catch {
+      notify('Copy not supported here — select and copy manually.', 'info');
+    }
+  };
+
   const orderedPlans = [...(data?.catalog ?? [])].sort((a, b) => {
     const rank: Record<PlanCode, number> = { PREMIUM: 1, BUSINESS: 2, BASIC: 3, FREE: 4 };
     return (rank[a.code] ?? 9) - (rank[b.code] ?? 9);
   });
 
   const activePlan = data?.plan;
+  const pendingPopsCount =
+    data?.popRequests?.filter((r) => r.status === 'PENDING').length ?? 0;
+  const digitsEntered = licenseCodeInput.replace(/\D/g, '').length;
 
   const featureRows = (p: PlanDefinition): { label: string; value: string; included: boolean }[] => [
     { label: 'Products', value: p.limits.products === null ? 'Unlimited' : String(p.limits.products), included: true },
     { label: 'People, you included', value: p.limits.people === null ? 'Unlimited' : String(p.limits.people), included: true },
-    {
-      label: 'Shops',
-      value: p.limits.shops === null ? 'Unlimited shops' : `${p.limits.shops} shop`,
-      included: true,
-    },
-    {
-      label: 'Sales a month',
-      value: p.limits.salesPerMonth === null ? 'Unlimited' : String(p.limits.salesPerMonth),
-      included: true,
-    },
-    {
-      label: 'Quotes a month',
-      value: p.limits.quotesPerMonth === null ? 'Unlimited' : String(p.limits.quotesPerMonth),
-      included: true,
-    },
-    {
-      label: 'Currencies at once',
-      value: p.limits.currenciesAtOnce === null ? 'Unlimited' : String(p.limits.currenciesAtOnce),
-      included: true,
-    },
-    {
-      label: 'Expenses a month',
-      value: p.limits.expensesPerMonth === null ? 'Unlimited' : String(p.limits.expensesPerMonth),
-      included: true,
-    },
-    {
-      label: 'Cash book entries a month',
-      value:
-        p.limits.cashbookEntriesPerMonth === null
-          ? 'Unlimited'
-          : String(p.limits.cashbookEntriesPerMonth),
-      included: true,
-    },
+    { label: 'Shops', value: p.limits.shops === null ? 'Unlimited shops' : `${p.limits.shops} shop`, included: true },
+    { label: 'Sales / month', value: p.limits.salesPerMonth === null ? 'Unlimited' : String(p.limits.salesPerMonth), included: true },
+    { label: 'Quotes / month', value: p.limits.quotesPerMonth === null ? 'Unlimited' : String(p.limits.quotesPerMonth), included: true },
+    { label: 'Currencies at once', value: p.limits.currenciesAtOnce === null ? 'Unlimited' : String(p.limits.currenciesAtOnce), included: true },
+    { label: 'Expenses / month', value: p.limits.expensesPerMonth === null ? 'Unlimited' : String(p.limits.expensesPerMonth), included: true },
+    { label: 'Cash book / month', value: p.limits.cashbookEntriesPerMonth === null ? 'Unlimited' : String(p.limits.cashbookEntriesPerMonth), included: true },
     { label: 'Records kept for', value: p.limits.recordsKeptLabel, included: true },
-    {
-      label: 'Receipt printing',
-      value: p.features.receiptPrinting ? 'Included' : 'Not included',
-      included: p.features.receiptPrinting,
-    },
-    {
-      label: 'Your logo on quotes and invoices',
-      value: p.features.logoOnQuotesAndInvoices ? 'Included' : 'Not included',
-      included: p.features.logoOnQuotesAndInvoices,
-    },
-    {
-      label: 'Invoices, and who has paid',
-      value: p.features.invoicesAndWhoHasPaid ? 'Included' : 'Not included',
-      included: p.features.invoicesAndWhoHasPaid,
-    },
-    {
-      label: 'Receipt photos on expenses',
-      value: p.features.receiptPhotosOnExpenses ? 'Included' : 'Not included',
-      included: p.features.receiptPhotosOnExpenses,
-    },
-    {
-      label: 'Bills recorded for you',
-      value: p.features.billsRecordedForYou ? 'Included' : 'Not included',
-      included: p.features.billsRecordedForYou,
-    },
-    {
-      label: 'Spending alerts',
-      value: p.features.spendingAlerts ? 'Included' : 'Not included',
-      included: p.features.spendingAlerts,
-    },
-    {
-      label: 'Month statement',
-      value: p.features.monthStatement ? 'Included' : 'Not included',
-      included: p.features.monthStatement,
-    },
-    {
-      label: 'Add products from a spreadsheet',
-      value: p.features.spreadsheetImport ? 'Included' : 'Not included',
-      included: p.features.spreadsheetImport,
-    },
-    {
-      label: 'Customers who buy on credit',
-      value: p.features.creditCustomers ? 'Included' : 'Not included',
-      included: p.features.creditCustomers,
-    },
-    {
-      label: 'ZIMRA fiscalisation',
-      value: p.features.zimraFiscalisation ? 'Included' : 'Not included',
-      included: p.features.zimraFiscalisation,
-    },
-    {
-      label: 'What you owe suppliers',
-      value: p.features.suppliersAndOrders ? 'Included' : 'Not included',
-      included: p.features.suppliersAndOrders,
-    },
-    {
-      label: 'Orders to suppliers',
-      value: p.features.suppliersAndOrders ? 'Included' : 'Not included',
-      included: p.features.suppliersAndOrders,
-    },
-    {
-      label: 'Sales by staff, till count and attendance',
-      value: p.features.staffSalesTillAndAttendance ? 'Included' : 'Not included',
-      included: p.features.staffSalesTillAndAttendance,
-    },
-    {
-      label: 'Extra cash books, transfers and loans',
-      value: p.features.extraCashBooksAndLoans ? 'Included' : 'Not included',
-      included: p.features.extraCashBooksAndLoans,
-    },
-    { label: 'Reports for', value: p.features.reportsScope, included: true },
-    {
-      label: 'Sales and profit',
-      value: p.features.salesAndProfitReport ? 'Included' : 'Not included',
-      included: p.features.salesAndProfitReport,
-    },
-    {
-      label: 'Stock value report',
-      value: p.features.stockValueReport ? 'Included' : 'Not included',
-      included: p.features.stockValueReport,
-    },
-    {
-      label: 'Top sellers and stock not selling',
-      value: p.features.topSellersAndSlowMoving ? 'Included' : 'Not included',
-      included: p.features.topSellersAndSlowMoving,
-    },
-    {
-      label: 'Profit by product',
-      value: p.features.profitByProduct ? 'Included' : 'Not included',
-      included: p.features.profitByProduct,
-    },
-    {
-      label: 'Files for your accountant',
-      value: p.features.filesForAccountant ? 'Included' : 'Not included',
-      included: p.features.filesForAccountant,
-    },
+    { label: 'Receipt printing', value: p.features.receiptPrinting ? 'Included' : 'Not included', included: p.features.receiptPrinting },
+    { label: 'Your logo on quotes & invoices', value: p.features.logoOnQuotesAndInvoices ? 'Included' : 'Not included', included: p.features.logoOnQuotesAndInvoices },
+    { label: 'Invoices & payment tracking', value: p.features.invoicesAndWhoHasPaid ? 'Included' : 'Not included', included: p.features.invoicesAndWhoHasPaid },
+    { label: 'Customers who buy on credit', value: p.features.creditCustomers ? 'Included' : 'Not included', included: p.features.creditCustomers },
+    { label: 'ZIMRA fiscalisation & ITF263', value: p.features.zimraFiscalisation ? 'Included' : 'Not included', included: p.features.zimraFiscalisation },
+    { label: 'Suppliers & purchase orders', value: p.features.suppliersAndOrders ? 'Included' : 'Not included', included: p.features.suppliersAndOrders },
+    { label: 'Sales by staff, till count & payroll', value: p.features.staffSalesTillAndAttendance ? 'Included' : 'Not included', included: p.features.staffSalesTillAndAttendance },
+    { label: 'Reports scope', value: p.features.reportsScope, included: true },
+    { label: 'Sales, profit & stock value reports', value: p.features.salesAndProfitReport ? 'Included' : 'Not included', included: p.features.salesAndProfitReport },
+    { label: 'Top sellers & slow-moving stock', value: p.features.topSellersAndSlowMoving ? 'Included' : 'Not included', included: p.features.topSellersAndSlowMoving },
+    { label: 'Files for your accountant', value: p.features.filesForAccountant ? 'Included' : 'Not included', included: p.features.filesForAccountant },
   ];
 
   return (
     <AppShell
-      title="Plan & Subscription"
-      subtitle="Free ($0), Basic ($1.50/mo · $18/yr), Business ($4.50/mo · $45/yr), and Premium ($9.50/mo · $95/yr)"
+      title="Plans & 24-Digit Licence Activation"
+      subtitle="30-day free Premium trial for first-time businesses · Enter a 24-digit code to activate paid plans"
       actions={
         <Link
           href="/shop"
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
         >
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to Shop Hub
+          <ArrowLeft className="h-3.5 w-3.5" /> Shop Hub
         </Link>
       }
     >
-      <div className="max-w-3xl mx-auto space-y-5">
-        {/* Active Plan Banner */}
-        <div className="rounded-2xl bg-gradient-to-br from-[#064e3b] via-[#065f46] to-[#0f172a] text-white p-5 shadow-lg border border-emerald-700/60">
+      <div className="max-w-4xl mx-auto space-y-4">
+        {/* Clean Blue Active Plan / 30-Day Trial Banner */}
+        <div className="rounded-2xl bg-gradient-to-br from-[#0f172a] via-[#1e3a8a] to-[#2563eb] text-white p-5 shadow-md border border-blue-500/30">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-emerald-200 uppercase tracking-wider">
-              Your plan
+            <span className="text-[11px] font-bold text-blue-200 uppercase tracking-wider">
+              {data?.company.tradingName || data?.company.name || 'Your Workspace'}
             </span>
-            <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[11px] font-bold">
-              {data?.trialDaysLeft
-                ? `${data.trialDaysLeft} days left on trial`
-                : `Active • ${data?.billingCycle ?? 'MONTHLY'}`}
-            </span>
-          </div>
-          <div className="mt-2 flex flex-wrap items-baseline gap-2.5">
-            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight flex items-center gap-2">
-              <Crown className="h-6 w-6 text-amber-300" />
-              {activePlan?.name ?? 'Premium'}
-            </h2>
-            <span className="text-xs text-emerald-100">
-              {data?.company.tradingName || data?.company.name}
+            <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[11px] font-extrabold">
+              {data?.isOnTrial
+                ? `30-Day Free Trial • ${data.trialDaysLeft} days left`
+                : data?.activatedByLicense
+                  ? `Licensed • ${data.billingCycle}`
+                  : `${activePlan?.name ?? 'Premium'} • ${data?.billingCycle ?? 'MONTHLY'}`}
             </span>
           </div>
-          <p className="text-xs text-emerald-100 mt-1.5">{activePlan?.tagline}</p>
-          {data && (
-            <div className="mt-3 pt-3 border-t border-emerald-500/30 flex flex-wrap gap-4 text-[11px] text-emerald-100 font-mono-num">
-              <span>
-                Products: <strong>{data.usage.productsCount}</strong> /{' '}
-                {activePlan?.limits.products ?? 'Unlimited'}
-              </span>
-              <span>
-                Team: <strong>{data.usage.usersCount}</strong> /{' '}
-                {activePlan?.limits.people ?? 'Unlimited'}
-              </span>
-              <span>
-                Shops: <strong>{data.usage.shopsCount}</strong> /{' '}
-                {activePlan?.limits.shops ?? 'Unlimited'}
-              </span>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-2xl font-extrabold tracking-tight flex items-center gap-2">
+                <Crown className="h-6 w-6 text-amber-300 shrink-0" />
+                {activePlan?.name ?? 'Premium'}
+              </h2>
+              <p className="text-xs text-blue-100 mt-1 max-w-xl">
+                {data?.isOnTrial && data.trialEndsAt
+                  ? `First-time business trial active until ${new Date(data.trialEndsAt).toLocaleDateString()}. Enter a 24-digit licence code before expiry to stay on Premium.`
+                  : activePlan?.tagline}
+              </p>
             </div>
-          )}
+            {data && (
+              <div className="flex flex-wrap gap-3 text-[11px] bg-white/10 rounded-xl px-3.5 py-2 font-mono-num">
+                <span>
+                  Items: <strong>{data.usage.productsCount}</strong>/{activePlan?.limits.products ?? '∞'}
+                </span>
+                <span>
+                  Staff: <strong>{data.usage.usersCount}</strong>/{activePlan?.limits.people ?? '∞'}
+                </span>
+                <span>
+                  Shops: <strong>{data.usage.shopsCount}</strong>/{activePlan?.limits.shops ?? '∞'}
+                </span>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Monthly / Yearly Toggle */}
+        {/* Contact Admin with POP (Proof of Payment) Bar */}
+        <div className="rounded-2xl bg-blue-50 dark:bg-blue-950/35 border border-blue-200 dark:border-blue-800/80 p-3.5 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+          <div className="text-xs">
+            <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+              <KeyRound className="h-4 w-4 text-blue-600 shrink-0" />
+              Need a 24-digit licence code? Contact Admin with POP
+            </div>
+            <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+              Pay via EcoCash, ZIPIT, Bank Transfer or Cash USD → send POP to{' '}
+              <strong className="font-mono-num">0717761048</strong> ({SUPPORT_MAIL_DISPLAY}) and enter your 24-digit code.
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPopModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs"
+            >
+              <Send className="h-3.5 w-3.5" /> Send POP / Contact Admin
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTargetPaidPlan(null);
+                setLicenseCodeInput('');
+                setLicenseModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-blue-300 dark:border-blue-700 text-blue-700 dark:text-blue-300 text-xs font-bold hover:bg-blue-100/50"
+            >
+              <KeyRound className="h-3.5 w-3.5" /> Enter 24-Digit Code
+            </button>
+          </div>
+        </div>
+
+        {/* Platform Admin Only: Collapsible 24-Digit Licence Generator & POP Inbox */}
+        {data?.isPlatformAdmin && (
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-blue-300 dark:border-blue-800 shadow-xs overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowAdminDrawer((v) => !v)}
+              className="w-full px-4 py-3 bg-[#0f172a] text-white flex items-center justify-between text-xs font-bold"
+            >
+              <span className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-sky-400" />
+                Admin 24-Digit Licence Generator &amp; POP Inbox
+                {pendingPopsCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold">
+                    {pendingPopsCount} New POP
+                  </span>
+                )}
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 transition-transform ${showAdminDrawer ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {showAdminDrawer && (
+              <div className="p-4 space-y-5 text-xs">
+                {/* Generator Form */}
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
+                  <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Sparkles className="h-4 w-4 text-blue-600" />
+                    Generate New 24-Digit Licence Code
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+                    <div>
+                      <label className="block font-semibold mb-1">Plan Tier</label>
+                      <select
+                        value={genForm.planCode}
+                        onChange={(e) =>
+                          setGenForm((p) => ({
+                            ...p,
+                            planCode: e.target.value as Exclude<PlanCode, 'FREE'>,
+                          }))
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                      >
+                        <option value="BASIC">Basic ($1.50/mo · $18/yr)</option>
+                        <option value="BUSINESS">Business ($4.50/mo · $45/yr)</option>
+                        <option value="PREMIUM">Premium ($9.50/mo · $95/yr)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Duration</label>
+                      <select
+                        value={genForm.billingCycle}
+                        onChange={(e) =>
+                          setGenForm((p) => ({
+                            ...p,
+                            billingCycle: e.target.value as BillingCycle,
+                          }))
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                      >
+                        <option value="MONTHLY">Monthly (30 days)</option>
+                        <option value="YEARLY">Yearly (365 days)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Shop / Customer Note</label>
+                      <input
+                        placeholder="e.g. Harare Hardware"
+                        value={genForm.issuedForLabel}
+                        onChange={(e) =>
+                          setGenForm((p) => ({ ...p, issuedForLabel: e.target.value }))
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={generatingKey}
+                      onClick={() => void handleGenerateKey()}
+                      className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-60"
+                    >
+                      {generatingKey ? 'Generating...' : 'Generate 24-Digit Code'}
+                    </button>
+                  </div>
+
+                  {lastGeneratedCode && (
+                    <div className="p-3 rounded-lg bg-blue-600 text-white flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[10px] uppercase tracking-wider text-blue-100 font-bold">
+                          Newly Generated 24-Digit Licence Key
+                        </div>
+                        <div className="font-mono-num text-sm sm:text-base font-extrabold tracking-wider mt-0.5">
+                          {lastGeneratedCode}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void copyText(lastGeneratedCode)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-blue-900 font-bold"
+                      >
+                        <Copy className="h-3.5 w-3.5" /> Copy Code
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* POP Requests Inbox */}
+                {(data.popRequests?.length ?? 0) > 0 && (
+                  <div className="space-y-2">
+                    <div className="font-bold text-slate-900 dark:text-white">
+                      Submitted Proof of Payments (POP)
+                    </div>
+                    <div className="space-y-2 max-h-60 overflow-y-auto">
+                      {data.popRequests.map((pop) => (
+                        <div
+                          key={pop.id}
+                          className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                              <span>{pop.companyName}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 text-[10px]">
+                                {pop.planCode} • {pop.billingCycle} (${pop.amountUsd.toFixed(2)})
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  pop.status === 'APPROVED'
+                                    ? 'bg-emerald-100 text-emerald-700'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {pop.status}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {pop.paymentMethod} Ref: <strong>{pop.reference}</strong> • By{' '}
+                              {pop.requestedByName}
+                              {pop.popNotes ? ` — ${pop.popNotes}` : ''}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {pop.popAttachmentUrl && (
+                              <a
+                                href={pop.popAttachmentUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 font-semibold"
+                              >
+                                View POP
+                              </a>
+                            )}
+                            {pop.status === 'PENDING' && (
+                              <button
+                                type="button"
+                                disabled={generatingKey}
+                                onClick={() =>
+                                  void handleGenerateKey({
+                                    planCode: pop.planCode as Exclude<PlanCode, 'FREE'>,
+                                    billingCycle: pop.billingCycle as BillingCycle,
+                                    issuedForLabel: `${pop.companyName} (${pop.reference})`,
+                                    popRequestId: pop.id,
+                                  })
+                                }
+                                className="px-3 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-bold"
+                              >
+                                Approve &amp; Issue 24-Digit Key
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Issued Keys Ledger */}
+                {(data.licenseKeys?.length ?? 0) > 0 && (
+                  <div className="space-y-2">
+                    <div className="font-bold text-slate-900 dark:text-white">
+                      Issued 24-Digit Licence Keys
+                    </div>
+                    <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                      <table className="w-full text-[11px]">
+                        <thead className="bg-slate-50 dark:bg-slate-800 text-left text-slate-500">
+                          <tr>
+                            <th className="p-2">24-Digit Code</th>
+                            <th className="p-2">Plan</th>
+                            <th className="p-2">For</th>
+                            <th className="p-2">Status</th>
+                            <th className="p-2 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {data.licenseKeys.slice(0, 15).map((k) => (
+                            <tr key={k.id}>
+                              <td className="p-2 font-mono-num font-bold whitespace-nowrap">
+                                {k.formattedCode}
+                              </td>
+                              <td className="p-2">
+                                {k.planCode} ({k.billingCycle})
+                              </td>
+                              <td className="p-2 text-slate-500 truncate max-w-[140px]">
+                                {k.redeemedCompanyName || k.issuedForLabel || 'Open'}
+                              </td>
+                              <td className="p-2">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded font-bold ${
+                                    k.status === 'AVAILABLE'
+                                      ? 'bg-blue-100 text-blue-800'
+                                      : k.status === 'REDEEMED'
+                                        ? 'bg-emerald-100 text-emerald-700'
+                                        : 'bg-rose-100 text-rose-700'
+                                  }`}
+                                >
+                                  {k.status}
+                                </span>
+                              </td>
+                              <td className="p-2 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => void copyText(k.formattedCode)}
+                                  className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold mr-1"
+                                >
+                                  Copy
+                                </button>
+                                {k.status === 'AVAILABLE' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleRevokeKey(k.id)}
+                                    className="px-2 py-0.5 rounded text-rose-600 hover:bg-rose-50 font-semibold"
+                                    title="Revoke unused key"
+                                  >
+                                    <Trash2 className="h-3 w-3 inline" />
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Monthly / Yearly Toggle (Clean Blue Active State) */}
         <div className="grid grid-cols-2 p-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 shadow-xs text-xs font-bold">
           <button
             type="button"
             onClick={() => setBillingCycle('MONTHLY')}
             className={`py-2.5 rounded-lg transition-colors ${
               billingCycle === 'MONTHLY'
-                ? 'bg-[#0f172a] text-white dark:bg-emerald-700'
+                ? 'bg-blue-600 text-white shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
             }`}
           >
@@ -312,46 +759,67 @@ export default function PlanPage() {
             onClick={() => setBillingCycle('YEARLY')}
             className={`py-2.5 rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
               billingCycle === 'YEARLY'
-                ? 'bg-[#0f172a] text-white dark:bg-emerald-700'
+                ? 'bg-blue-600 text-white shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
             }`}
           >
             <span>Yearly</span>
-            <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 text-[10px]">
+            <span
+              className={`px-1.5 py-0.5 rounded text-[10px] ${
+                billingCycle === 'YEARLY'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300'
+              }`}
+            >
               Save 2 months
             </span>
           </button>
         </div>
 
-        {/* Included On Every Plan Strip */}
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-2.5">
-          <div className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wide">
-            Included on every plan (Free, Basic, Business &amp; Premium)
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-            <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
-              <WifiOff className="h-4 w-4 text-emerald-600 shrink-0" />
-              <span>Working offline (Windows, Mac, iPhone, Android)</span>
+        {/* Collapsible Included Features Strip */}
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
+          <button
+            type="button"
+            onClick={() => setShowAllIncludes((v) => !v)}
+            className="w-full px-4 py-3 flex items-center justify-between text-xs font-bold text-slate-900 dark:text-white"
+          >
+            <span>Included on every plan (Offline · Barcodes · Backups · Helpline 0717761048)</span>
+            <ChevronDown
+              className={`h-4 w-4 text-blue-600 transition-transform ${showAllIncludes ? 'rotate-180' : ''}`}
+            />
+          </button>
+          {showAllIncludes && (
+            <div className="px-4 pb-4 pt-1 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                <WifiOff className="h-4 w-4 text-blue-600 shrink-0" />
+                <span>Working offline (Windows, Mac, iPhone, Android)</span>
+              </div>
+              <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                <Barcode className="h-4 w-4 text-blue-600 shrink-0" />
+                <span>Barcodes &amp; fast POS scanning</span>
+              </div>
+              <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                <HardDriveDownload className="h-4 w-4 text-blue-600 shrink-0" />
+                <span>Encrypted external USB backup &amp; restore</span>
+              </div>
+              <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                <LifeBuoy className="h-4 w-4 text-blue-600 shrink-0" />
+                <span>Help from us — 0717761048</span>
+              </div>
             </div>
-            <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
-              <Barcode className="h-4 w-4 text-blue-600 shrink-0" />
-              <span>Barcodes &amp; fast POS scanning</span>
-            </div>
-            <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
-              <HardDriveDownload className="h-4 w-4 text-amber-600 shrink-0" />
-              <span>Encrypted external USB backup &amp; restore</span>
-            </div>
-            <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
-              <LifeBuoy className="h-4 w-4 text-indigo-600 shrink-0" />
-              <span>Help from us — 0717761048</span>
-            </div>
-          </div>
+          )}
         </div>
 
-        {/* Plan Cards */}
-        <div className="space-y-4">
+        {/* Mixed-Color Responsive Plan Cards (1 col on phone, 2 cols on tablet/desktop) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
           {orderedPlans.map((p) => {
-            const isCurrent = activePlan?.code === p.code && data?.billingCycle === billingCycle;
+            const theme = PLAN_CARD_THEME[p.code];
+            const isCurrent =
+              activePlan?.code === p.code &&
+              (p.code === 'FREE' ||
+                data?.activatedByLicense ||
+                data?.isOnTrial) &&
+              data?.billingCycle === billingCycle;
             const price =
               p.monthlyPriceUsd === 0
                 ? 'Free'
@@ -363,131 +831,124 @@ export default function PlanPage() {
             return (
               <div
                 key={p.code}
-                className={`rounded-2xl border p-5 transition-all bg-white dark:bg-slate-900 ${
-                  p.code === 'BUSINESS'
-                    ? 'border-amber-400/70 dark:border-amber-500/40 shadow-md'
-                    : isCurrent
-                      ? 'border-emerald-500 ring-1 ring-emerald-500/30 shadow-md'
-                      : 'border-slate-200 dark:border-slate-800 shadow-xs'
+                className={`rounded-2xl border overflow-hidden transition-all bg-white dark:bg-slate-900 shadow-xs ${
+                  isCurrent ? `${theme.border} ring-2 ring-blue-500/30` : theme.border
                 }`}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                        {p.name}
-                      </h3>
-                      {p.badge && (
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-[10px] font-bold">
-                          {p.badge}
-                        </span>
-                      )}
-                      {isCurrent && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 text-[10px] font-bold">
-                          <CheckCircle2 className="h-3 w-3" /> Current Plan
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{p.tagline}</p>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-lg font-extrabold font-mono-num text-slate-900 dark:text-white">
-                      {price}
-                    </div>
-                    {p.monthlyPriceUsd > 0 && (
-                      <div className="text-[11px] text-slate-500 font-mono-num">
-                        {billingCycle === 'YEARLY'
-                          ? `($${p.monthlyPriceUsd.toFixed(2)}/mo billed monthly)`
-                          : `($${p.yearlyPriceUsd}/year billed yearly)`}
+                <div className={`h-1.5 w-full bg-gradient-to-r ${theme.headerAccent}`} />
+                <div className="p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                          {p.name}
+                        </h3>
+                        {p.badge && (
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${theme.badgeCls}`}>
+                            {p.badge}
+                          </span>
+                        )}
+                        {activePlan?.code === p.code && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 text-[10px] font-bold">
+                            <CheckCircle2 className="h-3 w-3" />{' '}
+                            {data?.isOnTrial ? 'Trial' : 'Active'}
+                          </span>
+                        )}
                       </div>
-                    )}
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{p.tagline}</p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-lg font-extrabold font-mono-num text-slate-900 dark:text-white">
+                        {price}
+                      </div>
+                      {p.monthlyPriceUsd > 0 && (
+                        <div className="text-[11px] text-slate-500 font-mono-num">
+                          {billingCycle === 'YEARLY'
+                            ? `($${p.monthlyPriceUsd.toFixed(2)}/mo)`
+                            : `($${p.yearlyPriceUsd}/yr)`}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
 
-                <div className="mt-4">
+                  <div className="mt-4">
+                    <button
+                      type="button"
+                      disabled={savingCode === p.code}
+                      onClick={() => void handlePlanButtonClick(p.code)}
+                      className={`w-full py-2.5 rounded-xl font-bold text-xs transition-all disabled:opacity-60 shadow-xs ${theme.btnCls}`}
+                    >
+                      {savingCode === p.code
+                        ? 'Updating...'
+                        : p.code === 'FREE'
+                          ? isCurrent
+                            ? 'Active Plan (Free)'
+                            : 'Choose Free (No Code Needed)'
+                          : data?.activatedByLicense && isCurrent
+                            ? `Active (${p.name}) — Renew / Enter Code`
+                            : `Activate ${p.name} with 24-Digit Code`}
+                    </button>
+                  </div>
+
                   <button
                     type="button"
-                    disabled={isCurrent || savingCode === p.code}
-                    onClick={() => void handleChoosePlan(p.code)}
-                    className={`w-full py-2.5 rounded-xl font-bold text-xs transition-colors disabled:opacity-60 ${
-                      p.code === 'BUSINESS'
-                        ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
-                        : p.code === 'PREMIUM'
-                          ? 'bg-[#065f46] hover:bg-[#047857] text-white'
-                          : isCurrent
-                            ? 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                            : 'bg-[#0f172a] hover:bg-slate-800 text-white'
-                    }`}
+                    onClick={() =>
+                      setExpandedPlan((prev) => ({ ...prev, [p.code]: !prev[p.code] }))
+                    }
+                    className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline"
                   >
-                    {savingCode === p.code
-                      ? 'Updating Plan...'
-                      : isCurrent
-                        ? `Active Plan (${p.name})`
-                        : `Choose ${p.name}`}
+                    <span>{isExpanded ? 'Hide features' : `View ${p.name} features`}</span>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                    />
                   </button>
-                </div>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    setExpandedPlan((prev) => ({ ...prev, [p.code]: !prev[p.code] }))
-                  }
-                  className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline"
-                >
-                  <span>{isExpanded ? 'Show less' : `Everything in ${p.name}`}</span>
-                  <ChevronDown
-                    className={`h-3.5 w-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
-                  />
-                </button>
-
-                {isExpanded && (
-                  <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
-                    {featureRows(p).map((row) => (
-                      <div key={row.label} className="py-1.5 flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
-                          {row.included ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                          ) : (
-                            <Minus className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                          )}
-                          <span className={row.included ? '' : 'text-slate-400 dark:text-slate-500'}>
-                            {row.label}
+                  {isExpanded && (
+                    <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                      {featureRows(p).map((row) => (
+                        <div key={row.label} className="py-1.5 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                            {row.included ? (
+                              <Check className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+                            ) : (
+                              <Minus className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                            )}
+                            <span className={row.included ? '' : 'text-slate-400 dark:text-slate-500'}>
+                              {row.label}
+                            </span>
+                          </div>
+                          <span
+                            className={`font-mono-num shrink-0 ${
+                              row.included
+                                ? 'font-bold text-slate-900 dark:text-white'
+                                : 'text-slate-400 dark:text-slate-500'
+                            }`}
+                          >
+                            {row.value}
                           </span>
                         </div>
-                        <span
-                          className={`font-mono-num shrink-0 ${
-                            row.included
-                              ? 'font-bold text-slate-900 dark:text-white'
-                              : 'text-slate-400 dark:text-slate-500'
-                          }`}
-                        >
-                          {row.value}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             );
           })}
         </div>
 
-        {/* Direct Help Line Footer */}
-        <div className="rounded-2xl bg-slate-900 text-white p-5 border border-slate-800 flex flex-wrap items-center justify-between gap-4 text-xs">
+        {/* Clean Blue Footer */}
+        <div className="rounded-2xl bg-[#0f172a] text-white p-5 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
           <div>
-            <div className="font-bold text-sm">Need help upgrading or paying with EcoCash / ZIPIT / USD?</div>
-            <div className="text-slate-300 mt-1 flex flex-wrap gap-4">
+            <div className="font-bold text-sm">Contact Admin for a 24-Digit Licence or POP Help</div>
+            <div className="text-slate-300 mt-1 flex flex-wrap items-center gap-4">
               <span className="inline-flex items-center gap-1.5">
-                <Phone className="h-3.5 w-3.5 text-emerald-400" /> Helpline: <strong>0717761048</strong>
+                <Phone className="h-3.5 w-3.5 text-sky-400" /> Helpline: <strong>0717761048</strong>
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <Mail className="h-3.5 w-3.5 text-sky-400" />{' '}
-                <strong>percivalkufamusarira1@gmail.com</strong>
+                <Mail className="h-3.5 w-3.5 text-blue-400" />{' '}
+                <strong>{SUPPORT_MAIL_DISPLAY}</strong>
               </span>
-              <Link
-                href="/terms"
-                className="underline text-emerald-300 hover:text-emerald-200 font-semibold"
-              >
+              <Link href="/terms" className="underline text-sky-300 hover:text-sky-200 font-semibold">
                 Terms &amp; Conditions
               </Link>
             </div>
@@ -495,16 +956,228 @@ export default function PlanPage() {
           <a
             href={
               data?.support.whatsappUrl ||
-              'https://wa.me/263717761048?text=Hello%20263%20Smart%20Books%20Support'
+              'https://wa.me/263717761048?text=Hello%20263%20Smart%20Books%20Admin'
             }
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold shrink-0"
           >
-            <MessageCircle className="h-4 w-4" /> WhatsApp Support
+            <MessageCircle className="h-4 w-4" /> WhatsApp Admin
           </a>
         </div>
       </div>
+
+      {/* Modal 1: Enter 24-Digit Licence Code */}
+      {licenseModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden text-xs">
+            <div className="px-4 py-3 bg-[#0f172a] text-white flex items-center justify-between font-bold text-sm">
+              <span className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-sky-400" />
+                {targetPaidPlan
+                  ? `Activate ${targetPaidPlan} Plan (24-Digit Licence)`
+                  : 'Enter 24-Digit Licence Code'}
+              </span>
+              <button type="button" onClick={() => setLicenseModalOpen(false)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleRedeemLicense} className="p-4 space-y-3">
+              <p className="text-slate-600 dark:text-slate-300">
+                All paid plans require a <strong>24-digit licence code</strong> issued by Admin
+                after Proof of Payment (POP). Free Plan requires no code.
+              </p>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-bold">24-Digit Licence Code</label>
+                  <span className="font-mono-num text-[11px] font-bold text-blue-600">
+                    {digitsEntered} / 24 digits
+                  </span>
+                </div>
+                <input
+                  required
+                  value={licenseCodeInput}
+                  onChange={(e) => setLicenseCodeInput(formatCodeInput(e.target.value))}
+                  placeholder="0000-0000-0000-0000-0000-0000"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono-num text-sm tracking-wider text-center font-bold"
+                />
+              </div>
+
+              <div className="rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 p-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-700 dark:text-slate-300">
+                  Don&apos;t have a code? Send POP to Admin ({data?.support.helplineDisplay ?? '0717761048'}).
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLicenseModalOpen(false);
+                    setPopModalOpen(true);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-blue-600 text-white font-bold text-[11px]"
+                >
+                  Send POP Now
+                </button>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setLicenseModalOpen(false)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={redeeming || digitsEntered !== 24}
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-50"
+                >
+                  {redeeming ? 'Activating...' : 'Activate Plan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 2: Contact Admin & Submit POP */}
+      {popModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden text-xs">
+            <div className="px-4 py-3 bg-[#0f172a] text-white flex items-center justify-between font-bold text-sm">
+              <span>Contact Admin &amp; Send Proof of Payment (POP)</span>
+              <button type="button" onClick={() => setPopModalOpen(false)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSubmitPop} className="p-4 space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <a
+                  href={`https://wa.me/263717761048?text=${encodeURIComponent(
+                    `Hello Admin, here is my POP for 263 Smart Books ${popForm.planCode} (${popForm.billingCycle}) for ${data?.company.name ?? 'my shop'}.`
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" /> WhatsApp 0717761048
+                </a>
+                <a
+                  href={`mailto:${SUPPORT_MAIL_DISPLAY}?subject=${encodeURIComponent(
+                    `POP for ${popForm.planCode} Plan`
+                  )}`}
+                  className="flex items-center justify-center gap-1.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 font-bold hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <Mail className="h-3.5 w-3.5 text-blue-600" /> Email Admin
+                </a>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-semibold mb-1">Plan</label>
+                  <select
+                    value={popForm.planCode}
+                    onChange={(e) =>
+                      setPopForm((p) => ({
+                        ...p,
+                        planCode: e.target.value as Exclude<PlanCode, 'FREE'>,
+                      }))
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                  >
+                    <option value="BASIC">Basic ($1.50/mo · $18/yr)</option>
+                    <option value="BUSINESS">Business ($4.50/mo · $45/yr)</option>
+                    <option value="PREMIUM">Premium ($9.50/mo · $95/yr)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Cycle</label>
+                  <select
+                    value={popForm.billingCycle}
+                    onChange={(e) =>
+                      setPopForm((p) => ({
+                        ...p,
+                        billingCycle: e.target.value as BillingCycle,
+                      }))
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                  >
+                    <option value="MONTHLY">Monthly</option>
+                    <option value="YEARLY">Yearly</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-semibold mb-1">Payment Method</label>
+                  <select
+                    value={popForm.paymentMethod}
+                    onChange={(e) =>
+                      setPopForm((p) => ({ ...p, paymentMethod: e.target.value }))
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                  >
+                    <option value="ECOCASH">EcoCash</option>
+                    <option value="ZIPIT">ZIPIT</option>
+                    <option value="BANK_TRANSFER">Bank Transfer</option>
+                    <option value="INNBUCKS">InnBucks</option>
+                    <option value="ONEMONEY">OneMoney</option>
+                    <option value="CASH_USD">Cash USD</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">POP Reference #</label>
+                  <input
+                    required
+                    placeholder="e.g. MP261228.1402..."
+                    value={popForm.reference}
+                    onChange={(e) => setPopForm((p) => ({ ...p, reference: e.target.value }))}
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">Notes / Phone Number</label>
+                <input
+                  placeholder="Sender phone number or extra payment details"
+                  value={popForm.popNotes}
+                  onChange={(e) => setPopForm((p) => ({ ...p, popNotes: e.target.value }))}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+              </div>
+
+              <div>
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
+                  <Upload className="h-3.5 w-3.5 text-blue-600" />
+                  {popForm.popAttachmentUrl ? 'POP Receipt Attached ✓' : 'Attach POP Screenshot (Optional)'}
+                  <input type="file" accept="image/*" onChange={handlePopFileChange} className="hidden" />
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPopModalOpen(false)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingPop}
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-60"
+                >
+                  {submittingPop ? 'Submitting...' : 'Submit POP to Admin'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }
+
+const SUPPORT_MAIL_DISPLAY = 'percivalkufamusarira1@gmail.com';

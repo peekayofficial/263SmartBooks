@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sb263-shell-v6';
+const CACHE_NAME = 'sb263-shell-v7';
 const CORE_SHELL = [
   '/',
   '/login',

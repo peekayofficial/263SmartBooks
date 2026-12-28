@@ -17,7 +17,17 @@ import {
   BILLING_CYCLE_VALUES_SAFE,
   planQuotaError,
 } from '@/lib/plan-enforcement';
-import { getPlanDefinition, PLAN_CATALOG, SUPPORT_CONTACT, type BillingCycle, type PlanCode } from '@/lib/plans';
+import {
+  format24DigitCode,
+  generate24DigitLicenseCode,
+  getPlanDefinition,
+  isValid24DigitCode,
+  normalize24DigitCode,
+  PLAN_CATALOG,
+  resolveEffectivePlanState,
+  SUPPORT_CONTACT,
+  type PlanCode,
+} from '@/lib/plans';
 import { handleApiError } from '@/lib/api-utils';
 
 export { BILLING_CYCLE_VALUES_SAFE };
@@ -59,6 +69,9 @@ export async function GET() {
             planCode: true,
             planBillingCycle: true,
             planTrialEndsAt: true,
+            planActivatedByLicense: true,
+            planLicenseExpiresAt: true,
+            planLicenseCodeUsed: true,
             defaultReorderLevel: true,
             shopJoinCode: true,
             moneyPlanJson: true,
@@ -98,22 +111,49 @@ export async function GET() {
       });
     }
 
-    const plan = getPlanDefinition(company.planCode);
-    const trialEndsAt = company.planTrialEndsAt;
-    const trialDaysLeft =
-      trialEndsAt && trialEndsAt > new Date()
-        ? Math.ceil((trialEndsAt.getTime() - Date.now()) / (1000 * 60 * 60 * 24))
-        : 0;
+    const effective = resolveEffectivePlanState(company);
+    let currentCompanyPlanCode = company.planCode;
+    if (effective.trialOrLicenseExpired && company.planCode !== 'FREE') {
+      await prisma.company.update({
+        where: { id: company.id },
+        data: {
+          planCode: 'FREE',
+          planActivatedByLicense: false,
+          planTrialEndsAt: null,
+          planLicenseExpiresAt: null,
+        },
+      });
+      currentCompanyPlanCode = 'FREE';
+    }
+
+    const [licenseKeys, popRequests] = await Promise.all([
+      ctx.isPlatformAdmin
+        ? prisma.planLicenseKey.findMany({
+            orderBy: { createdAt: 'desc' },
+            take: 60,
+          })
+        : Promise.resolve([]),
+      prisma.planPaymentRequest.findMany({
+        where: ctx.isPlatformAdmin ? {} : { companyId: company.id },
+        orderBy: { createdAt: 'desc' },
+        take: 40,
+      }),
+    ]);
 
     return NextResponse.json({
       company: {
         ...company,
+        planCode: currentCompanyPlanCode,
         shopJoinCode,
       },
-      plan,
-      billingCycle: (company.planBillingCycle || 'MONTHLY') as BillingCycle,
-      trialDaysLeft,
-      trialEndsAt: trialEndsAt?.toISOString() ?? null,
+      isPlatformAdmin: ctx.isPlatformAdmin,
+      plan: effective.plan,
+      billingCycle: effective.billingCycle,
+      isOnTrial: effective.isOnTrial,
+      trialDaysLeft: effective.trialDaysLeft,
+      trialEndsAt: effective.trialEndsAt,
+      activatedByLicense: effective.activatedByLicense,
+      licenseExpiresAt: effective.licenseExpiresAt,
       usage: {
         productsCount,
         usersCount,
@@ -123,6 +163,14 @@ export async function GET() {
       },
       catalog: Object.values(PLAN_CATALOG),
       support: SUPPORT_CONTACT,
+      licenseKeys: licenseKeys.map((k) => ({
+        ...k,
+        formattedCode: format24DigitCode(k.code),
+      })),
+      popRequests: popRequests.map((r) => ({
+        ...r,
+        amountUsd: Number(r.amountUsd),
+      })),
     });
   } catch (err) {
     return handleApiError(err);
@@ -134,6 +182,32 @@ const shopActionSchema = z.discriminatedUnion('action', [
     action: z.literal('CHANGE_PLAN'),
     planCode: z.enum(['FREE', 'BASIC', 'BUSINESS', 'PREMIUM']),
     billingCycle: z.enum(['MONTHLY', 'YEARLY']).default('MONTHLY'),
+    licenseCode: z.string().optional(),
+  }),
+  z.object({
+    action: z.literal('GENERATE_LICENSE_KEY'),
+    planCode: z.enum(['BASIC', 'BUSINESS', 'PREMIUM']),
+    billingCycle: z.enum(['MONTHLY', 'YEARLY']).default('MONTHLY'),
+    issuedForLabel: z.string().max(120).optional().nullable(),
+    popRequestId: z.string().optional().nullable(),
+  }),
+  z.object({
+    action: z.literal('REVOKE_LICENSE_KEY'),
+    licenseKeyId: z.string().min(4),
+  }),
+  z.object({
+    action: z.literal('REDEEM_LICENSE_KEY'),
+    licenseCode: z.string().min(20).max(40),
+    expectedPlanCode: z.enum(['BASIC', 'BUSINESS', 'PREMIUM']).optional(),
+  }),
+  z.object({
+    action: z.literal('SUBMIT_POP_REQUEST'),
+    planCode: z.enum(['BASIC', 'BUSINESS', 'PREMIUM']),
+    billingCycle: z.enum(['MONTHLY', 'YEARLY']).default('MONTHLY'),
+    paymentMethod: z.string().min(2).max(40).default('ECOCASH'),
+    reference: z.string().min(2).max(120),
+    popNotes: z.string().max(1000).optional().nullable(),
+    popAttachmentUrl: z.string().max(250000).optional().nullable(),
   }),
   z.object({
     action: z.literal('UPDATE_SHOP_OPTIONS'),
@@ -410,16 +484,280 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ shop: newShop, joinCode }, { status: 201 });
     }
 
-    // CHANGE_PLAN or UPDATE_SHOP_OPTIONS
+    // Plan Licensing, POP & Settings Actions
+    if (body.action === 'SUBMIT_POP_REQUEST') {
+      const ctx = await getAuthContext();
+      if (!ctx) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+      const targetPlan = PLAN_CATALOG[body.planCode as PlanCode];
+      const amountUsd =
+        body.billingCycle === 'YEARLY' ? targetPlan.yearlyPriceUsd : targetPlan.monthlyPriceUsd;
+
+      const reqRec = await prisma.planPaymentRequest.create({
+        data: {
+          companyId: ctx.company.id,
+          companyName: ctx.company.tradingName || ctx.company.name,
+          requestedByUserId: ctx.user.id,
+          requestedByName: ctx.user.name,
+          requestedByEmail: ctx.user.email,
+          planCode: body.planCode,
+          billingCycle: body.billingCycle,
+          amountUsd,
+          paymentMethod: body.paymentMethod.trim().toUpperCase(),
+          reference: body.reference.trim(),
+          popNotes: body.popNotes?.trim() || null,
+          popAttachmentUrl: body.popAttachmentUrl || null,
+          status: 'PENDING',
+        },
+      });
+
+      await recordAudit({
+        companyId: ctx.company.id,
+        userId: ctx.user.id,
+        username: ctx.user.username,
+        userName: ctx.user.name,
+        sessionId: ctx.sessionId,
+        ipAddress: ctx.ipAddress,
+        module: 'COMPANY_MANAGEMENT',
+        action: 'SUBMIT_PLAN_POP',
+        entityType: 'PlanPaymentRequest',
+        entityId: reqRec.id,
+        reference: `${targetPlan.name} (${body.billingCycle}) — ${body.reference.trim()}`,
+      });
+
+      await createNotification({
+        companyId: ctx.company.id,
+        category: 'SYSTEM_ERROR',
+        severity: 'INFO',
+        title: `POP Submitted for ${targetPlan.name} (${body.billingCycle})`,
+        message: `Ref: ${body.reference.trim()} ($${amountUsd.toFixed(2)} via ${body.paymentMethod}). Contact Admin on ${SUPPORT_CONTACT.helplineDisplay} to receive your 24-digit licence code.`,
+      });
+
+      return NextResponse.json(
+        {
+          ok: true,
+          request: { ...reqRec, amountUsd: Number(reqRec.amountUsd) },
+          support: SUPPORT_CONTACT,
+        },
+        { status: 201 }
+      );
+    }
+
+    if (body.action === 'GENERATE_LICENSE_KEY' || body.action === 'REVOKE_LICENSE_KEY') {
+      const ctx = await getAuthContext();
+      if (!ctx) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+      if (!ctx.isPlatformAdmin) {
+        return NextResponse.json(
+          { error: 'Only the Platform Administrator (Percival Kufamusarira) can generate or revoke 24-digit licence keys.' },
+          { status: 403 }
+        );
+      }
+
+      if (body.action === 'REVOKE_LICENSE_KEY') {
+        const key = await prisma.planLicenseKey.findUnique({ where: { id: body.licenseKeyId } });
+        if (!key) {
+          return NextResponse.json({ error: 'Licence key not found.' }, { status: 404 });
+        }
+        if (key.status !== 'AVAILABLE') {
+          return NextResponse.json(
+            { error: `Cannot revoke key because its status is ${key.status}.` },
+            { status: 400 }
+          );
+        }
+        const revoked = await prisma.planLicenseKey.update({
+          where: { id: key.id },
+          data: { status: 'REVOKED' },
+        });
+        return NextResponse.json({ ok: true, licenseKey: revoked });
+      }
+
+      // GENERATE_LICENSE_KEY (24 numeric digits guaranteed unique)
+      let code = generate24DigitLicenseCode();
+      for (let i = 0; i < 5; i += 1) {
+        const clash = await prisma.planLicenseKey.findUnique({ where: { code } });
+        if (!clash) break;
+        code = generate24DigitLicenseCode();
+      }
+
+      const durationDays = body.billingCycle === 'YEARLY' ? 365 : 30;
+      const createdKey = await prisma.$transaction(async (tx) => {
+        const lic = await tx.planLicenseKey.create({
+          data: {
+            code,
+            planCode: body.planCode,
+            billingCycle: body.billingCycle,
+            durationDays,
+            issuedForLabel: body.issuedForLabel?.trim() || null,
+            issuedByUserId: ctx.user.id,
+            issuedByUsername: ctx.user.username || 'admin',
+            status: 'AVAILABLE',
+          },
+        });
+
+        if (body.popRequestId) {
+          const popReq = await tx.planPaymentRequest.findUnique({
+            where: { id: body.popRequestId },
+          });
+          if (popReq) {
+            await tx.planPaymentRequest.update({
+              where: { id: popReq.id },
+              data: {
+                status: 'APPROVED',
+                generatedLicenseId: lic.id,
+                reviewedByUsername: ctx.user.username || 'admin',
+                reviewedAt: new Date(),
+              },
+            });
+            await tx.notification.create({
+              data: {
+                companyId: popReq.companyId,
+                category: 'SYSTEM_ERROR',
+                severity: 'INFO',
+                title: `24-Digit Licence Ready (${body.planCode} ${body.billingCycle})`,
+                message: `Your POP (${popReq.reference}) was approved. Enter 24-digit code ${format24DigitCode(code)} under Plans to activate.`,
+              },
+            });
+          }
+        }
+        return lic;
+      });
+
+      await recordAudit({
+        companyId: ctx.company.id,
+        userId: ctx.user.id,
+        username: ctx.user.username,
+        userName: ctx.user.name,
+        sessionId: ctx.sessionId,
+        ipAddress: ctx.ipAddress,
+        module: 'COMPANY_MANAGEMENT',
+        action: 'GENERATE_24_DIGIT_LICENSE',
+        entityType: 'PlanLicenseKey',
+        entityId: createdKey.id,
+        reference: `${body.planCode} (${body.billingCycle}) -> ${createdKey.issuedForLabel || 'Open Issue'}`,
+      });
+
+      return NextResponse.json(
+        {
+          ok: true,
+          licenseKey: {
+            ...createdKey,
+            formattedCode: format24DigitCode(createdKey.code),
+          },
+        },
+        { status: 201 }
+      );
+    }
+
     const ctx = await requireModuleAuth('SYSTEM_SETTINGS', 'CONFIGURE');
 
+    if (body.action === 'REDEEM_LICENSE_KEY' || (body.action === 'CHANGE_PLAN' && body.planCode !== 'FREE')) {
+      const rawCode =
+        body.action === 'REDEEM_LICENSE_KEY' ? body.licenseCode : (body.licenseCode ?? '');
+      const normalized = normalize24DigitCode(rawCode);
+      if (!isValid24DigitCode(normalized)) {
+        return NextResponse.json(
+          {
+            error: `A valid 24-digit licence code is required for paid plans. Contact Admin on ${SUPPORT_CONTACT.helplineDisplay} with your Proof of Payment (POP) to receive your code.`,
+          },
+          { status: 403 }
+        );
+      }
+
+      const key = await prisma.planLicenseKey.findUnique({ where: { code: normalized } });
+      if (!key) {
+        return NextResponse.json(
+          { error: 'Invalid 24-digit licence code. Please check the digits or contact Admin (0717761048).' },
+          { status: 404 }
+        );
+      }
+      if (key.status !== 'AVAILABLE') {
+        return NextResponse.json(
+          { error: `This 24-digit licence code is already ${key.status.toLowerCase()}.` },
+          { status: 409 }
+        );
+      }
+
+      const expectedCode =
+        body.action === 'REDEEM_LICENSE_KEY' ? body.expectedPlanCode : body.planCode;
+      if (expectedCode && key.planCode !== expectedCode) {
+        return NextResponse.json(
+          {
+            error: `This 24-digit licence code is issued for the ${key.planCode} plan (${key.billingCycle}), not ${expectedCode}.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const targetPlan = PLAN_CATALOG[key.planCode as PlanCode] ?? PLAN_CATALOG.PREMIUM;
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + key.durationDays * 24 * 60 * 60 * 1000);
+
+      const updated = await prisma.$transaction(async (tx) => {
+        const claimed = await tx.planLicenseKey.updateMany({
+          where: { id: key.id, status: 'AVAILABLE' },
+          data: {
+            status: 'REDEEMED',
+            redeemedCompanyId: ctx.company.id,
+            redeemedCompanyName: ctx.company.tradingName || ctx.company.name,
+            redeemedByUserId: ctx.user.id,
+            redeemedAt: now,
+          },
+        });
+        if (claimed.count === 0) {
+          throw new Error('LICENSE_ALREADY_REDEEMED');
+        }
+        return tx.company.update({
+          where: { id: ctx.company.id },
+          data: {
+            planCode: targetPlan.code,
+            planBillingCycle: key.billingCycle,
+            planActivatedByLicense: true,
+            planTrialEndsAt: null,
+            planLicenseExpiresAt: expiresAt,
+            planLicenseCodeUsed: normalized,
+          },
+        });
+      });
+
+      await recordAudit({
+        companyId: ctx.company.id,
+        userId: ctx.user.id,
+        username: ctx.user.username,
+        userName: ctx.user.name,
+        sessionId: ctx.sessionId,
+        ipAddress: ctx.ipAddress,
+        module: 'COMPANY_MANAGEMENT',
+        action: 'ACTIVATE_24_DIGIT_LICENSE',
+        entityType: 'Company',
+        entityId: ctx.company.id,
+        reference: `${targetPlan.name} (${key.billingCycle})`,
+        details: {
+          planCode: targetPlan.code,
+          billingCycle: key.billingCycle,
+          licenseKeyId: key.id,
+          expiresAt: expiresAt.toISOString(),
+        },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        plan: targetPlan,
+        billingCycle: updated.planBillingCycle,
+        activatedByLicense: true,
+        licenseExpiresAt: expiresAt.toISOString(),
+      });
+    }
+
     if (body.action === 'CHANGE_PLAN') {
-      const targetPlan = PLAN_CATALOG[body.planCode as PlanCode];
+      // Only FREE reaches here without a 24-digit license code
+      const targetPlan = PLAN_CATALOG.FREE;
       const updated = await prisma.company.update({
         where: { id: ctx.company.id },
         data: {
           planCode: targetPlan.code,
           planBillingCycle: body.billingCycle,
+          planActivatedByLicense: false,
+          planTrialEndsAt: null,
+          planLicenseExpiresAt: null,
         },
       });
 
@@ -435,12 +773,6 @@ export async function POST(req: NextRequest) {
         entityType: 'Company',
         entityId: ctx.company.id,
         reference: `${targetPlan.name} (${body.billingCycle})`,
-        details: {
-          planCode: targetPlan.code,
-          billingCycle: body.billingCycle,
-          priceUsd:
-            body.billingCycle === 'YEARLY' ? targetPlan.yearlyPriceUsd : targetPlan.monthlyPriceUsd,
-        },
       });
 
       return NextResponse.json({

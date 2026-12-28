@@ -27,6 +27,8 @@ import {
   Link2,
   Database,
   X,
+  ChevronDown,
+  Store,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
@@ -170,9 +172,12 @@ export default function WorkspacePage() {
   const [fromDate, setFromDate] = useState<string>('');
   const [toDate, setToDate] = useState<string>('');
 
-  // Query-only privacy controls
+  // Query-only & decluttered dropdown UI controls
   const [maskAmounts, setMaskAmounts] = useState(false);
   const [showDetailedPanel, setShowDetailedPanel] = useState(false);
+  const [showSystemStatus, setShowSystemStatus] = useState(false);
+  const [showMoreModules, setShowMoreModules] = useState(false);
+  const [showQueryCard, setShowQueryCard] = useState(false);
   const [showSalesProfit, setShowSalesProfit] = useState(true);
   const [showBalances, setShowBalances] = useState(true);
   const [showStockAlerts, setShowStockAlerts] = useState(true);
@@ -336,13 +341,16 @@ export default function WorkspacePage() {
   );
   const masked = (formatted: string) => (maskAmounts ? '••••••' : formatted);
 
+  const blueTileCls = 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400';
+
   const quickActions = [
     {
       label: '263 POS',
       desc: 'Everyday Till — Quotes, Sales & Returns',
       href: '/pos',
       icon: ShoppingCart,
-      badgeCls: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400',
+      badgeCls: blueTileCls,
+      primary: true,
       show: Boolean(perms?.canAccessPos) && canViewMod('POS', Boolean(perms?.canAccessPos)),
     },
     {
@@ -350,15 +358,35 @@ export default function WorkspacePage() {
       desc: 'Quotes, Tax Invoices & Credit Notes',
       href: '/sales',
       icon: FileText,
-      badgeCls: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400',
+      badgeCls: blueTileCls,
+      primary: true,
       show: canViewMod('TAX_INVOICES') || canViewMod('QUOTATIONS'),
+    },
+    {
+      label: 'Inventory',
+      desc: 'Stock levels, FIFO/WAC & transfers',
+      href: '/inventory',
+      icon: Package,
+      badgeCls: blueTileCls,
+      primary: true,
+      show: canViewMod('INVENTORY'),
+    },
+    {
+      label: 'Shop Hub & Plans',
+      desc: 'Settings, Printers, Plans & Help',
+      href: '/shop',
+      icon: Store,
+      badgeCls: blueTileCls,
+      primary: true,
+      show: true,
     },
     {
       label: 'Customer Receipts',
       desc: 'Record & allocate payments',
       href: '/sales/receipts',
       icon: Receipt,
-      badgeCls: 'bg-teal-50 text-teal-600 dark:bg-teal-950/60 dark:text-teal-400',
+      badgeCls: blueTileCls,
+      primary: false,
       show: canViewMod('RECEIPTS'),
     },
     {
@@ -366,23 +394,17 @@ export default function WorkspacePage() {
       desc: 'Debtors, statements & credit limits',
       href: '/customers',
       icon: Building2,
-      badgeCls: 'bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400',
+      badgeCls: blueTileCls,
+      primary: false,
       show: canViewMod('CUSTOMER_ACCOUNTS'),
-    },
-    {
-      label: 'Inventory',
-      desc: 'Stock levels, FIFO/WAC & transfers',
-      href: '/inventory',
-      icon: Package,
-      badgeCls: 'bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400',
-      show: canViewMod('INVENTORY'),
     },
     {
       label: 'Purchasing & Bills',
       desc: 'POs, GRNs & Suppliers',
       href: '/purchasing',
       icon: Truck,
-      badgeCls: 'bg-violet-50 text-violet-600 dark:bg-violet-950/60 dark:text-violet-400',
+      badgeCls: blueTileCls,
+      primary: false,
       show: canViewMod('PURCHASES'),
     },
     {
@@ -390,7 +412,8 @@ export default function WorkspacePage() {
       desc: 'Accounts, Journals & Banking',
       href: '/accounting',
       icon: BookOpen,
-      badgeCls: 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400',
+      badgeCls: blueTileCls,
+      primary: false,
       show: canViewMod('GENERAL_LEDGER') || canViewMod('JOURNALS'),
     },
     {
@@ -398,7 +421,8 @@ export default function WorkspacePage() {
       desc: 'PAYE, NSSA & Monthly Runs',
       href: '/payroll',
       icon: UserCheck,
-      badgeCls: 'bg-fuchsia-50 text-fuchsia-600 dark:bg-fuchsia-950/60 dark:text-fuchsia-400',
+      badgeCls: blueTileCls,
+      primary: false,
       show: Boolean(perms?.canAccessPayroll) || canViewMod('PAYROLL', false),
     },
     {
@@ -406,7 +430,8 @@ export default function WorkspacePage() {
       desc: 'Sales analysis & daily cash-up',
       href: '/reports/sales',
       icon: BarChart3,
-      badgeCls: 'bg-purple-50 text-purple-600 dark:bg-purple-950/60 dark:text-purple-400',
+      badgeCls: blueTileCls,
+      primary: false,
       show: Boolean(perms?.canViewFinancialReports) || canViewMod('SALES_ANALYSIS', false),
     },
     {
@@ -414,10 +439,14 @@ export default function WorkspacePage() {
       desc: 'Trial Balance, P&L & Balance Sheet',
       href: '/reports/financials',
       icon: FileSpreadsheet,
-      badgeCls: 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300',
+      badgeCls: blueTileCls,
+      primary: false,
       show: Boolean(perms?.canViewFinancialReports) || canViewMod('FINANCIAL_REPORTS', false),
     },
   ].filter((a) => a.show);
+
+  const primaryActions = quickActions.filter((a) => a.primary);
+  const secondaryActions = quickActions.filter((a) => !a.primary);
 
   const summary = data?.salesSummary;
   const pulse = data?.operationsPulse;
@@ -455,57 +484,22 @@ export default function WorkspacePage() {
         </div>
       }
     >
-      {/* Compact Executive Command Bar + Global Quick Search */}
-      <div className="mb-3 rounded-xl bg-gradient-to-r from-[#0f172a] via-[#13203d] to-[#172554] text-white px-4 py-2.5 shadow-sm border border-slate-800/80">
+      {/* Clean Blue Header Strip + Global Quick Search */}
+      <div className="mb-3 rounded-xl bg-gradient-to-r from-[#0f172a] via-[#172554] to-[#1e40af] text-white px-4 py-2.5 shadow-sm border border-blue-900/50">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold text-blue-100">
               <Building2 className="h-3 w-3 text-sky-300" />
               {session?.company.tradingName || session?.company.name}
             </span>
-            {pulse?.currentFiscalPeriod && (
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
-                  pulse.currentFiscalPeriod.status === 'OPEN'
-                    ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200'
-                    : 'bg-amber-500/15 border-amber-400/30 text-amber-200'
-                }`}
-              >
-                <Calendar className="h-3 w-3" />
-                {pulse.currentFiscalPeriod.name}
-              </span>
-            )}
-            {dbHealthy && (
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono-num border ${
-                  dbHealthy.ok
-                    ? 'bg-sky-500/15 border-sky-400/30 text-sky-200'
-                    : 'bg-rose-500/20 border-rose-400/40 text-rose-200'
-                }`}
-              >
-                <Database className="h-3 w-3" />
-                {dbHealthy.ok ? `DB Online (${dbHealthy.latencyMs ?? 0}ms)` : 'DB Check'}
-              </span>
-            )}
-            {pulse && (
-              <Link
-                href="/integrations"
-                className={`hidden xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border transition-colors ${
-                  syncIssueCount === 0
-                    ? 'bg-white/10 border-white/15 text-emerald-200 hover:bg-white/15'
-                    : 'bg-rose-500/20 border-rose-400/40 text-rose-200 hover:bg-rose-500/30'
-                }`}
-              >
-                <Link2 className="h-3 w-3" />
-                {syncIssueCount === 0 ? 'POS Sync OK' : `POS Sync: ${pulse.failedSyncCount} Issue`}
-              </Link>
-            )}
-            {pulse?.latestBackupAt && (
-              <span className="hidden xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/10 text-[11px] text-slate-300">
-                <ShieldCheck className="h-3 w-3 text-emerald-300" />
-                Backup {new Date(pulse.latestBackupAt).toLocaleDateString()}
-              </span>
-            )}
+            <button
+              type="button"
+              onClick={() => setShowSystemStatus((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-semibold text-blue-100"
+            >
+              <span>System Status</span>
+              <ChevronDown className={`h-3 w-3 transition-transform ${showSystemStatus ? 'rotate-180' : ''}`} />
+            </button>
           </div>
 
           {/* Global Command Search */}
@@ -590,6 +584,39 @@ export default function WorkspacePage() {
             )}
           </div>
         </div>
+
+        {/* Hidden System Health Details (Revealed via System Status Dropdown) */}
+        {showSystemStatus && (
+          <div className="mt-2.5 pt-2.5 border-t border-white/15 flex flex-wrap items-center gap-2 text-[11px]">
+            {pulse?.currentFiscalPeriod && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 text-blue-100">
+                <Calendar className="h-3 w-3 text-sky-300" />
+                {pulse.currentFiscalPeriod.name} ({pulse.currentFiscalPeriod.status})
+              </span>
+            )}
+            {dbHealthy && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 font-mono-num text-blue-100">
+                <Database className="h-3 w-3 text-sky-300" />
+                {dbHealthy.ok ? `DB Online (${dbHealthy.latencyMs ?? 0}ms)` : 'Offline / Local DB'}
+              </span>
+            )}
+            {pulse && (
+              <Link
+                href="/integrations"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/20 text-blue-100"
+              >
+                <Link2 className="h-3 w-3 text-sky-300" />
+                {syncIssueCount === 0 ? 'POS Sync OK' : `POS Sync: ${pulse.failedSyncCount} Issue`}
+              </Link>
+            )}
+            {pulse?.latestBackupAt && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 text-blue-100">
+                <ShieldCheck className="h-3 w-3 text-sky-300" />
+                Backup {new Date(pulse.latestBackupAt).toLocaleDateString()}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Period & Branch Filter Bar */}
@@ -664,106 +691,80 @@ export default function WorkspacePage() {
         </div>
       </div>
 
-      {/* Narrow Compact 4-Column Sales & No. of Sales Summary Cards */}
+      {/* Clean Blue 4-Column Sales Summary Cards */}
       <div className="max-w-[780px] grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">
-        {/* Card 1: Total Sales (Period) */}
-        <div className="bg-gradient-to-br from-[#0f172a] via-[#172554] to-[#1e3a8a] text-white rounded-lg px-3 py-2 shadow-sm border border-blue-900/40 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[10px] text-blue-200 font-medium gap-1">
+        <div className="bg-gradient-to-br from-[#0f172a] via-[#172554] to-[#1d4ed8] text-white rounded-xl px-3 py-2.5 shadow-sm border border-blue-900/40 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-[10px] text-blue-200 font-semibold gap-1">
             <span className="truncate">Total Sales</span>
             {summary?.growthPct !== null && summary?.growthPct !== undefined && (
-              <span
-                className={`inline-flex items-center gap-0.5 px-1 py-0.2 rounded text-[9px] font-bold shrink-0 ${
-                  summary.growthPct >= 0
-                    ? 'bg-emerald-500/20 text-emerald-300'
-                    : 'bg-rose-500/20 text-rose-300'
-                }`}
-              >
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white/15 text-blue-100 text-[9px] font-bold shrink-0">
                 {summary.growthPct >= 0 ? <TrendingUp className="h-2.5 w-2.5" /> : <TrendingDown className="h-2.5 w-2.5" />}
                 {summary.growthPct >= 0 ? '+' : ''}
                 {summary.growthPct}%
               </span>
             )}
           </div>
-          <div className="text-base sm:text-lg font-bold font-mono-num mt-0.5 tracking-tight">
+          <div className="text-base sm:text-lg font-bold font-mono-num mt-1 tracking-tight">
             {summary ? masked(formatMoney(summary.periodNetSalesIncl, baseCurr)) : '—'}
           </div>
-          <div className="mt-1.5 space-y-1">
-            <div className="flex justify-between text-[9px] text-blue-200/90 font-mono-num">
-              <span>POS {posSharePct}%</span>
-              <span>Acc {invSharePct}%</span>
-            </div>
-            <div className="h-1 w-full rounded-full bg-white/15 overflow-hidden flex">
-              <div className="bg-emerald-400 h-full transition-all duration-300" style={{ width: `${posSharePct}%` }} />
-              <div className="bg-sky-300 h-full transition-all duration-300" style={{ width: `${invSharePct}%` }} />
-            </div>
+          <div className="text-[10px] text-blue-200/80 mt-1 font-mono-num">
+            POS {posSharePct}% · Acc {invSharePct}%
           </div>
         </div>
 
-        {/* Card 2: No. of Sales */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 shadow-xs flex flex-col justify-between relative overflow-hidden">
-          <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-emerald-500 to-teal-400" />
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2.5 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between gap-1">
             <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
               No. of Sales
             </span>
-            <Hash className="h-3 w-3 text-emerald-600 shrink-0" />
+            <Hash className="h-3 w-3 text-blue-600 shrink-0" />
           </div>
-          <div className="mt-0.5 flex items-baseline gap-1.5">
+          <div className="mt-1 flex items-baseline gap-1.5">
             <span className="text-base sm:text-lg font-bold font-mono-num text-slate-900 dark:text-white">
               {summary ? (maskAmounts ? '••' : summary.salesCount.toLocaleString()) : '—'}
             </span>
             <span className="text-[10px] text-slate-500">sales</span>
           </div>
-          <div className="mt-1.5 pt-1 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-1 text-[9px] font-mono-num">
-            <span className="px-1 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-semibold">
-              {summary?.posCount ?? 0} POS
-            </span>
-            <span className="px-1 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-semibold">
-              {summary?.invoiceCount ?? 0} Inv
-            </span>
+          <div className="text-[10px] text-slate-500 mt-1 font-mono-num">
+            {summary?.posCount ?? 0} POS · {summary?.invoiceCount ?? 0} Inv
           </div>
         </div>
 
-        {/* Card 3: Today's Live Sales & Count */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 shadow-xs flex flex-col justify-between relative overflow-hidden">
-          <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-blue-600 to-sky-400" />
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2.5 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between gap-1">
-            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+            <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
               Today
             </span>
-            <span className="px-1 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-[9px] font-bold font-mono-num shrink-0">
+            <span className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-[9px] font-bold font-mono-num shrink-0">
               {summary ? `${summary.todaySalesCount}x` : '0x'}
             </span>
           </div>
-          <div className="text-base sm:text-lg font-bold font-mono-num text-slate-900 dark:text-white mt-0.5">
+          <div className="text-base sm:text-lg font-bold font-mono-num text-slate-900 dark:text-white mt-1">
             {summary ? masked(formatMoney(summary.todaySalesTotal, baseCurr)) : '—'}
           </div>
-          <div className="mt-1.5 pt-1 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[9px]">
+          <div className="mt-1 flex items-center justify-between text-[10px]">
             <span className="text-slate-500 truncate">{pulse ? `${pulse.openShiftsCount} shift` : 'Live'}</span>
-            <Link href="/pos" className="inline-flex items-center gap-0.5 font-bold text-emerald-600 hover:underline shrink-0">
+            <Link href="/pos" className="inline-flex items-center gap-0.5 font-bold text-blue-600 hover:underline shrink-0">
               POS <ArrowUpRight className="h-2.5 w-2.5" />
             </Link>
           </div>
         </div>
 
-        {/* Card 4: Avg Sale Value & Open Quotes */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 shadow-xs flex flex-col justify-between relative overflow-hidden">
-          <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-indigo-600 to-violet-500" />
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2.5 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between gap-1">
             <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
               Avg Sale
             </span>
             {data?.canViewFinancials && (
-              <span className="text-[9px] font-bold font-mono-num text-slate-500 shrink-0">
+              <span className="text-[9px] font-bold font-mono-num text-blue-600 shrink-0">
                 GP {data.kpis.grossMarginPct}%
               </span>
             )}
           </div>
-          <div className="text-base sm:text-lg font-bold font-mono-num text-slate-900 dark:text-white mt-0.5">
+          <div className="text-base sm:text-lg font-bold font-mono-num text-slate-900 dark:text-white mt-1">
             {summary ? masked(formatMoney(summary.avgSaleBase, baseCurr)) : '—'}
           </div>
-          <div className="mt-1.5 pt-1 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[9px]">
+          <div className="mt-1 flex items-center justify-between text-[10px]">
             <span className="text-slate-500 font-mono-num truncate">
               {summary?.openQuotesCount ?? 0} quotes
             </span>
@@ -774,60 +775,95 @@ export default function WorkspacePage() {
         </div>
       </div>
 
-      {/* Clean Two-Column Workspace: Easy Navigation + Query-Only Financial Vault */}
+      {/* Clean Workspace: 4 Core Blue Modules + More Modules Dropdown + Collapsible Query Panel */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div
           className={`${
             canViewFin ? 'lg:col-span-7' : 'lg:col-span-12'
           } bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs overflow-hidden`}
         >
-          <div className="bg-[#0f172a] text-white px-4 py-2 text-xs font-bold tracking-wide flex items-center justify-between">
-            <span>Quick Navigation (Assigned Modules)</span>
-            {session?.user.salesCode && (
-              <span className="text-[10px] font-mono-num text-emerald-300">
-                Operator: {session.user.salesCode}
-              </span>
+          <div className="bg-[#0f172a] text-white px-4 py-2.5 text-xs font-bold tracking-wide flex items-center justify-between">
+            <span>Quick Workspace</span>
+            {secondaryActions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowMoreModules((v) => !v)}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-[11px] font-semibold"
+              >
+                <span>{showMoreModules ? 'Hide Extra Modules' : `More Modules (${secondaryActions.length})`}</span>
+                <ChevronDown className={`h-3 w-3 transition-transform ${showMoreModules ? 'rotate-180' : ''}`} />
+              </button>
             )}
           </div>
-          <div className="p-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            {quickActions.map((act) => {
+          <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {primaryActions.map((act) => {
               const Icon = act.icon;
               return (
                 <Link
                   key={act.href}
                   href={act.href}
-                  className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-blue-600 hover:bg-blue-50/40 dark:hover:bg-slate-800/50 transition-colors flex items-start gap-2.5"
+                  className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-blue-600 hover:bg-blue-50/40 dark:hover:bg-slate-800/50 transition-colors flex items-start gap-2.5"
                 >
-                  <div className={`h-7 w-7 rounded-md flex items-center justify-center shrink-0 mt-0.5 ${act.badgeCls}`}>
-                    <Icon className="h-3.5 w-3.5" />
+                  <div className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${act.badgeCls}`}>
+                    <Icon className="h-4 w-4" />
                   </div>
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{act.label}</div>
-                    <div className="text-[11px] text-slate-500 leading-tight mt-0.5 line-clamp-2">{act.desc}</div>
+                    <div className="text-[11px] text-slate-500 leading-tight mt-0.5 truncate">{act.desc}</div>
                   </div>
                 </Link>
               );
             })}
           </div>
+
+          {showMoreModules && secondaryActions.length > 0 && (
+            <div className="px-3 pb-3 pt-2 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {secondaryActions.map((act) => {
+                const Icon = act.icon;
+                return (
+                  <Link
+                    key={act.href}
+                    href={act.href}
+                    className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-blue-600 hover:bg-blue-50/40 dark:hover:bg-slate-800/50 transition-colors flex items-center gap-2"
+                  >
+                    <div className={`h-7 w-7 rounded-md flex items-center justify-center shrink-0 ${act.badgeCls}`}>
+                      <Icon className="h-3.5 w-3.5" />
+                    </div>
+                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                      {act.label}
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Query Detailed Accounting Figures (Only visible to users with Financial Report access) */}
+        {/* Collapsible Query Financial & Balance Sheet Figures Dropdown */}
         {canViewFin && (
           <form
             onSubmit={runDetailedQuery}
-            className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden text-xs"
+            className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs overflow-hidden text-xs"
           >
-          <div className="bg-[#0f172a] text-white px-4 py-2.5 flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setShowQueryCard((v) => !v)}
+            className="w-full bg-[#0f172a] text-white px-4 py-2.5 flex items-center justify-between text-left"
+          >
             <span className="font-bold tracking-wide flex items-center gap-1.5">
-              <SlidersHorizontal className="h-3.5 w-3.5 text-blue-400" />
-              Query Financial &amp; Balance Sheet Figures
+              <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+              Query Financial Figures
             </span>
-            <span className="text-[10px] text-slate-300 font-mono-num">{baseCurr}</span>
-          </div>
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-blue-200 font-semibold">
+              {showQueryCard ? 'Collapse' : 'Expand'}
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showQueryCard ? 'rotate-180' : ''}`} />
+            </span>
+          </button>
 
+          {showQueryCard && (
           <div className="p-4 space-y-2.5">
             <div className="text-[11px] font-semibold text-slate-500">
-              Detailed profit, bank balances &amp; control accounts remain hidden until queried:
+              Select figures to reveal ({baseCurr}):
             </div>
             <label className="flex items-center gap-2 cursor-pointer">
               <input
@@ -875,13 +911,14 @@ export default function WorkspacePage() {
               <button
                 type="submit"
                 disabled={querying}
-                className="inline-flex items-center gap-1.5 px-5 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold disabled:opacity-60 shadow-xs"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-60 shadow-xs"
               >
                 <Search className="h-3.5 w-3.5" />
-                {querying ? 'Querying...' : 'OK — Query Detailed Financials'}
+                {querying ? 'Querying...' : 'OK — Query Figures'}
               </button>
             </div>
           </div>
+          )}
           </form>
         )}
       </div>

@@ -7,6 +7,7 @@ import { validateStrongPassword } from '@/lib/security';
 import { getDefaultPermissionsForRole } from '@/lib/permissions';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
+import { FIRST_TIME_TRIAL_DAYS } from '@/lib/plans';
 
 const registerSchema = z.object({
   companyName: z.string().min(2).max(120),
@@ -86,6 +87,10 @@ export async function POST(req: NextRequest) {
           baseCurrencyCode: baseCurr,
           vatEnabled: true,
           defaultTaxRate: 15.0,
+          planCode: 'PREMIUM',
+          planBillingCycle: 'MONTHLY',
+          planTrialEndsAt: new Date(Date.now() + FIRST_TIME_TRIAL_DAYS * 24 * 60 * 60 * 1000),
+          planActivatedByLicense: false,
           invoiceTemplateJson: {
             accentColor: '#EC008C',
             secondaryColor: '#D8E4F0',

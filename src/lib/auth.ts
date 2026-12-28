@@ -70,6 +70,8 @@ export interface AuthContext {
     planCode: string;
     planBillingCycle: string;
     planTrialEndsAt: string | null;
+    planActivatedByLicense: boolean;
+    planLicenseExpiresAt: string | null;
     defaultReorderLevel: number;
     shopJoinCode: string | null;
     invoiceTemplateJson: unknown;
@@ -87,6 +89,22 @@ export interface AuthContext {
   branchAccessMode: string;
   allowedBranchIds: string[];
   maxDiscountPct: number;
+  isPlatformAdmin: boolean;
+}
+
+export function checkIsPlatformAdmin(params: {
+  username?: string | null;
+  email?: string | null;
+  role?: string | null;
+}): boolean {
+  const u = (params.username || '').toLowerCase().trim();
+  const e = (params.email || '').toLowerCase().trim();
+  return (
+    u === 'admin' ||
+    e === 'admin@263smartbooks.co.zw' ||
+    e === 'percivalkufamusarira1@gmail.com' ||
+    params.role === 'SYSTEM_ADMIN'
+  );
 }
 
 export async function hashPassword(password: string): Promise<string> {
@@ -333,6 +351,8 @@ export async function getAuthContext(): Promise<AuthContext | null> {
       planCode: membership.company.planCode ?? 'PREMIUM',
       planBillingCycle: membership.company.planBillingCycle ?? 'MONTHLY',
       planTrialEndsAt: membership.company.planTrialEndsAt?.toISOString() ?? null,
+      planActivatedByLicense: membership.company.planActivatedByLicense ?? false,
+      planLicenseExpiresAt: membership.company.planLicenseExpiresAt?.toISOString() ?? null,
       defaultReorderLevel: membership.company.defaultReorderLevel ?? 5,
       shopJoinCode: membership.company.shopJoinCode ?? null,
       invoiceTemplateJson: membership.company.invoiceTemplateJson,
@@ -349,6 +369,11 @@ export async function getAuthContext(): Promise<AuthContext | null> {
     branchAccessMode: membership.branchAccessMode ?? 'ALL',
     allowedBranchIds,
     maxDiscountPct: Number(membership.maxDiscountPct ?? 100),
+    isPlatformAdmin: checkIsPlatformAdmin({
+      username: membership.user.username,
+      email: membership.user.email,
+      role: membership.role,
+    }),
   };
 }
 

@@ -13,7 +13,7 @@ import {
 import { validateStrongPassword } from '@/lib/security';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
-import { getPlanDefinition } from '@/lib/plans';
+import { resolveEffectivePlanState } from '@/lib/plans';
 
 export async function GET() {
   try {
@@ -101,12 +101,13 @@ export async function POST(req: NextRequest) {
     const ctx = await requireModuleAuth('USER_MANAGEMENT', 'CREATE');
     const body = createUserSchema.parse(await req.json());
 
-    const plan = getPlanDefinition(ctx.company.planCode);
+    const effectiveState = resolveEffectivePlanState(ctx.company);
+    const plan = effectiveState.plan;
     const currentTeamCount = await prisma.companyUser.count({ where: { companyId: ctx.company.id } });
     if (plan.limits.people !== null && currentTeamCount >= plan.limits.people) {
       return NextResponse.json(
         {
-          error: `Your ${plan.name} plan allows up to ${plan.limits.people} team member(s). Upgrade to Business ($4.50/mo) for 3 people or Premium ($9.50/mo) for unlimited team members.`,
+          error: `Your ${plan.name} plan allows up to ${plan.limits.people} team member(s). Upgrade with a 24-digit licence code to Business ($4.50/mo) or Premium ($9.50/mo).`,
         },
         { status: 403 }
       );

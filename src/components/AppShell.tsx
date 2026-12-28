@@ -43,6 +43,7 @@ import {
   Store,
   Crown,
   Scale,
+  LayoutGrid,
 } from 'lucide-react';
 import { useApp } from './AppContext';
 import { BrandLoadingScreen, BrandLogo } from './BrandLogo';
@@ -95,6 +96,7 @@ export function AppShell({
   }, [loading, session, router]);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [moreModulesOpen, setMoreModulesOpen] = useState(false);
   const [showAlerts, setShowAlerts] = useState(false);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
   const [alerts, setAlerts] = useState<
@@ -329,29 +331,38 @@ export function AppShell({
     },
   ];
 
+  const blueTone =
+    'text-blue-700 bg-blue-50 border-blue-200 hover:bg-blue-100 dark:bg-blue-950/50 dark:border-blue-800 dark:text-blue-300';
+  const blueActive = 'bg-blue-600 text-white border-blue-600';
+
   const toolbarIcons = [
-    { label: 'Home', href: '/', icon: Home, show: true, tone: 'text-blue-600 bg-blue-50 border-blue-200 hover:bg-blue-100 dark:bg-blue-950/50 dark:border-blue-800 dark:text-blue-400', activeTone: 'bg-blue-600 text-white border-blue-600' },
-    { label: '263 POS', href: '/pos', icon: ShoppingCart, show: perms.canAccessPos && canViewMod('POS', perms.canAccessPos), tone: 'text-emerald-600 bg-emerald-50 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-400', activeTone: 'bg-emerald-600 text-white border-emerald-600' },
-    { label: '263 Accounts', href: '/sales', icon: FilePlus2, show: canViewMod('TAX_INVOICES') || canViewMod('QUOTATIONS'), tone: 'text-indigo-600 bg-indigo-50 border-indigo-200 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:border-indigo-800 dark:text-indigo-400', activeTone: 'bg-indigo-600 text-white border-indigo-600' },
-    { label: 'Receipts', href: '/sales/receipts', icon: Receipt, show: canViewMod('RECEIPTS'), tone: 'text-teal-600 bg-teal-50 border-teal-200 hover:bg-teal-100 dark:bg-teal-950/50 dark:border-teal-800 dark:text-teal-400', activeTone: 'bg-teal-600 text-white border-teal-600' },
-    { label: 'Customers', href: '/customers', icon: Users, show: canViewMod('CUSTOMER_ACCOUNTS'), tone: 'text-sky-600 bg-sky-50 border-sky-200 hover:bg-sky-100 dark:bg-sky-950/50 dark:border-sky-800 dark:text-sky-400', activeTone: 'bg-sky-600 text-white border-sky-600' },
-    { label: 'Inventory', href: '/inventory', icon: Package, show: canViewMod('INVENTORY'), tone: 'text-amber-600 bg-amber-50 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-400', activeTone: 'bg-amber-600 text-white border-amber-600' },
-    { label: 'Stock Ops', href: '/inventory/operations', icon: ArrowLeftRight, show: canViewMod('STOCK_ADJUSTMENTS') || canViewMod('STOCK_TRANSFERS'), tone: 'text-orange-600 bg-orange-50 border-orange-200 hover:bg-orange-100 dark:bg-orange-950/50 dark:border-orange-800 dark:text-orange-400', activeTone: 'bg-orange-600 text-white border-orange-600' },
-    { label: 'Purchasing', href: '/purchasing', icon: ClipboardList, show: canViewMod('PURCHASES'), tone: 'text-violet-600 bg-violet-50 border-violet-200 hover:bg-violet-100 dark:bg-violet-950/50 dark:border-violet-800 dark:text-violet-400', activeTone: 'bg-violet-600 text-white border-violet-600' },
-    { label: 'Suppliers', href: '/suppliers', icon: Truck, show: canViewMod('SUPPLIER_ACCOUNTS'), tone: 'text-cyan-600 bg-cyan-50 border-cyan-200 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:border-cyan-800 dark:text-cyan-400', activeTone: 'bg-cyan-600 text-white border-cyan-600' },
-    { label: 'Expenses', href: '/expenses', icon: Wallet, show: canViewMod('JOURNALS'), tone: 'text-rose-600 bg-rose-50 border-rose-200 hover:bg-rose-100 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-400', activeTone: 'bg-rose-600 text-white border-rose-600' },
-    { label: 'Journals', href: '/accounting', icon: BookOpen, show: canViewMod('JOURNALS') || canViewMod('GENERAL_LEDGER'), tone: 'text-blue-700 bg-blue-50 border-blue-200 hover:bg-blue-100 dark:bg-blue-950/50 dark:border-blue-800 dark:text-blue-400', activeTone: 'bg-blue-700 text-white border-blue-700' },
-    { label: 'Banking', href: '/accounting/banking', icon: Landmark, show: canViewMod('BANKING'), tone: 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-400', activeTone: 'bg-emerald-700 text-white border-emerald-700' },
-    { label: 'Payroll', href: '/payroll', icon: UserCheck, show: perms.canAccessPayroll || canViewMod('PAYROLL', false), tone: 'text-fuchsia-600 bg-fuchsia-50 border-fuchsia-200 hover:bg-fuchsia-100 dark:bg-fuchsia-950/50 dark:border-fuchsia-800 dark:text-fuchsia-400', activeTone: 'bg-fuchsia-600 text-white border-fuchsia-600' },
-    { label: 'Sales Query', href: '/reports/sales', icon: BarChart3, show: perms.canViewFinancialReports || canViewMod('SALES_ANALYSIS', false), tone: 'text-purple-600 bg-purple-50 border-purple-200 hover:bg-purple-100 dark:bg-purple-950/50 dark:border-purple-800 dark:text-purple-400', activeTone: 'bg-purple-600 text-white border-purple-600' },
-    { label: 'Financials', href: '/reports/financials', icon: FileSpreadsheet, show: perms.canViewFinancialReports || canViewMod('FINANCIAL_REPORTS', false), tone: 'text-indigo-700 bg-indigo-50 border-indigo-200 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:border-indigo-800 dark:text-indigo-400', activeTone: 'bg-indigo-700 text-white border-indigo-700' },
-    { label: 'Security', href: '/security', icon: ShieldAlert, show: canViewMod('USER_MANAGEMENT', perms.canManageUsers) || perms.canApproveTransactions, tone: 'text-red-600 bg-red-50 border-red-200 hover:bg-red-100 dark:bg-red-950/50 dark:border-red-800 dark:text-red-400', activeTone: 'bg-red-600 text-white border-red-600' },
-    { label: 'Offline Sync & FY', href: '/sync', icon: RefreshCw, show: true, tone: 'text-sky-700 bg-sky-50 border-sky-200 hover:bg-sky-100 dark:bg-sky-950/50 dark:border-sky-800 dark:text-sky-300', activeTone: 'bg-sky-600 text-white border-sky-600' },
-    { label: 'Backup & USB', href: '/backup-restore', icon: HardDriveDownload, show: canViewMod('COMPANY_MANAGEMENT', perms.canManageSettings), tone: 'text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-300', activeTone: 'bg-amber-600 text-white border-amber-600' },
-    { label: 'Shop Hub', href: '/shop', icon: Store, show: true, tone: 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-300', activeTone: 'bg-emerald-600 text-white border-emerald-600' },
-    { label: 'Plan', href: '/plan', icon: Crown, show: true, tone: 'text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-300', activeTone: 'bg-amber-600 text-white border-amber-600' },
-    { label: 'Settings', href: '/settings', icon: Settings, show: canViewMod('SYSTEM_SETTINGS', perms.canManageSettings), tone: 'text-slate-700 bg-slate-100 border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300', activeTone: 'bg-slate-800 text-white border-slate-800' },
+    { label: 'Home', href: '/', icon: Home, show: true, primary: true, tone: blueTone, activeTone: blueActive },
+    { label: '263 POS', href: '/pos', icon: ShoppingCart, show: perms.canAccessPos && canViewMod('POS', perms.canAccessPos), primary: true, tone: blueTone, activeTone: blueActive },
+    { label: '263 Accounts', href: '/sales', icon: FilePlus2, show: canViewMod('TAX_INVOICES') || canViewMod('QUOTATIONS'), primary: true, tone: blueTone, activeTone: blueActive },
+    { label: 'Inventory', href: '/inventory', icon: Package, show: canViewMod('INVENTORY'), primary: true, tone: blueTone, activeTone: blueActive },
+    { label: 'Shop Hub', href: '/shop', icon: Store, show: true, primary: true, tone: blueTone, activeTone: blueActive },
+    { label: 'Plans', href: '/plan', icon: Crown, show: true, primary: true, tone: 'text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-300', activeTone: 'bg-amber-500 text-slate-950 border-amber-500' },
+    // Secondary modules placed cleanly inside "More Modules" dropdown
+    { label: 'Receipts', href: '/sales/receipts', icon: Receipt, show: canViewMod('RECEIPTS'), primary: false, tone: blueTone, activeTone: blueActive },
+    { label: 'Customers', href: '/customers', icon: Users, show: canViewMod('CUSTOMER_ACCOUNTS'), primary: false, tone: blueTone, activeTone: blueActive },
+    { label: 'Stock Ops', href: '/inventory/operations', icon: ArrowLeftRight, show: canViewMod('STOCK_ADJUSTMENTS') || canViewMod('STOCK_TRANSFERS'), primary: false, tone: blueTone, activeTone: blueActive },
+    { label: 'Purchasing', href: '/purchasing', icon: ClipboardList, show: canViewMod('PURCHASES'), primary: false, tone: blueTone, activeTone: blueActive },
+    { label: 'Suppliers', href: '/suppliers', icon: Truck, show: canViewMod('SUPPLIER_ACCOUNTS'), primary: false, tone: blueTone, activeTone: blueActive },
+    { label: 'Expenses', href: '/expenses', icon: Wallet, show: canViewMod('JOURNALS'), primary: false, tone: blueTone, activeTone: blueActive },
+    { label: 'Journals', href: '/accounting', icon: BookOpen, show: canViewMod('JOURNALS') || canViewMod('GENERAL_LEDGER'), primary: false, tone: blueTone, activeTone: blueActive },
+    { label: 'Banking', href: '/accounting/banking', icon: Landmark, show: canViewMod('BANKING'), primary: false, tone: blueTone, activeTone: blueActive },
+    { label: 'Payroll', href: '/payroll', icon: UserCheck, show: perms.canAccessPayroll || canViewMod('PAYROLL', false), primary: false, tone: blueTone, activeTone: blueActive },
+    { label: 'Sales Query', href: '/reports/sales', icon: BarChart3, show: perms.canViewFinancialReports || canViewMod('SALES_ANALYSIS', false), primary: false, tone: blueTone, activeTone: blueActive },
+    { label: 'Financials', href: '/reports/financials', icon: FileSpreadsheet, show: perms.canViewFinancialReports || canViewMod('FINANCIAL_REPORTS', false), primary: false, tone: blueTone, activeTone: blueActive },
+    { label: 'Security', href: '/security', icon: ShieldAlert, show: canViewMod('USER_MANAGEMENT', perms.canManageUsers) || perms.canApproveTransactions, primary: false, tone: blueTone, activeTone: blueActive },
+    { label: 'Offline Sync & FY', href: '/sync', icon: RefreshCw, show: true, primary: false, tone: blueTone, activeTone: blueActive },
+    { label: 'Backup & USB', href: '/backup-restore', icon: HardDriveDownload, show: canViewMod('COMPANY_MANAGEMENT', perms.canManageSettings), primary: false, tone: blueTone, activeTone: blueActive },
+    { label: 'Settings', href: '/settings', icon: Settings, show: canViewMod('SYSTEM_SETTINGS', perms.canManageSettings), primary: false, tone: blueTone, activeTone: blueActive },
+    { label: 'Terms & Conditions', href: '/terms', icon: Scale, show: true, primary: false, tone: blueTone, activeTone: blueActive },
   ].filter((t) => t.show);
+
+  const primaryToolbarIcons = toolbarIcons.filter((t) => t.primary);
+  const secondaryToolbarIcons = toolbarIcons.filter((t) => !t.primary);
 
   const handleLogout = async () => {
     await fetch('/api/auth/logout', { method: 'POST' });
@@ -377,6 +388,7 @@ export function AppShell({
       className="min-h-screen flex flex-col bg-[#e8ecf1] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100"
       onClick={() => {
         if (openMenu) setOpenMenu(null);
+        if (moreModulesOpen) setMoreModulesOpen(false);
         if (showAlerts) setShowAlerts(false);
       }}
     >
@@ -658,10 +670,10 @@ export function AppShell({
           </div>
         </div>
 
-        {/* Clean Colorful Icon Toolbar Strip with Hover-Above Tooltips */}
-        <div className="bg-[#f7f9fc] dark:bg-slate-900 border-b border-slate-300 dark:border-slate-800 px-3 lg:px-5 py-2 flex flex-wrap items-center justify-between gap-2 overflow-visible">
-          <div className="flex flex-wrap items-center gap-1.5 overflow-visible">
-            {toolbarIcons.map((t) => {
+        {/* Clean Uncrowded Blue Quick Bar + More Modules Dropdown (Desktop/Tablet) */}
+        <div className="hidden md:flex bg-[#f7f9fc] dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 lg:px-5 py-1.5 items-center justify-between gap-2 overflow-visible">
+          <div className="flex flex-wrap items-center gap-1.5 overflow-visible" onClick={(e) => e.stopPropagation()}>
+            {primaryToolbarIcons.map((t) => {
               const Icon = t.icon;
               const active = pathname === t.href;
               return (
@@ -669,44 +681,73 @@ export function AppShell({
                   key={t.href}
                   href={t.href}
                   aria-label={t.label}
-                  className={`group relative inline-flex items-center justify-center h-10 w-10 rounded-xl border transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                    active ? `${t.activeTone} shadow-md` : t.tone
+                  className={`group relative inline-flex items-center gap-1.5 px-2.5 h-9 rounded-xl border text-xs font-bold transition-all duration-150 ${
+                    active ? `${t.activeTone} shadow-xs` : t.tone
                   }`}
                 >
-                  <Icon className="h-5 w-5 shrink-0" strokeWidth={2.1} />
-                  <span
-                    role="tooltip"
-                    className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-all duration-150 translate-y-1 group-hover:translate-y-0 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 rounded-md bg-white text-slate-900 border border-slate-300 dark:bg-slate-800 dark:text-white dark:border-slate-600 text-[11px] font-bold whitespace-nowrap shadow-xl z-50"
-                  >
-                    {t.label}
-                    <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-white dark:border-t-slate-800" />
-                  </span>
+                  <Icon className="h-4 w-4 shrink-0" strokeWidth={2.1} />
+                  <span>{t.label}</span>
                 </Link>
               );
             })}
+
+            {secondaryToolbarIcons.length > 0 && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setMoreModulesOpen((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 h-9 rounded-xl border text-xs font-bold transition-colors ${
+                    moreModulesOpen
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:border-blue-500'
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  <span>More ({secondaryToolbarIcons.length})</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${moreModulesOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {moreModulesOpen && (
+                  <div className="absolute left-0 top-full mt-1.5 w-72 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xl p-2 grid grid-cols-2 gap-1 z-50">
+                    {secondaryToolbarIcons.map((item) => {
+                      const Icon = item.icon;
+                      const active = pathname === item.href;
+                      return (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          onClick={() => setMoreModulesOpen(false)}
+                          className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-[11px] font-semibold transition-colors ${
+                            active
+                              ? 'bg-blue-600 text-white'
+                              : 'text-slate-700 dark:text-slate-200 hover:bg-blue-50 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{item.label}</span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             {actions}
             <PwaInstallControl variant="toolbar" />
-            <button
-              type="button"
-              aria-label="Log Out / Exit System"
-              onClick={() => void handleLogout()}
-              className="group relative inline-flex items-center justify-center h-10 w-10 rounded-xl border text-rose-600 bg-rose-50 border-rose-200 hover:bg-rose-600 hover:text-white hover:border-rose-600 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-400 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md"
-            >
-              <LogOut className="h-5 w-5 shrink-0" strokeWidth={2.1} />
-              <span
-                role="tooltip"
-                className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-all duration-150 translate-y-1 group-hover:translate-y-0 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 rounded-md bg-white text-slate-900 border border-slate-300 dark:bg-slate-800 dark:text-white dark:border-slate-600 text-[11px] font-bold whitespace-nowrap shadow-xl z-50"
-              >
-                Log Out / Exit
-                <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-white dark:border-t-slate-800" />
-              </span>
-            </button>
           </div>
         </div>
       </header>
+
+      {/* Mobile Header Actions Bar (when page defines actions) */}
+      {actions && (
+        <div className="md:hidden px-3 pt-2 flex flex-wrap items-center justify-end gap-1.5 no-print">
+          {actions}
+        </div>
+      )}
 
       {/* Mobile Menu Drawer */}
       {mobileOpen && (
@@ -756,7 +797,7 @@ export function AppShell({
       )}
 
       {/* Clean Window Subheader + Centered Workspace Canvas */}
-      <main className="flex-1 p-4 lg:p-6 max-w-[1380px] w-full mx-auto">
+      <main className="flex-1 p-3 sm:p-4 lg:p-6 pb-20 md:pb-6 max-w-[1380px] w-full mx-auto">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 no-print">
           <div>
             <h1 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
@@ -769,6 +810,37 @@ export function AppShell({
         </div>
         {children}
       </main>
+
+      {/* Mobile Bottom Dock Navigation (Responsive on Phone) */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-950/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 grid grid-cols-5 h-15 no-print"
+      >
+        {[
+          { label: 'POS', href: '/pos', icon: ShoppingCart },
+          { label: 'Stock', href: '/inventory', icon: Package },
+          { label: 'Home', href: '/', icon: Home },
+          { label: 'Accounts', href: '/sales', icon: FilePlus2 },
+          { label: 'Shop', href: '/shop', icon: Store },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = pathname === item.href;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold ${
+                active
+                  ? 'text-blue-600 dark:text-blue-400'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-blue-600'
+              }`}
+            >
+              <Icon className={`h-5 w-5 ${active ? 'scale-105' : ''}`} />
+              <span>{item.label}</span>
+            </Link>
+          );
+        })}
+      </nav>
 
       {(showPwdModal || session.user.mustChangePassword) && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print">

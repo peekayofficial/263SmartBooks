@@ -86,6 +86,10 @@ async function main() {
       allowNegativeStock: false,
       vatEnabled: true,
       defaultTaxRate: 15.0,
+      planCode: 'PREMIUM',
+      planBillingCycle: 'MONTHLY',
+      planActivatedByLicense: true,
+      planTrialEndsAt: null,
       zimraIntegrationMode: 'ARCHITECTURAL_READY',
       invoiceTemplateJson: {
         accentColor: '#EC008C',

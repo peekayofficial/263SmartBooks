@@ -185,6 +185,8 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       await prisma.bankAccount.deleteMany({ where: { companyId: cid } }).catch(() => {});
       await prisma.syncRecord.deleteMany({ where: { companyId: cid } }).catch(() => {});
       await prisma.registeredDevice.deleteMany({ where: { companyId: cid } }).catch(() => {});
+      await prisma.planPaymentRequest.deleteMany({ where: { companyId: cid } }).catch(() => {});
+      await prisma.planLicenseKey.deleteMany({ where: { redeemedCompanyId: cid } }).catch(() => {});
       await prisma.company.delete({ where: { id: cid } }).catch(() => {});
     }
   }
@@ -1610,16 +1612,20 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     expect(posFetchBody.posDocuments.some((d: { id: string }) => d.id === draftDocId)).toBe(true);
   }, 45000);
 
-  it('Shop Hub & Subscription Plans: FREE/BASIC/BUSINESS/PREMIUM limits, ZIMRA, ITF263, Money Plan & Feedback', async () => {
+  it('Shop Hub, 30-Day Free Premium Trial, POP Requests & 24-Digit Admin License Codes', async () => {
     await loginAs(ownerUsername, ownerPassword, companyId);
 
-    // 1. GET /api/shop returns catalog, join code, usage & support contact
+    // 1. First-time business starts on a 30-day Free Premium Trial
     const getRes = await shopGet();
     expect(getRes.status).toBe(200);
     const getBody = await getRes.json();
     expect(getBody.support.helplineDisplay).toBe('0717761048');
     expect(getBody.support.email).toBe('percivalkufamusarira1@gmail.com');
     expect(getBody.company.shopJoinCode).toBeTruthy();
+    expect(getBody.isOnTrial).toBe(true);
+    expect(getBody.trialDaysLeft).toBeGreaterThanOrEqual(29);
+    expect(getBody.plan.code).toBe('PREMIUM');
+    expect(getBody.isPlatformAdmin).toBe(false);
 
     const freePlan = getBody.catalog.find((p: { code: string }) => p.code === 'FREE');
     const basicPlan = getBody.catalog.find((p: { code: string }) => p.code === 'BASIC');
@@ -1637,7 +1643,31 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     expect(premPlan.yearlyPriceUsd).toBe(95);
     expect(premPlan.limits.products).toBeNull();
 
-    // 2. Update Money Plan, Reorder At, ZIMRA & ITF263 Tax Clearance
+    // 2. Non-platform-admin customer MUST NOT be able to generate 24-digit license codes (403)
+    const forbidGenRes = await shopPost(
+      makeReq('/api/shop', 'POST', {
+        action: 'GENERATE_LICENSE_KEY',
+        planCode: 'BUSINESS',
+        billingCycle: 'MONTHLY',
+      })
+    );
+    expect(forbidGenRes.status).toBe(403);
+
+    // 3. Submit Proof of Payment (POP) request to Admin
+    const popRes = await shopPost(
+      makeReq('/api/shop', 'POST', {
+        action: 'SUBMIT_POP_REQUEST',
+        planCode: 'PREMIUM',
+        billingCycle: 'YEARLY',
+        paymentMethod: 'ECOCASH',
+        reference: 'MP261228.1500.TESTPOP',
+        popNotes: 'Paid $95 via EcoCash',
+      })
+    );
+    expect(popRes.status).toBe(201);
+    const popId = (await popRes.json()).request.id as string;
+
+    // 4. Update Money Plan, Reorder At, ZIMRA & ITF263 Tax Clearance
     const optRes = await shopPost(
       makeReq('/api/shop', 'POST', {
         action: 'UPDATE_SHOP_OPTIONS',
@@ -1650,19 +1680,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     );
     expect(optRes.status).toBe(200);
 
-    // 3. Submit feedback / rating
-    const fbRes = await shopPost(
-      makeReq('/api/shop', 'POST', {
-        action: 'SUBMIT_FEEDBACK',
-        kind: 'RATING',
-        subject: 'App Rating',
-        message: 'Very fast offline accounting!',
-        rating: 5,
-      })
-    );
-    expect(fbRes.status).toBe(200);
-
-    // 4. Switch to FREE plan and confirm team member quota (1 person) rejects adding a new user
+    // 5. Switch to FREE plan without any license code -> succeeds (200), then quota blocks adding extra staff
     const switchFreeRes = await shopPost(
       makeReq('/api/shop', 'POST', {
         action: 'CHANGE_PLAN',
@@ -1683,19 +1701,83 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     );
     expect(blockedUserRes.status).toBe(403);
 
-    // 5. Upgrade back to PREMIUM Yearly
-    const switchPremRes = await shopPost(
+    // 6. Paid plan upgrade WITHOUT 24-digit license code MUST be rejected (403)
+    const noCodeUpgradeRes = await shopPost(
       makeReq('/api/shop', 'POST', {
         action: 'CHANGE_PLAN',
         planCode: 'PREMIUM',
         billingCycle: 'YEARLY',
       })
     );
-    expect(switchPremRes.status).toBe(200);
+    expect(noCodeUpgradeRes.status).toBe(403);
+
+    // 7. Platform Admin (SYSTEM_ADMIN) approves POP & generates a 24-digit license code
+    const sysAdminUsername = `sysadm_${suffix}`;
+    const sysAdminPass = 'SysAdm@Password2026!';
+    const sysAdminPwdHash = await (await import('bcryptjs')).default.hash(sysAdminPass, 10);
+    const sysAdminUser = await prisma.user.create({
+      data: {
+        username: sysAdminUsername,
+        email: `${sysAdminUsername}@263test.co.zw`,
+        name: 'Platform Admin Tester',
+        passwordHash: sysAdminPwdHash,
+      },
+    });
+    createdUserIds.push(sysAdminUser.id);
+    await prisma.companyUser.create({
+      data: {
+        companyId: companyBId,
+        userId: sysAdminUser.id,
+        role: 'SYSTEM_ADMIN',
+        permissions: {},
+      },
+    });
+
+    await loginAs(sysAdminUsername, sysAdminPass, companyBId);
+    const genRes = await shopPost(
+      makeReq('/api/shop', 'POST', {
+        action: 'GENERATE_LICENSE_KEY',
+        planCode: 'PREMIUM',
+        billingCycle: 'YEARLY',
+        issuedForLabel: 'Audit Corp A',
+        popRequestId: popId,
+      })
+    );
+    expect(genRes.status).toBe(201);
+    const genBody = await genRes.json();
+    const rawCode24 = genBody.licenseKey.code as string;
+    const formattedCode24 = genBody.licenseKey.formattedCode as string;
+    expect(rawCode24).toMatch(/^\d{24}$/);
+
+    // 8. Shop owner enters the formatted 24-digit code to activate PREMIUM YEARLY; reusing code is blocked (409)
+    await loginAs(ownerUsername, ownerPassword, companyId);
+    const redeemRes = await shopPost(
+      makeReq('/api/shop', 'POST', {
+        action: 'REDEEM_LICENSE_KEY',
+        licenseCode: formattedCode24,
+        expectedPlanCode: 'PREMIUM',
+      })
+    );
+    expect(redeemRes.status).toBe(200);
+
+    const reuseRes = await shopPost(
+      makeReq('/api/shop', 'POST', {
+        action: 'REDEEM_LICENSE_KEY',
+        licenseCode: rawCode24,
+        expectedPlanCode: 'PREMIUM',
+      })
+    );
+    expect(reuseRes.status).toBe(409);
+
     const verifyRes = await shopGet();
     const verifyBody = await verifyRes.json();
     expect(verifyBody.plan.code).toBe('PREMIUM');
     expect(verifyBody.billingCycle).toBe('YEARLY');
+    expect(verifyBody.activatedByLicense).toBe(true);
+    expect(verifyBody.isOnTrial).toBe(false);
     expect(verifyBody.company.defaultReorderLevel).toBe(7);
-  }, 30000);
+
+    // Clean up generated license key
+    await prisma.planLicenseKey.deleteMany({ where: { id: genBody.licenseKey.id } }).catch(() => {});
+  }, 45000);
 });

@@ -31,6 +31,7 @@ import {
   Share2,
   Star,
   ChevronRight,
+  ChevronDown,
   Phone,
   Mail,
   Copy,
@@ -118,6 +119,7 @@ export default function ShopHubPage() {
   const [hub, setHub] = useState<ShopHubData | null>(null);
   const [modal, setModal] = useState<ActiveModal>(null);
   const [busy, setBusy] = useState(false);
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
 
   const [shopForm, setShopForm] = useState({
     name: '',
@@ -375,7 +377,7 @@ export default function ShopHubPage() {
             onClick={() => setModal('SHOP_DETAILS')}
             className="text-left rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 hover:border-blue-500 transition-colors shadow-xs"
           >
-            <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center mb-2.5">
+            <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 flex items-center justify-center mb-2.5">
               <Store className="h-4.5 w-4.5" />
             </div>
             <div className="text-sm font-bold text-slate-900 dark:text-white">Shop details</div>
@@ -399,7 +401,7 @@ export default function ShopHubPage() {
             href="/users"
             className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 hover:border-blue-500 transition-colors shadow-xs"
           >
-            <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center mb-2.5">
+            <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 flex items-center justify-center mb-2.5">
               <Users className="h-4.5 w-4.5" />
             </div>
             <div className="text-sm font-bold text-slate-900 dark:text-white">Team</div>
@@ -410,30 +412,45 @@ export default function ShopHubPage() {
 
           <Link
             href="/plan"
-            className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 hover:border-emerald-500 transition-colors shadow-xs"
+            className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 hover:border-blue-500 transition-colors shadow-xs"
           >
-            <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center mb-2.5">
+            <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 flex items-center justify-center mb-2.5">
               <Crown className="h-4.5 w-4.5" />
             </div>
             <div className="text-sm font-bold text-slate-900 dark:text-white">Plan</div>
-            <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+            <div className="text-xs font-semibold text-blue-700 dark:text-blue-400">
               {hub?.plan.name ?? 'Premium'} ({hub?.billingCycle ?? 'Monthly'})
             </div>
           </Link>
         </div>
 
-        {/* Section: Your shop */}
-        <div>
-          <div className="px-1 mb-2 text-xs font-bold text-slate-500 dark:text-slate-400">
-            Your shop
-          </div>
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden shadow-xs">
+        {/* Section: Your shop (Dropdown) */}
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
+          <button
+            type="button"
+            onClick={() => setOpenGroup((g) => (g === 'shop' ? null : 'shop'))}
+            className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-blue-50/40 dark:hover:bg-slate-800/60"
+          >
+            <div>
+              <div className="text-sm font-bold text-slate-900 dark:text-white">Your shop</div>
+              <div className="text-[11px] text-slate-500">
+                Currencies ({hub?.company.baseCurrencyCode || 'USD'}) · Money plan · Reorder at {reorderAt} · ZIMRA · ITF263 · Backup
+              </div>
+            </div>
+            <ChevronDown
+              className={`h-4 w-4 text-blue-600 shrink-0 transition-transform ${
+                openGroup === 'shop' ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+          {openGroup === 'shop' && (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-slate-100 dark:border-slate-800">
             <Link
               href="/currencies"
               className="flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <Coins className="h-4.5 w-4.5" />
                 </div>
                 <span className="text-xs sm:text-sm font-bold">Currencies</span>
@@ -450,7 +467,7 @@ export default function ShopHubPage() {
               className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <PiggyBank className="h-4.5 w-4.5" />
                 </div>
                 <div>
@@ -469,7 +486,7 @@ export default function ShopHubPage() {
               className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <Package className="h-4.5 w-4.5" />
                 </div>
                 <div>
@@ -491,7 +508,7 @@ export default function ShopHubPage() {
               className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <PlusSquare className="h-4.5 w-4.5" />
                 </div>
                 <div>
@@ -508,7 +525,7 @@ export default function ShopHubPage() {
               className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <ShieldCheck className="h-4.5 w-4.5" />
                 </div>
                 <div>
@@ -529,7 +546,7 @@ export default function ShopHubPage() {
               className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <FileBadge2 className="h-4.5 w-4.5" />
                 </div>
                 <div>
@@ -549,28 +566,44 @@ export default function ShopHubPage() {
               className="flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <HardDriveDownload className="h-4.5 w-4.5" />
                 </div>
                 <span className="text-xs sm:text-sm font-bold">Backup &amp; import</span>
               </div>
               <ChevronRight className="h-4 w-4 text-slate-400" />
             </Link>
-          </div>
+            </div>
+          )}
         </div>
 
-        {/* Section: This device */}
-        <div>
-          <div className="px-1 mb-2 text-xs font-bold text-slate-500 dark:text-slate-400">
-            This device
-          </div>
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden shadow-xs">
+        {/* Section: This device (Dropdown) */}
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
+          <button
+            type="button"
+            onClick={() => setOpenGroup((g) => (g === 'device' ? null : 'device'))}
+            className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-blue-50/40 dark:hover:bg-slate-800/60"
+          >
+            <div>
+              <div className="text-sm font-bold text-slate-900 dark:text-white">This device</div>
+              <div className="text-[11px] text-slate-500">
+                Printers · Notifications · Hide figures ({hideFigures ? 'On' : 'Off'}) · Appearance ({appearanceLabel})
+              </div>
+            </div>
+            <ChevronDown
+              className={`h-4 w-4 text-blue-600 shrink-0 transition-transform ${
+                openGroup === 'device' ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+          {openGroup === 'device' && (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-slate-100 dark:border-slate-800">
             <Link
               href="/settings#printers"
               className="flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <Printer className="h-4.5 w-4.5" />
                 </div>
                 <span className="text-xs sm:text-sm font-bold">Receipt printer</span>
@@ -586,7 +619,7 @@ export default function ShopHubPage() {
               className="flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <FileText className="h-4.5 w-4.5" />
                 </div>
                 <span className="text-xs sm:text-sm font-bold">A4 printer</span>
@@ -602,7 +635,7 @@ export default function ShopHubPage() {
               className="flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <Bell className="h-4.5 w-4.5" />
                 </div>
                 <span className="text-xs sm:text-sm font-bold">Notifications</span>
@@ -612,7 +645,7 @@ export default function ShopHubPage() {
 
             <div className="flex items-center justify-between px-4 py-3">
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <EyeOff className="h-4.5 w-4.5" />
                 </div>
                 <div>
@@ -626,7 +659,7 @@ export default function ShopHubPage() {
                 aria-checked={hideFigures}
                 onClick={() => setHideFigures(!hideFigures)}
                 className={`relative w-11 h-6 rounded-full transition-colors ${
-                  hideFigures ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                  hideFigures ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-700'
                 }`}
               >
                 <span
@@ -643,7 +676,7 @@ export default function ShopHubPage() {
               className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <SunMoon className="h-4.5 w-4.5" />
                 </div>
                 <span className="text-xs sm:text-sm font-bold">Appearance</span>
@@ -653,21 +686,37 @@ export default function ShopHubPage() {
                 <ChevronRight className="h-4 w-4" />
               </div>
             </button>
-          </div>
+            </div>
+          )}
         </div>
 
-        {/* Section: Account */}
-        <div>
-          <div className="px-1 mb-2 text-xs font-bold text-slate-500 dark:text-slate-400">
-            Account
-          </div>
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden shadow-xs">
+        {/* Section: Account (Dropdown) */}
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
+          <button
+            type="button"
+            onClick={() => setOpenGroup((g) => (g === 'account' ? null : 'account'))}
+            className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-blue-50/40 dark:hover:bg-slate-800/60"
+          >
+            <div>
+              <div className="text-sm font-bold text-slate-900 dark:text-white">Account</div>
+              <div className="text-[11px] text-slate-500">
+                {session?.user.email || SUPPORT_CONTACT.email} · Join shop code · Sign out
+              </div>
+            </div>
+            <ChevronDown
+              className={`h-4 w-4 text-blue-600 shrink-0 transition-transform ${
+                openGroup === 'account' ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+          {openGroup === 'account' && (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-slate-100 dark:border-slate-800">
             <Link
               href="/users"
               className="flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <UserCircle2 className="h-4.5 w-4.5" />
                 </div>
                 <div>
@@ -686,7 +735,7 @@ export default function ShopHubPage() {
               className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <LogIn className="h-4.5 w-4.5" />
                 </div>
                 <div>
@@ -719,15 +768,31 @@ export default function ShopHubPage() {
               </div>
               <ChevronRight className="h-4 w-4 text-slate-400" />
             </button>
-          </div>
+            </div>
+          )}
         </div>
 
-        {/* Section: Help and more */}
-        <div>
-          <div className="px-1 mb-2 text-xs font-bold text-slate-500 dark:text-slate-400">
-            Help and more
-          </div>
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden shadow-xs">
+        {/* Section: Help and more (Dropdown) */}
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
+          <button
+            type="button"
+            onClick={() => setOpenGroup((g) => (g === 'help' ? null : 'help'))}
+            className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-blue-50/40 dark:hover:bg-slate-800/60"
+          >
+            <div>
+              <div className="text-sm font-bold text-slate-900 dark:text-white">Help and more</div>
+              <div className="text-[11px] text-slate-500">
+                WhatsApp group · Guides · Helpline {SUPPORT_CONTACT.helplineDisplay} · Terms &amp; Conditions
+              </div>
+            </div>
+            <ChevronDown
+              className={`h-4 w-4 text-blue-600 shrink-0 transition-transform ${
+                openGroup === 'help' ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+          {openGroup === 'help' && (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-slate-100 dark:border-slate-800">
             <a
               href={SUPPORT_CONTACT.whatsappGroupUrl}
               target="_blank"
@@ -735,7 +800,7 @@ export default function ShopHubPage() {
               className="flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <MessageCircle className="h-4.5 w-4.5" />
                 </div>
                 <div>
@@ -756,7 +821,7 @@ export default function ShopHubPage() {
               className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <BookOpen className="h-4.5 w-4.5" />
                 </div>
                 <span className="text-xs sm:text-sm font-bold">How to use 263 Smart Books</span>
@@ -770,7 +835,7 @@ export default function ShopHubPage() {
               className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <Lightbulb className="h-4.5 w-4.5" />
                 </div>
                 <span className="text-xs sm:text-sm font-bold">Hints</span>
@@ -784,7 +849,7 @@ export default function ShopHubPage() {
               className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <HelpCircle className="h-4.5 w-4.5" />
                 </div>
                 <div>
@@ -806,7 +871,7 @@ export default function ShopHubPage() {
               className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <AlertOctagon className="h-4.5 w-4.5" />
                 </div>
                 <span className="text-xs sm:text-sm font-bold">Report a problem</span>
@@ -820,7 +885,7 @@ export default function ShopHubPage() {
               className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <HeartPulse className="h-4.5 w-4.5" />
                 </div>
                 <span className="text-xs sm:text-sm font-bold">Business checkup</span>
@@ -834,7 +899,7 @@ export default function ShopHubPage() {
               className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <Share2 className="h-4.5 w-4.5" />
                 </div>
                 <span className="text-xs sm:text-sm font-bold">Share 263 Smart Books</span>
@@ -848,7 +913,7 @@ export default function ShopHubPage() {
               className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <Star className="h-4.5 w-4.5" />
                 </div>
                 <span className="text-xs sm:text-sm font-bold">Rate 263 Smart Books</span>
@@ -861,7 +926,7 @@ export default function ShopHubPage() {
               className="flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <Scale className="h-4.5 w-4.5" />
                 </div>
                 <div>
@@ -873,7 +938,8 @@ export default function ShopHubPage() {
               </div>
               <ChevronRight className="h-4 w-4 text-slate-400" />
             </Link>
-          </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1045,7 +1111,7 @@ export default function ShopHubPage() {
                   <button
                     type="submit"
                     disabled={busy}
-                    className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white font-bold"
+                    className="px-4 py-1.5 rounded-lg bg-blue-600 text-white font-bold"
                   >
                     {busy ? 'Saving...' : 'Save Money Plan'}
                   </button>
@@ -1136,7 +1202,7 @@ export default function ShopHubPage() {
                   <span>Copy existing product catalog into this new shop</span>
                 </label>
                 <div className="flex justify-end gap-2 pt-2">
-                  <button type="submit" disabled={busy} className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white font-bold">
+                  <button type="submit" disabled={busy} className="px-4 py-1.5 rounded-lg bg-blue-600 text-white font-bold">
                     {busy ? 'Creating...' : 'Create Shop'}
                   </button>
                 </div>
@@ -1257,7 +1323,7 @@ export default function ShopHubPage() {
                   </select>
                 </div>
                 <div className="flex justify-end">
-                  <button type="submit" disabled={busy} className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white font-bold">
+                  <button type="submit" disabled={busy} className="px-4 py-1.5 rounded-lg bg-blue-600 text-white font-bold">
                     Save Tax Clearance
                   </button>
                 </div>
@@ -1353,10 +1419,10 @@ export default function ShopHubPage() {
 
             {modal === 'HELP' && (
               <div className="p-4 space-y-3">
-                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 space-y-2">
+                <div className="p-3 rounded-xl bg-blue-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 space-y-2">
                   <div className="font-bold text-sm">263 Smart Books Support Team</div>
                   <div className="flex items-center gap-2">
-                    <Phone className="h-4 w-4 text-emerald-600" />
+                    <Phone className="h-4 w-4 text-blue-600" />
                     <span>Helpline / Call / WhatsApp: <strong>{SUPPORT_CONTACT.helplineDisplay}</strong></span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1369,7 +1435,7 @@ export default function ShopHubPage() {
                     href={SUPPORT_CONTACT.whatsappUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex-1 py-2 rounded-lg bg-emerald-600 text-white font-bold text-center"
+                    className="flex-1 py-2 rounded-lg bg-blue-600 text-white font-bold text-center"
                   >
                     Chat on WhatsApp
                   </a>
@@ -1443,7 +1509,7 @@ export default function ShopHubPage() {
                       `Plan=${hub?.plan.code}, Products=${hub?.usage.productsCount}, ZIMRA=${hub?.company.zimraIntegrationMode}`
                     )
                   }
-                  className="w-full py-2 rounded-lg bg-emerald-600 text-white font-bold mt-2"
+                  className="w-full py-2 rounded-lg bg-blue-600 text-white font-bold mt-2"
                 >
                   Save Checkup Snapshot &amp; Audit
                 </button>
