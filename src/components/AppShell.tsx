@@ -380,18 +380,18 @@ export function AppShell({
     >
       {/* Top Application Menu Bar (Pastel-inspired clean menu + modern 263 badge) */}
       <header className="sticky top-0 z-40 no-print shadow-sm">
-        <div className="bg-[#0f172a] text-slate-100 px-3 lg:px-5 h-11 flex items-center justify-between border-b border-slate-800">
-          <div className="flex items-center gap-4 min-w-0">
+        <div className="bg-[#0f172a] text-slate-100 px-3 lg:px-4 h-11 flex items-center justify-between gap-2 border-b border-slate-800">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen((v) => !v)}
-              className="lg:hidden p-1.5 rounded text-slate-300 hover:bg-slate-800"
+              className="lg:hidden p-1.5 rounded text-slate-300 hover:bg-slate-800 shrink-0"
               aria-label="Toggle menu"
             >
               {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
 
-            <Link href="/" className="flex items-center gap-2.5 shrink-0">
+            <Link href="/" className="flex items-center gap-2 shrink-0">
               <div className="h-7 w-7 rounded-md bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center font-bold text-white text-[11px]">
                 263
               </div>
@@ -402,7 +402,7 @@ export function AppShell({
 
             {/* Desktop Dropdown Menus: Process | Maintain | Query & Reports | Payroll | Setup */}
             <nav
-              className="hidden lg:flex items-center gap-0.5 text-xs"
+              className="hidden lg:flex items-center gap-0.5 text-xs shrink-0 whitespace-nowrap"
               onClick={(e) => e.stopPropagation()}
             >
               {menuGroups.map((grp) => {
@@ -451,12 +451,12 @@ export function AppShell({
             </nav>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex items-center gap-1.5 text-xs shrink-0">
             {/* Live ONLINE / OFFLINE / SYNCING Status Indicator */}
             <Link
               href="/sync"
               title="Open Synchronisation, Financial Years & Device Control"
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-colors ${
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-colors whitespace-nowrap shrink-0 ${
                 networkStatus === 'OFFLINE'
                   ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                   : networkStatus === 'SYNCING'
@@ -467,11 +467,11 @@ export function AppShell({
               }`}
             >
               {networkStatus === 'OFFLINE' ? (
-                <WifiOff className="h-3 w-3 text-amber-300" />
+                <WifiOff className="h-3 w-3 text-amber-300 shrink-0" />
               ) : networkStatus === 'SYNCING' ? (
-                <RefreshCw className="h-3 w-3 text-blue-300 animate-spin" />
+                <RefreshCw className="h-3 w-3 text-blue-300 animate-spin shrink-0" />
               ) : (
-                <Wifi className="h-3 w-3 text-emerald-300" />
+                <Wifi className="h-3 w-3 text-emerald-300 shrink-0" />
               )}
               <span>
                 {networkStatus === 'OFFLINE'
@@ -481,7 +481,7 @@ export function AppShell({
                     : 'ONLINE'}
               </span>
               {(pendingSyncCount > 0 || conflictCount > 0 || failedSyncCount > 0) && (
-                <span className="px-1.5 py-0 rounded-full bg-slate-900/70 text-white font-mono-num">
+                <span className="px-1 py-0 rounded-full bg-slate-900/70 text-white font-mono-num">
                   {pendingSyncCount + conflictCount + failedSyncCount}
                 </span>
               )}
@@ -492,14 +492,14 @@ export function AppShell({
                 type="button"
                 onClick={() => void triggerSync(false)}
                 title="Sync pending offline transactions now"
-                className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-bold"
+                className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-bold whitespace-nowrap shrink-0"
               >
                 <RefreshCw className="h-2.5 w-2.5" />
-                Sync Now
+                Sync
               </button>
             )}
 
-            <span className="hidden xl:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[11px]">
+            <span className="hidden 2xl:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[11px] whitespace-nowrap">
               <EyeOff className="h-3 w-3 text-blue-400" />
               Query-Only Privacy
             </span>
@@ -509,7 +509,7 @@ export function AppShell({
                 value={session.company.id}
                 onChange={(e) => void handleSwitchCompany(e.target.value)}
                 title="Switch Company / Financial Year Database"
-                className="bg-slate-800 text-[11px] text-white rounded px-2 py-1 border border-slate-700 max-w-[195px]"
+                className="bg-slate-800 text-[11px] text-white rounded px-2 py-1 border border-slate-700 max-w-[140px] xl:max-w-[180px]"
               >
                 {session.companies.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -521,8 +521,8 @@ export function AppShell({
             ) : (
               <Link
                 href="/sync"
-                className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[11px] text-slate-200 hover:border-blue-500 truncate max-w-[180px]"
-                title="Active Financial Year Database"
+                className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[11px] text-slate-200 hover:border-blue-500 truncate max-w-[135px] xl:max-w-[175px]"
+                title={session.company.databaseName || session.company.tradingName || session.company.name}
               >
                 <CalendarDays className="h-3 w-3 text-sky-400 shrink-0" />
                 <span className="truncate font-semibold">
@@ -531,8 +531,9 @@ export function AppShell({
               </Link>
             )}
 
-            <span className="hidden sm:inline text-[11px] text-slate-300 font-medium">
-              {session.user.name} ({ROLE_LABELS[session.role as UserRole] ?? session.role})
+            <span className="hidden xl:inline text-[11px] text-slate-300 font-medium truncate max-w-[150px]">
+              {session.user.name}
+              <span className="hidden 2xl:inline"> ({ROLE_LABELS[session.role as UserRole] ?? session.role})</span>
             </span>
 
             {/* Notification Centre Bell */}

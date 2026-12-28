@@ -596,7 +596,9 @@ export default function BackupRestorePage() {
                 backups.map((b) => (
                   <tr key={b.id}>
                     <td className="px-4 py-2.5">
-                      <div className="font-bold">v{b.version} — {b.label}</div>
+                      <div className="font-bold">
+                        {b.label.startsWith(`v${b.version}`) ? b.label : `v${b.version} — ${b.label}`}
+                      </div>
                       <div className="text-[11px] text-slate-500">By {b.createdByName ?? 'Admin'}</div>
                     </td>
                     <td className="px-4 py-2.5">

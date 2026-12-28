@@ -309,14 +309,18 @@ export default function SyncDashboardPage() {
   const sendDailySalesReportNow = async () => {
     setSendingDailyAlert(true);
     try {
-      const res = await fetch('/api/notifications', { method: 'POST' });
-      const d = await res.json();
+      const res = await fetch('/api/notifications', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'SEND_DAILY_SUMMARY' }),
+      });
+      const d = await res.json().catch(() => ({}));
       if (!res.ok) {
-        notify(d.error ?? 'Failed to send daily sales summary', 'error');
+        notify((d as { error?: string }).error ?? 'Failed to send daily sales summary', 'error');
         return;
       }
       notify(
-        `Daily Sales Notification pushed: ${d.txCount} sale(s) = ${session?.company.baseCurrencyCode ?? 'USD'} ${Number(d.dailyTotal ?? 0).toFixed(2)}`
+        `Daily Sales Notification pushed: ${(d as { txCount?: number }).txCount ?? 0} sale(s) = ${session?.company.baseCurrencyCode ?? 'USD'} ${Number((d as { dailyTotal?: number }).dailyTotal ?? 0).toFixed(2)}`
       );
     } finally {
       setSendingDailyAlert(false);

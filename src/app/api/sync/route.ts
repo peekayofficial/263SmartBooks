@@ -247,6 +247,7 @@ export async function GET(req: NextRequest) {
         orderBy: { createdAt: 'desc' },
         select: {
           id: true,
+          version: true,
           label: true,
           databaseName: true,
           fiscalYear: true,

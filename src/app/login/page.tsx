@@ -131,7 +131,7 @@ export default function LoginPage() {
       .catch(() => undefined);
 
     if (typeof navigator === 'undefined' || navigator.onLine) {
-      fetch('/api/auth/lookup', { cache: 'no-store' })
+      fetch('/api/auth/lookup?mode=databases', { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (!active || !d?.companies) return;

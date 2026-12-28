@@ -11,6 +11,31 @@ export async function GET(req: NextRequest) {
   try {
     const identifier = (req.nextUrl.searchParams.get('identifier') ?? '').trim().toLowerCase();
     const companyQuery = (req.nextUrl.searchParams.get('company') ?? '').trim();
+    const mode = req.nextUrl.searchParams.get('mode');
+
+    if (mode === 'databases') {
+      const companies = await prisma.company.findMany({
+        select: {
+          id: true,
+          name: true,
+          tradingName: true,
+          databaseName: true,
+          fiscalYear: true,
+          isCurrentFiscalYear: true,
+          baseCurrencyCode: true,
+        },
+        orderBy: [{ isCurrentFiscalYear: 'desc' }, { fiscalYear: 'desc' }, { name: 'asc' }],
+        take: 25,
+      });
+      return NextResponse.json({
+        found: companies.length > 0,
+        companies: companies.map((c) => ({
+          ...c,
+          databaseName:
+            c.databaseName || `${(c.tradingName || c.name).replace(/[^a-zA-Z0-9]/g, '')}${c.fiscalYear}`,
+        })),
+      });
+    }
 
     if (identifier.length < 3 && companyQuery.length < 2) {
       return NextResponse.json({ found: false, companies: [] });
