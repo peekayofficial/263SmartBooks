@@ -414,7 +414,7 @@ export function AppShell({
                     <button
                       type="button"
                       onClick={() => setOpenMenu(isOpen ? null : grp.id)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded transition-colors font-medium ${
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded transition-colors font-medium ${
                         isOpen ? 'bg-blue-600 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
                     >
@@ -531,9 +531,8 @@ export function AppShell({
               </Link>
             )}
 
-            <span className="hidden xl:inline text-[11px] text-slate-300 font-medium truncate max-w-[150px]">
-              {session.user.name}
-              <span className="hidden 2xl:inline"> ({ROLE_LABELS[session.role as UserRole] ?? session.role})</span>
+            <span className="hidden 2xl:inline text-[11px] text-slate-300 font-medium truncate max-w-[160px]">
+              {session.user.name} ({ROLE_LABELS[session.role as UserRole] ?? session.role})
             </span>
 
             {/* Notification Centre Bell */}
