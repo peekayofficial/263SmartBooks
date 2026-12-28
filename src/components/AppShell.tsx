@@ -42,6 +42,7 @@ import {
   CalendarDays,
 } from 'lucide-react';
 import { useApp } from './AppContext';
+import { BrandLoadingScreen, BrandLogo } from './BrandLogo';
 import { PwaInstallControl } from './PwaInstallControl';
 import { ROLE_LABELS, type ModuleKey } from '@/lib/permissions';
 import type { UserRole } from '@prisma/client';
@@ -238,16 +239,9 @@ export function AppShell({
 
   if (loading || !session) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#e9edf2] dark:bg-slate-950">
-        <div className="flex flex-col items-center gap-3">
-          <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-bold text-xs shadow-lg animate-pulse">
-            263
-          </div>
-          <p className="text-sm text-slate-500 dark:text-slate-400 font-medium">
-            {loading ? 'Loading 263smartbooks...' : 'Redirecting to secure login...'}
-          </p>
-        </div>
-      </div>
+      <BrandLoadingScreen
+        message={loading ? 'Loading 263smartbooks...' : 'Redirecting to secure login...'}
+      />
     );
   }
 
@@ -392,12 +386,7 @@ export function AppShell({
             </button>
 
             <Link href="/" className="flex items-center gap-2 shrink-0">
-              <div className="h-7 w-7 rounded-md bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center font-bold text-white text-[11px]">
-                263
-              </div>
-              <span className="font-bold text-xs sm:text-sm tracking-tight text-white">
-                263smartbooks
-              </span>
+              <BrandLogo />
             </Link>
 
             {/* Desktop Dropdown Menus: Process | Maintain | Query & Reports | Payroll | Setup */}

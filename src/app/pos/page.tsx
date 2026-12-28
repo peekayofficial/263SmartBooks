@@ -23,6 +23,9 @@ import {
   Receipt,
   ShieldAlert,
   CheckCircle2,
+  Pencil,
+  SlidersHorizontal,
+  MoreHorizontal,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { A4DocumentPrintout } from '@/components/A4DocumentPrintout';
@@ -115,22 +118,80 @@ interface OpenQuoteRow {
   id: string;
   docNumber: string;
   docType: string;
+  status?: string;
   docDate: string;
+  dueDate?: string | null;
   currencyCode: string;
+  pricingMode?: 'INCLUSIVE' | 'EXCLUSIVE';
   overallDiscountPct: number;
+  subtotalForeign?: number;
+  taxForeign?: number;
   totalForeign: number;
+  amountPaidForeign?: number;
+  balanceForeign?: number;
   reference?: string | null;
+  reason?: string | null;
+  notes?: string | null;
   salesCode?: string | null;
   customerId: string;
   customer: PosCustomer;
+  customerSnapshotJson?: Record<string, string | null> | null;
+  lines: {
+    productId: string | null;
+    itemCode: string;
+    description: string;
+    unit?: string;
+    qty: number;
+    unitPriceForeign: number;
+    discountPct: number;
+    taxRate: number;
+    lineSubtotalForeign?: number;
+    lineTaxForeign?: number;
+    lineTotalForeign?: number;
+  }[];
+}
+
+interface UnifiedPosDocItem {
+  key: string;
+  source: 'SALES_DOC' | 'POS_SALE';
+  rawId: string;
+  docNumber: string;
+  docType: 'QUOTATION' | 'TAX_INVOICE' | 'CREDIT_NOTE';
+  status: string;
+  docDate: string;
+  accountCode: string;
+  accountName: string;
+  telephone: string;
+  salesRep: string;
+  currencyCode: string;
+  overallDiscountPct: number;
+  subtotalForeign: number;
+  taxForeign: number;
+  totalForeign: number;
+  amountPaidForeign: number;
+  balanceForeign: number;
+  tenderedForeign?: number;
+  changeForeign?: number;
+  paymentSummary: string;
+  notes?: string | null;
+  reference?: string | null;
+  customerId?: string | null;
+  customer?: PosCustomer | null;
+  customerSnapshotJson?: Record<string, string | null> | null;
+  rawPosSale?: PosSaleRow;
+  rawSalesDoc?: OpenQuoteRow;
   lines: {
     productId: string | null;
     itemCode: string;
     description: string;
     qty: number;
+    qtyLeft: number;
     unitPriceForeign: number;
     discountPct: number;
     taxRate: number;
+    lineSubtotalForeign: number;
+    lineTaxForeign: number;
+    lineTotalForeign: number;
   }[];
 }
 
@@ -160,20 +221,11 @@ const SALESMAN_SLOTS = Array.from({ length: 20 }, (_, i) => ({
   label: `Sales ${i + 1}`,
 }));
 
-const TENDER_BUTTONS: {
-  method: TenderMethod;
-  fkey: string;
-  label: string;
-  returnLabel?: string;
-}[] = [
-  { method: 'CASH', fkey: 'F2', label: 'Cash', returnLabel: 'Cash Refund' },
-  { method: 'ECOCASH', fkey: 'F3', label: 'EcoCash' },
+const EXTRA_DIGITAL_TENDERS: { method: TenderMethod; fkey: string; label: string }[] = [
+  { method: 'BANK_TRANSFER', fkey: 'F7', label: 'Bank Trans' },
   { method: 'ZIPIT', fkey: 'F6', label: 'ZIPIT' },
   { method: 'INNBUCKS', fkey: 'F8', label: 'InnBucks' },
   { method: 'ONEMONEY', fkey: 'F10', label: 'OneMoney' },
-  { method: 'CARD', fkey: 'F4', label: 'Card' },
-  { method: 'BANK_TRANSFER', fkey: 'F7', label: 'Bank Trans' },
-  { method: 'CREDIT_ACCOUNT', fkey: 'F9', label: 'On Account', returnLabel: 'On Account (Credit)' },
 ];
 
 export default function PosPage() {
@@ -184,10 +236,27 @@ export default function PosPage() {
   const [shifts, setShifts] = useState<PosShift[]>([]);
   const [sales, setSales] = useState<PosSaleRow[]>([]);
   const [openQuotes, setOpenQuotes] = useState<OpenQuoteRow[]>([]);
+  const [posDocuments, setPosDocuments] = useState<OpenQuoteRow[]>([]);
   const [nextNumbers, setNextNumbers] = useState<Record<string, string>>({});
   const [recalledQuoteId, setRecalledQuoteId] = useState<string | null>(null);
+  const [editingDocId, setEditingDocId] = useState<string | null>(null);
+  const [editingDocNumber, setEditingDocNumber] = useState<string | null>(null);
   const [showRecallQuotes, setShowRecallQuotes] = useState(false);
+  const [showActionsDropdown, setShowActionsDropdown] = useState(false);
+  const [showOptionsDropdown, setShowOptionsDropdown] = useState(false);
+  const [extraTenderMethod, setExtraTenderMethod] = useState<TenderMethod>('BANK_TRANSFER');
+  const [showReprintModal, setShowReprintModal] = useState(false);
+  const [reprintFilter, setReprintFilter] = useState<'ALL' | 'QUOTATION' | 'TAX_INVOICE' | 'CREDIT_NOTE'>('ALL');
+  const [reprintSearch, setReprintSearch] = useState('');
+  const [reprintTab, setReprintTab] = useState<'DOCUMENTS' | 'RECEIPTS'>('DOCUMENTS');
+  const [selectedReprintKey, setSelectedReprintKey] = useState<string>('');
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [editFilter, setEditFilter] = useState<'ALL' | 'QUOTATION' | 'TAX_INVOICE' | 'CREDIT_NOTE'>('ALL');
+  const [editSearch, setEditSearch] = useState('');
+  const [selectedEditKey, setSelectedEditKey] = useState<string>('');
+  const [showEditDetails, setShowEditDetails] = useState(true);
   const [salesmanSettings, setSalesmanSettings] = useState<SalesmanSettingMap>({});
+  const cashInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Salesman 1..20 + Typed Salesperson Name
   const [salesmanCode, setSalesmanCode] = useState('SALES1');
@@ -259,6 +328,7 @@ export default function PosPage() {
         setShifts(d.shifts ?? []);
         setSales(d.sales ?? []);
         setOpenQuotes(d.openQuotes ?? []);
+        setPosDocuments(d.posDocuments ?? []);
         if (d.nextNumbers) setNextNumbers(d.nextNumbers);
         if (d.salesmanSettings) {
           setSalesmanSettings(d.salesmanSettings);
@@ -295,6 +365,7 @@ export default function PosPage() {
         if (Array.isArray(snap.customers)) setCustomers(snap.customers as PosCustomer[]);
         if (Array.isArray(snap.posShifts)) setShifts(snap.posShifts as PosShift[]);
         if (Array.isArray(snap.posSales)) setSales(snap.posSales as PosSaleRow[]);
+        if (Array.isArray(snap.salesDocuments)) setPosDocuments(snap.salesDocuments as OpenQuoteRow[]);
       }
       try {
         const cachedP = localStorage.getItem('sb263_pos_products');
@@ -619,8 +690,8 @@ export default function PosPage() {
     [enteredPayments]
   );
 
-  const displayTendered = totalTenderedEntered > 0 ? totalTenderedEntered : cartTotals.total;
-  const changeDue = Math.max(0, displayTendered - cartTotals.total);
+  const displayTendered = totalTenderedEntered;
+  const changeDue = Math.max(0, totalTenderedEntered - cartTotals.total);
 
   const clearTenders = () => {
     setTenderAmounts({
@@ -747,9 +818,11 @@ export default function PosPage() {
     const outcome = await offlineSubmit<{ document: Parameters<typeof A4DocumentPrintout>[0]['doc'] }>({
       companyId: session?.company.id ?? '',
       entityType: 'SALES_DOC',
-      summary: `POS Quotation by ${repLabel} (${quotePayload.currencyCode})`,
-      payload: quotePayload,
+      action: editingDocId ? 'UPDATE_DRAFT' : 'CREATE',
+      summary: `${editingDocId ? 'Updated' : 'POS'} Quotation by ${repLabel} (${quotePayload.currencyCode})`,
+      payload: editingDocId ? { ...quotePayload, id: editingDocId, action: 'UPDATE_DRAFT' } : quotePayload,
       onlineEndpoint: '/api/sales/documents',
+      onlineMethod: editingDocId ? 'PATCH' : 'POST',
     });
     if (outcome.mode === 'OFFLINE_QUEUED') {
       notify(
@@ -759,15 +832,19 @@ export default function PosPage() {
       setCart([]);
       setOrderNumber('');
       setRecalledQuoteId(null);
+      setEditingDocId(null);
+      setEditingDocNumber(null);
       return;
     }
-    notify(`Quotation ${outcome.data.document.docNumber} saved by ${repLabel}.`);
+    notify(`Quotation ${outcome.data.document.docNumber} ${editingDocId ? 'updated' : 'saved'} by ${repLabel}.`);
     setQuotePreview(outcome.data.document);
     setCart([]);
     setOrderNumber('');
     setRecalledQuoteId(null);
+    setEditingDocId(null);
+    setEditingDocNumber(null);
     await loadPos();
-  }, [cart, customerId, customers, session, salesmanCode, salesmanName, posCurrency, orderNumber, overallDiscountPct, custDetails, selectedCustomer, notify, loadPos]);
+  }, [cart, customerId, customers, session, salesmanCode, salesmanName, posCurrency, orderNumber, overallDiscountPct, custDetails, selectedCustomer, editingDocId, notify, loadPos]);
 
   const submitSplitSale = useCallback(async () => {
     if (!openShift) {
@@ -1051,6 +1128,309 @@ export default function PosPage() {
     [openShift, cart, mode, customerId, recalledQuoteId, cartTotals.total, enteredPayments.length, tenderAmounts, submitSplitSale, salesmanCode, salesmanName, posCurrency, session, overallDiscountPct, custDetails, orderNumber, offlineQueue, notify, loadPos, printThermalReceipt]
   );
 
+  const unifiedPosDocuments = useMemo<UnifiedPosDocItem[]>(() => {
+    const mappedSalesDocs: UnifiedPosDocItem[] = posDocuments
+      .filter((d) => ['QUOTATION', 'PROFORMA', 'SALES_ORDER', 'TAX_INVOICE', 'CREDIT_NOTE'].includes(d.docType))
+      .map((d) => {
+        const mappedType: UnifiedPosDocItem['docType'] =
+          d.docType === 'CREDIT_NOTE'
+            ? 'CREDIT_NOTE'
+            : d.docType === 'TAX_INVOICE'
+              ? 'TAX_INVOICE'
+              : 'QUOTATION';
+        const snap = d.customerSnapshotJson ?? null;
+        return {
+          key: `doc-${d.id}`,
+          source: 'SALES_DOC',
+          rawId: d.id,
+          docNumber: d.docNumber,
+          docType: mappedType,
+          status: d.status ?? 'POSTED',
+          docDate: d.docDate,
+          accountCode: snap?.accountCode || d.customer?.code || 'CASHUS',
+          accountName: snap?.name || d.customer?.name || 'Walk-In Customer',
+          telephone: snap?.phone || d.customer?.phone || '',
+          salesRep: snap?.salesRep || d.salesCode || '',
+          currencyCode: d.currencyCode || 'USD',
+          overallDiscountPct: Number(d.overallDiscountPct ?? 0),
+          subtotalForeign: Number(d.subtotalForeign ?? d.totalForeign ?? 0),
+          taxForeign: Number(d.taxForeign ?? 0),
+          totalForeign: Number(d.totalForeign ?? 0),
+          amountPaidForeign: Number(d.amountPaidForeign ?? 0),
+          balanceForeign: Number(d.balanceForeign ?? 0),
+          paymentSummary: d.reference || mappedType.replace('_', ' '),
+          notes: d.notes ?? null,
+          reference: d.reference ?? null,
+          customerId: d.customerId,
+          customer: d.customer,
+          customerSnapshotJson: snap,
+          rawSalesDoc: d,
+          lines: (d.lines ?? []).map((l) => ({
+            productId: l.productId ?? null,
+            itemCode: l.itemCode,
+            description: l.description,
+            qty: Number(l.qty),
+            qtyLeft: Number(l.qty),
+            unitPriceForeign: Number(l.unitPriceForeign),
+            discountPct: Number(l.discountPct ?? 0),
+            taxRate: Number(l.taxRate ?? 15),
+            lineSubtotalForeign: Number(l.lineSubtotalForeign ?? l.qty * l.unitPriceForeign),
+            lineTaxForeign: Number(l.lineTaxForeign ?? 0),
+            lineTotalForeign: Number(l.lineTotalForeign ?? l.qty * l.unitPriceForeign),
+          })),
+        };
+      });
+
+    const mappedPos: UnifiedPosDocItem[] = sales.map((s) => {
+      const mappedType: UnifiedPosDocItem['docType'] =
+        s.saleType === 'REFUND' ? 'CREDIT_NOTE' : 'TAX_INVOICE';
+      return {
+        key: `pos-${s.id}`,
+        source: 'POS_SALE',
+        rawId: s.id,
+        docNumber: s.receiptNumber,
+        docType: mappedType,
+        status: s.status || 'POSTED',
+        docDate: s.saleDate,
+        accountCode: s.customer?.code || 'CASHUS',
+        accountName: s.customer?.name || 'CASH',
+        telephone: s.customer?.phone || '',
+        salesRep: [s.salesmanCode, s.salesmanName].filter(Boolean).join(' '),
+        currencyCode: s.currencyCode || 'USD',
+        overallDiscountPct: 0,
+        subtotalForeign: Number(s.subtotalForeign),
+        taxForeign: Number(s.taxForeign),
+        totalForeign: Number(s.totalForeign),
+        amountPaidForeign: s.payments.some((p) => p.paymentMethod === 'CREDIT_ACCOUNT')
+          ? 0
+          : Number(s.totalForeign),
+        balanceForeign: s.payments.some((p) => p.paymentMethod === 'CREDIT_ACCOUNT')
+          ? Number(s.totalForeign)
+          : 0,
+        tenderedForeign: Number(s.tenderedForeign),
+        changeForeign: Number(s.changeForeign),
+        paymentSummary: s.payments.map((p) => p.paymentMethod).join(' + ') || 'CASH',
+        notes: s.notes ?? null,
+        reference: s.payments.map((p) => p.paymentMethod).join(' + ') || 'POS',
+        customerId: s.customer?.id ?? null,
+        customer: s.customer,
+        rawPosSale: s,
+        lines: s.lines.map((l) => {
+          const rate = l.taxRate ?? 15;
+          const excl = rate > 0 ? Number((l.lineTotalForeign / (1 + rate / 100)).toFixed(2)) : l.lineTotalForeign;
+          return {
+            productId: l.productId ?? null,
+            itemCode: l.itemCode,
+            description: l.description,
+            qty: Number(l.qty),
+            qtyLeft: Number(l.qty),
+            unitPriceForeign: Number(l.unitPriceForeign),
+            discountPct: Number(l.discountPct ?? 0),
+            taxRate: rate,
+            lineSubtotalForeign: excl,
+            lineTaxForeign: Number((l.lineTotalForeign - excl).toFixed(2)),
+            lineTotalForeign: Number(l.lineTotalForeign),
+          };
+        }),
+      };
+    });
+
+    return [...mappedSalesDocs, ...mappedPos].sort(
+      (a, b) => new Date(b.docDate).getTime() - new Date(a.docDate).getTime()
+    );
+  }, [posDocuments, sales]);
+
+  const toPrintableSalesDoc = (doc: UnifiedPosDocItem): Parameters<typeof A4DocumentPrintout>[0]['doc'] => ({
+    docNumber: doc.docNumber,
+    docType: doc.docType,
+    docDate: doc.docDate,
+    currencyCode: doc.currencyCode,
+    pricingMode: 'INCLUSIVE',
+    subtotalForeign: doc.subtotalForeign,
+    taxForeign: doc.taxForeign,
+    totalForeign: doc.totalForeign,
+    amountPaidForeign: doc.amountPaidForeign,
+    balanceForeign: doc.balanceForeign,
+    notes: doc.notes,
+    reference: doc.reference,
+    salesCode: doc.salesRep || null,
+    customerSnapshotJson: doc.customerSnapshotJson ?? null,
+    customer: doc.customer ?? { code: doc.accountCode, name: doc.accountName, phone: doc.telephone },
+    lines: doc.lines.map((l) => ({
+      itemCode: l.itemCode,
+      description: l.description,
+      unit: 'Each',
+      qty: l.qty,
+      unitPriceForeign: l.unitPriceForeign,
+      discountPct: l.discountPct,
+      taxRate: l.taxRate,
+      lineSubtotalForeign: l.lineSubtotalForeign,
+      lineTaxForeign: l.lineTaxForeign,
+      lineTotalForeign: l.lineTotalForeign,
+    })),
+  });
+
+  const handleOpenReprintModal = useCallback(
+    (forceType?: 'ALL' | 'QUOTATION' | 'TAX_INVOICE' | 'CREDIT_NOTE') => {
+      const defFilter: 'ALL' | 'QUOTATION' | 'TAX_INVOICE' | 'CREDIT_NOTE' =
+        forceType ??
+        (mode === 'QUOTATION' ? 'QUOTATION' : mode === 'RETURNS' ? 'CREDIT_NOTE' : 'TAX_INVOICE');
+      setReprintFilter(defFilter);
+      setReprintSearch('');
+      setReprintTab(defFilter === 'QUOTATION' ? 'DOCUMENTS' : 'RECEIPTS');
+      const firstMatch = unifiedPosDocuments.find(
+        (d) => defFilter === 'ALL' || d.docType === defFilter
+      );
+      setSelectedReprintKey(firstMatch?.key ?? unifiedPosDocuments[0]?.key ?? '');
+      setShowReprintModal(true);
+      setShowActionsDropdown(false);
+    },
+    [mode, unifiedPosDocuments]
+  );
+
+  const handleOpenEditModal = useCallback(
+    (forceType?: 'ALL' | 'QUOTATION' | 'TAX_INVOICE' | 'CREDIT_NOTE') => {
+      const defFilter: 'ALL' | 'QUOTATION' | 'TAX_INVOICE' | 'CREDIT_NOTE' =
+        forceType ??
+        (mode === 'QUOTATION' ? 'QUOTATION' : mode === 'RETURNS' ? 'CREDIT_NOTE' : 'TAX_INVOICE');
+      setEditFilter(defFilter);
+      setEditSearch('');
+      const firstMatch = unifiedPosDocuments.find(
+        (d) => defFilter === 'ALL' || d.docType === defFilter
+      );
+      setSelectedEditKey(firstMatch?.key ?? unifiedPosDocuments[0]?.key ?? '');
+      setShowEditModal(true);
+      setShowActionsDropdown(false);
+    },
+    [mode, unifiedPosDocuments]
+  );
+
+  const loadDocumentIntoPosForEdit = (doc: UnifiedPosDocItem) => {
+    const nextMode =
+      doc.docType === 'QUOTATION' ? 'QUOTATION' : doc.docType === 'CREDIT_NOTE' ? 'RETURNS' : 'SALES';
+    setMode(nextMode);
+    if (doc.customerId) {
+      selectCustomer(doc.customerId);
+    } else {
+      setCustomerId('');
+      setCustDetails((prev) => ({
+        ...prev,
+        accountCode: doc.accountCode,
+        name: doc.accountName,
+        phone: doc.telephone,
+      }));
+    }
+    setPosCurrency(doc.currencyCode || session?.company.baseCurrencyCode || 'USD');
+    setOrderNumber(doc.reference || doc.docNumber);
+    setOverallDiscountPct(doc.overallDiscountPct || 0);
+    setCart(
+      doc.lines.map((l, idx) => ({
+        productId: l.productId || products.find((p) => p.code === l.itemCode)?.id || `line-${idx}`,
+        code: l.itemCode,
+        name: l.description,
+        qty: l.qty,
+        price: l.unitPriceForeign,
+        discountPct: l.discountPct,
+        taxRate: l.taxRate,
+      }))
+    );
+
+    const isEditableDraft =
+      doc.source === 'SALES_DOC' && ['DRAFT', 'SENT', 'ACCEPTED'].includes(doc.status);
+    if (isEditableDraft) {
+      setEditingDocId(doc.rawId);
+      setEditingDocNumber(doc.docNumber);
+      setRecalledQuoteId(null);
+      notify(`Editing Draft ${doc.docNumber} — save updates to overwrite this quotation cleanly.`);
+    } else {
+      setEditingDocId(null);
+      setEditingDocNumber(null);
+      setRecalledQuoteId(doc.source === 'SALES_DOC' && doc.docType === 'QUOTATION' ? doc.rawId : null);
+      notify(
+        `Loaded ${doc.docNumber} lines into 263 POS to process amended ${doc.docType === 'CREDIT_NOTE' ? 'Return / Credit Note' : 'Tax Invoice'} (posted original preserved for audit trail).`,
+        'info'
+      );
+    }
+    clearTenders();
+    setShowEditModal(false);
+  };
+
+  const handlePaymentTabPress = useCallback(
+    async (method: TenderMethod) => {
+      if (!openShift) {
+        notify('Open a cashier shift first.', 'error');
+        return;
+      }
+      if (cart.length === 0) {
+        notify(
+          mode === 'RETURNS'
+            ? 'Search or scan returned items to process a refund or credit note.'
+            : 'Search or scan at least one item to complete sale.',
+          'error'
+        );
+        return;
+      }
+      if (method === 'CREDIT_ACCOUNT' && !customerId) {
+        notify('Select a customer account (or add via Customer Details) for On-Account transactions.', 'error');
+        setShowCustomerDropdown(true);
+        return;
+      }
+
+      if (mode === 'RETURNS') {
+        await processTender(method);
+        return;
+      }
+
+      const total = Number(cartTotals.total.toFixed(2));
+      const existingVal = Number(tenderAmounts[method] || 0);
+
+      // Cash MUST be entered manually — never auto-fill Cash
+      if (method === 'CASH') {
+        if (existingVal <= 0 && totalTenderedEntered + 0.01 < total) {
+          cashInputRef.current?.focus();
+          notify('Enter the physical Cash amount given manually below <F2> Cash.', 'info');
+          return;
+        }
+        await processTender('CASH');
+        return;
+      }
+
+      // EcoCash, Card, ZIPIT, InnBucks, OneMoney, Bank Trans, On Account:
+      // 1st click auto-fills the exact remaining charged amount into the box below!
+      const otherTotal = enteredPayments
+        .filter((p) => p.method !== method)
+        .reduce((sum, p) => sum + p.amount, 0);
+      const remainingToCharge = Number(Math.max(0, total - otherTotal).toFixed(2));
+
+      if (existingVal <= 0 && remainingToCharge > 0) {
+        setTenderAmounts((prev) => ({
+          ...prev,
+          [method]: remainingToCharge.toFixed(2),
+        }));
+        notify(
+          `Filled ${method.replace('_', ' ')} with ${formatMoney(remainingToCharge, posCurrency || 'USD')}. Press again or click Complete Sale to post.`,
+          'info'
+        );
+        return;
+      }
+
+      await processTender(method);
+    },
+    [
+      openShift,
+      cart.length,
+      mode,
+      customerId,
+      cartTotals.total,
+      tenderAmounts,
+      totalTenderedEntered,
+      enteredPayments,
+      posCurrency,
+      notify,
+      processTender,
+    ]
+  );
+
   const handleSaveRestrictions = async () => {
     setSavingRestrictions(true);
     try {
@@ -1074,10 +1454,15 @@ export default function PosPage() {
     }
   };
 
-  // Pastel POS Function-Key Shortcuts (F2 Cash, F3 EcoCash, F4 Card, F5 Save Quote, F7 Bank Trans, F9 On Account)
+  // Pastel POS Function-Key Shortcuts (F2 Cash, F3 EcoCash, F4 Card, F5 Save Quote, F6-F10 Tenders, F12 Reprint)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (mode === 'SHIFTS') return;
+      if (e.key === 'F12') {
+        e.preventDefault();
+        handleOpenReprintModal();
+        return;
+      }
       if (e.ctrlKey && (e.key === 'd' || e.key === 'D')) {
         e.preventDefault();
         setCart((prev) => prev.slice(0, -1));
@@ -1091,33 +1476,37 @@ export default function PosPage() {
       }
       if (e.key === 'F2') {
         e.preventDefault();
-        void processTender('CASH');
+        void handlePaymentTabPress('CASH');
       } else if (e.key === 'F3') {
         e.preventDefault();
-        void processTender('ECOCASH');
+        void handlePaymentTabPress('ECOCASH');
       } else if (e.key === 'F4') {
         e.preventDefault();
-        void processTender('CARD');
+        void handlePaymentTabPress('CARD');
       } else if (e.key === 'F6') {
         e.preventDefault();
-        void processTender('ZIPIT');
+        setExtraTenderMethod('ZIPIT');
+        void handlePaymentTabPress('ZIPIT');
       } else if (e.key === 'F7') {
         e.preventDefault();
-        void processTender('BANK_TRANSFER');
+        setExtraTenderMethod('BANK_TRANSFER');
+        void handlePaymentTabPress('BANK_TRANSFER');
       } else if (e.key === 'F8') {
         e.preventDefault();
-        void processTender('INNBUCKS');
+        setExtraTenderMethod('INNBUCKS');
+        void handlePaymentTabPress('INNBUCKS');
       } else if (e.key === 'F9') {
         e.preventDefault();
-        void processTender('CREDIT_ACCOUNT');
+        void handlePaymentTabPress('CREDIT_ACCOUNT');
       } else if (e.key === 'F10') {
         e.preventDefault();
-        void processTender('ONEMONEY');
+        setExtraTenderMethod('ONEMONEY');
+        void handlePaymentTabPress('ONEMONEY');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mode, cart.length, processTender, savePosQuotation]);
+  }, [mode, cart.length, handlePaymentTabPress, savePosQuotation, handleOpenReprintModal]);
 
   const handleOpenShift = async () => {
     const branchId = shiftBranchId || session?.branches[0]?.id;
@@ -1298,7 +1687,7 @@ export default function PosPage() {
       title="263 POS"
       subtitle="Everyday POS Till • Shared Pastel Sequence (QT / INV / CN) with 263 Accounts"
       actions={
-        <div className="flex flex-wrap items-center gap-2 no-print">
+        <div className="flex flex-wrap items-center gap-2 no-print relative">
           <span
             className={`px-2 py-1 rounded text-[11px] font-bold ${
               isOnline
@@ -1318,87 +1707,592 @@ export default function PosPage() {
               {syncingOffline ? 'Syncing...' : `Sync ${offlineQueue.length} Queued`}
             </button>
           )}
-          {canConfigureRestrictions && (
-            <button
-              type="button"
-              onClick={() => {
-                setConfigSlot(salesmanCode);
-                setShowRestrictionsModal(true);
-              }}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            >
-              <ShieldAlert className="h-3.5 w-3.5 text-amber-600" /> Restrict Salesman Items
-            </button>
-          )}
           {openShift ? (
-            <>
-              <span className="px-2.5 py-1 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-xs font-semibold font-mono-num">
-                {openShift.shiftNumber} ({openShift.branch.name}) • Open
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowPaidOut((v) => !v)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-              >
-                Paid Out
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setCountedCash(String(openShift.expectedCashBase));
-                  setShowCloseShift((v) => !v);
-                }}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700"
-              >
-                <Lock className="h-3.5 w-3.5" /> Close Shift
-              </button>
-            </>
+            <span className="px-2.5 py-1 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-xs font-semibold font-mono-num">
+              {openShift.shiftNumber} • Open
+            </span>
           ) : (
-            <>
-              {session && session.branches.length > 1 && (
-                <select
-                  value={shiftBranchId}
-                  onChange={(e) => setShiftBranchId(e.target.value)}
-                  className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
-                >
-                  {session.branches.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-              {session && session.warehouses.length > 1 && (
-                <select
-                  value={shiftWarehouseId}
-                  onChange={(e) => setShiftWarehouseId(e.target.value)}
-                  className="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
-                >
-                  {session.warehouses.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.code}
-                    </option>
-                  ))}
-                </select>
-              )}
+            <div className="flex items-center gap-1.5">
               <input
                 type="number"
                 value={openingFloat}
                 onChange={(e) => setOpeningFloat(e.target.value)}
-                className="w-20 px-2 py-1.5 rounded border border-slate-300 text-xs font-mono-num"
+                title="Opening Cash Float"
+                className="w-16 px-2 py-1 rounded border border-slate-300 text-xs font-mono-num"
               />
               <button
                 type="button"
                 onClick={() => void handleOpenShift()}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-semibold bg-emerald-600 text-white"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-600 text-white"
               >
                 <Unlock className="h-3.5 w-3.5" /> Open Shift
               </button>
-            </>
+            </div>
           )}
+
+          {/* Dropdown hiding secondary till controls so main bar stays clean */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowActionsDropdown((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 shadow-xs"
+            >
+              <MoreHorizontal className="h-3.5 w-3.5 text-blue-600" />
+              <span>Till Menu</span>
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showActionsDropdown ? 'rotate-180' : ''}`} />
+            </button>
+
+            {showActionsDropdown && (
+              <div className="absolute right-0 top-full mt-1.5 w-60 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl py-1.5 z-50 text-xs">
+                <button
+                  type="button"
+                  onClick={() => handleOpenReprintModal()}
+                  className="w-full px-3.5 py-2 text-left flex items-center justify-between hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold"
+                >
+                  <span className="flex items-center gap-2">
+                    <Printer className="h-3.5 w-3.5 text-blue-600" /> Reprint POS Documents
+                  </span>
+                  <span className="text-[10px] text-slate-400">F12</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenEditModal()}
+                  className="w-full px-3.5 py-2 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold"
+                >
+                  <Pencil className="h-3.5 w-3.5 text-indigo-600" /> Edit / Select Document
+                </button>
+                <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                {canConfigureRestrictions && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfigSlot(salesmanCode);
+                      setShowRestrictionsModal(true);
+                      setShowActionsDropdown(false);
+                    }}
+                    className="w-full px-3.5 py-2 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <ShieldAlert className="h-3.5 w-3.5 text-amber-600" /> Restrict Salesman Items
+                  </button>
+                )}
+                {openShift ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPaidOut((v) => !v);
+                        setShowActionsDropdown(false);
+                      }}
+                      className="w-full px-3.5 py-2 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <Banknote className="h-3.5 w-3.5 text-emerald-600" /> Cash Paid Out / Drop
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCountedCash(String(openShift.expectedCashBase));
+                        setShowCloseShift((v) => !v);
+                        setShowActionsDropdown(false);
+                      }}
+                      className="w-full px-3.5 py-2 text-left flex items-center gap-2 text-amber-700 dark:text-amber-400 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold"
+                    >
+                      <Lock className="h-3.5 w-3.5" /> Close Shift &amp; Cash-Up
+                    </button>
+                  </>
+                ) : (
+                  session &&
+                  (session.branches.length > 1 || session.warehouses.length > 1) && (
+                    <div className="px-3.5 py-2 space-y-2 border-t border-slate-100 dark:border-slate-800">
+                      <select
+                        value={shiftBranchId}
+                        onChange={(e) => setShiftBranchId(e.target.value)}
+                        className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                      >
+                        {session.branches.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            Branch: {b.name}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={shiftWarehouseId}
+                        onChange={(e) => setShiftWarehouseId(e.target.value)}
+                        className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                      >
+                        {session.warehouses.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            Store: {w.code}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )
+                )}
+              </div>
+            )}
+          </div>
         </div>
       }
     >
+      {/* Reprint POS Documents Window (Pastel POS Two-Pane Preview Style) */}
+      {showReprintModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-5 no-print">
+          <div className="w-full max-w-4xl bg-[#eceef2] dark:bg-slate-900 rounded-xl border-2 border-slate-400 dark:border-slate-700 shadow-2xl overflow-hidden text-xs">
+            <div className="px-4 py-2.5 bg-gradient-to-r from-[#0f172a] via-[#1e3a8a] to-[#2563eb] text-white flex items-center justify-between">
+              <div className="flex items-center gap-2 font-bold text-sm">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/263smartbooks-mark.png" alt="263" className="h-5 w-5 rounded object-contain" />
+                <span>Reprint POS Documents</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowReprintModal(false)}
+                className="p-1 rounded hover:bg-white/15"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {(() => {
+              const filteredDocs = unifiedPosDocuments.filter((d) => {
+                if (reprintFilter !== 'ALL' && d.docType !== reprintFilter) return false;
+                const q = reprintSearch.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  d.docNumber.toLowerCase().includes(q) ||
+                  d.accountCode.toLowerCase().includes(q) ||
+                  d.accountName.toLowerCase().includes(q)
+                );
+              });
+              const activeDoc =
+                filteredDocs.find((d) => d.key === selectedReprintKey) ?? filteredDocs[0] ?? null;
+
+              return (
+                <div className="p-3.5 space-y-3">
+                  {/* Type Filter + Search Row */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold text-slate-700 dark:text-slate-300">Document Type:</span>
+                      <select
+                        value={reprintFilter}
+                        onChange={(e) => {
+                          const v = e.target.value as 'ALL' | 'QUOTATION' | 'TAX_INVOICE' | 'CREDIT_NOTE';
+                          setReprintFilter(v);
+                          const nextFirst = unifiedPosDocuments.find((d) => v === 'ALL' || d.docType === v);
+                          setSelectedReprintKey(nextFirst?.key ?? '');
+                        }}
+                        className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                      >
+                        <option value="QUOTATION">Quotations</option>
+                        <option value="TAX_INVOICE">Tax Invoices</option>
+                        <option value="CREDIT_NOTE">Returns / Credit Notes</option>
+                        <option value="ALL">All Documents</option>
+                      </select>
+                    </div>
+                    <input
+                      value={reprintSearch}
+                      onChange={(e) => setReprintSearch(e.target.value)}
+                      placeholder="Search Document # or Customer..."
+                      className="w-60 px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+
+                  {/* Two-Pane Body matching Pastel Reprint Window */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+                    <div className="lg:col-span-6 flex flex-col gap-2">
+                      <div className="bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-700 h-72 overflow-y-auto">
+                        <table className="w-full text-[11px]">
+                          <thead className="sticky top-0 bg-slate-200 dark:bg-slate-800 border-b border-slate-300 dark:border-slate-700 text-left">
+                            <tr>
+                              <th className="px-2 py-1.5">Document Number</th>
+                              <th className="px-2 py-1.5">Date</th>
+                              <th className="px-2 py-1.5">Account Code</th>
+                              <th className="px-2 py-1.5">Account Name</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredDocs.length === 0 ? (
+                              <tr>
+                                <td colSpan={4} className="p-6 text-center text-slate-400">
+                                  No matching documents found.
+                                </td>
+                              </tr>
+                            ) : (
+                              filteredDocs.map((d) => {
+                                const isSel = activeDoc?.key === d.key;
+                                return (
+                                  <tr
+                                    key={d.key}
+                                    onClick={() => setSelectedReprintKey(d.key)}
+                                    className={`cursor-pointer border-b border-slate-100 dark:border-slate-800 ${
+                                      isSel
+                                        ? 'bg-blue-600 text-white font-semibold'
+                                        : 'hover:bg-blue-50 dark:hover:bg-slate-800/70'
+                                    }`}
+                                  >
+                                    <td className="px-2 py-1 font-mono-num">{d.docNumber}</td>
+                                    <td className="px-2 py-1 font-mono-num">
+                                      {new Date(d.docDate).toLocaleDateString()}
+                                    </td>
+                                    <td className="px-2 py-1">{d.accountCode}</td>
+                                    <td className="px-2 py-1 truncate max-w-[140px]">{d.accountName}</td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* Bottom Format Tabs inside Left Pane */}
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setReprintTab('DOCUMENTS')}
+                          className={`py-2 rounded border font-bold shadow-xs ${
+                            reprintTab === 'DOCUMENTS'
+                              ? 'bg-[#0f172a] text-white border-[#0f172a]'
+                              : 'bg-white dark:bg-slate-800 border-slate-400 dark:border-slate-700'
+                          }`}
+                        >
+                          Documents (A4 / PDF)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReprintTab('RECEIPTS')}
+                          className={`py-2 rounded border font-bold shadow-xs ${
+                            reprintTab === 'RECEIPTS'
+                              ? 'bg-[#0f172a] text-white border-[#0f172a]'
+                              : 'bg-white dark:bg-slate-800 border-slate-400 dark:border-slate-700'
+                          }`}
+                        >
+                          Receipts (80mm Slip)
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Right Pane: Live Document / Receipt Preview */}
+                    <div className="lg:col-span-6 bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-700 h-80 overflow-y-auto p-3.5 font-mono text-[11px] text-slate-900 dark:text-slate-100">
+                      {!activeDoc ? (
+                        <div className="h-full flex items-center justify-center text-slate-400">
+                          Select a document on the left to preview
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <div className="flex justify-between font-bold">
+                            <span>
+                              {activeDoc.docType === 'QUOTATION'
+                                ? 'Quotation / Proforma'
+                                : activeDoc.docType === 'CREDIT_NOTE'
+                                  ? 'Credit Note / Return'
+                                  : 'Tax Invoice'}
+                            </span>
+                            <span>{activeDoc.docNumber}</span>
+                          </div>
+                          <div className="flex justify-between text-slate-600 dark:text-slate-400">
+                            <span>{new Date(activeDoc.docDate).toLocaleDateString()}</span>
+                            <span>{new Date(activeDoc.docDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                          </div>
+
+                          <div className="pt-1 border-t border-dashed border-slate-300 dark:border-slate-700">
+                            <div className="font-bold">{session?.company.tradingName || session?.company.name}</div>
+                            {session?.company.address1 && <div>{session.company.address1}</div>}
+                            {session?.company.city && <div>{session.company.city}</div>}
+                            <div className="pt-1">
+                              {session?.company.taxNumber && <div>BP / TIN: {session.company.taxNumber}</div>}
+                              {session?.company.vatNumber && <div>VAT No.: {session.company.vatNumber}</div>}
+                              {session?.company.phone && <div>Tel: {session.company.phone}</div>}
+                            </div>
+                          </div>
+
+                          <div className="pt-1 border-t border-dashed border-slate-300 dark:border-slate-700">
+                            <div>
+                              Customer: <strong>{activeDoc.accountCode} — {activeDoc.accountName}</strong>
+                            </div>
+                            {activeDoc.salesRep && <div>Sales Rep: {activeDoc.salesRep}</div>}
+                          </div>
+
+                          <div className="pt-1 border-t border-dashed border-slate-300 dark:border-slate-700">
+                            <div className="grid grid-cols-12 font-bold border-b border-slate-300 pb-0.5 mb-1">
+                              <span className="col-span-3">Code</span>
+                              <span className="col-span-5">Description</span>
+                              <span className="col-span-2 text-right">Qty</span>
+                              <span className="col-span-2 text-right">Value</span>
+                            </div>
+                            {activeDoc.lines.map((l, idx) => (
+                              <div key={`${l.itemCode}-${idx}`} className="grid grid-cols-12 py-0.5">
+                                <span className="col-span-3 truncate">{l.itemCode}</span>
+                                <span className="col-span-5 truncate">{l.description}</span>
+                                <span className="col-span-2 text-right">{l.qty.toFixed(2)}</span>
+                                <span className="col-span-2 text-right">{l.lineTotalForeign.toFixed(2)}</span>
+                              </div>
+                            ))}
+                          </div>
+
+                          <div className="pt-1 border-t border-dashed border-slate-300 dark:border-slate-700 space-y-0.5">
+                            <div className="flex justify-between">
+                              <span>VAT / Tax:</span>
+                              <span>{formatMoney(activeDoc.taxForeign, activeDoc.currencyCode)}</span>
+                            </div>
+                            <div className="flex justify-between font-bold text-xs">
+                              <span>TOTAL ({activeDoc.currencyCode}):</span>
+                              <span>{formatMoney(activeDoc.totalForeign, activeDoc.currencyCode)}</span>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Modal Footer Actions */}
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    {activeDoc && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (session) {
+                              void generateSalesDocumentPdf(toPrintableSalesDoc(activeDoc), session.company);
+                            }
+                          }}
+                          className="px-3.5 py-1.5 rounded border border-slate-400 bg-white dark:bg-slate-800 font-bold hover:bg-slate-50 inline-flex items-center gap-1"
+                        >
+                          <Download className="h-3.5 w-3.5" /> PDF
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (reprintTab === 'RECEIPTS' && activeDoc.rawPosSale) {
+                              printThermalReceipt(activeDoc.rawPosSale);
+                            } else {
+                              setQuotePreview(toPrintableSalesDoc(activeDoc));
+                              setShowReprintModal(false);
+                              setTimeout(() => window.print(), 250);
+                            }
+                          }}
+                          className="px-6 py-1.5 rounded bg-[#0f172a] hover:bg-slate-800 text-white font-bold inline-flex items-center gap-1.5 shadow-xs"
+                        >
+                          <Printer className="h-3.5 w-3.5" /> Print
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowReprintModal(false)}
+                      className="px-5 py-1.5 rounded border border-slate-400 bg-white dark:bg-slate-800 font-bold hover:bg-slate-50"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* Edit / Reference Document Window (Master List + Lower Details Grid) */}
+      {showEditModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-5 no-print">
+          <div className="w-full max-w-4xl bg-[#eceef2] dark:bg-slate-900 rounded-xl border-2 border-slate-400 dark:border-slate-700 shadow-2xl overflow-hidden text-xs">
+            <div className="px-4 py-2.5 bg-gradient-to-r from-[#0f172a] via-[#1e3a8a] to-[#2563eb] text-white flex items-center justify-between">
+              <div className="flex items-center gap-2 font-bold text-sm">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/263smartbooks-mark.png" alt="263" className="h-5 w-5 rounded object-contain" />
+                <span>Reference Document — Edit / Recall Transaction</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEditModal(false)}
+                className="p-1 rounded hover:bg-white/15"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {(() => {
+              const filteredDocs = unifiedPosDocuments.filter((d) => {
+                if (editFilter !== 'ALL' && d.docType !== editFilter) return false;
+                const q = editSearch.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  d.docNumber.toLowerCase().includes(q) ||
+                  d.accountCode.toLowerCase().includes(q) ||
+                  d.accountName.toLowerCase().includes(q)
+                );
+              });
+              const activeDoc =
+                filteredDocs.find((d) => d.key === selectedEditKey) ?? filteredDocs[0] ?? null;
+
+              return (
+                <div className="p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={editFilter}
+                        onChange={(e) => {
+                          const v = e.target.value as 'ALL' | 'QUOTATION' | 'TAX_INVOICE' | 'CREDIT_NOTE';
+                          setEditFilter(v);
+                          const nextFirst = unifiedPosDocuments.find((d) => v === 'ALL' || d.docType === v);
+                          setSelectedEditKey(nextFirst?.key ?? '');
+                        }}
+                        className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                      >
+                        <option value="QUOTATION">Quotations (Editable Drafts)</option>
+                        <option value="TAX_INVOICE">Tax Invoices</option>
+                        <option value="CREDIT_NOTE">Returns / Credit Notes</option>
+                        <option value="ALL">All Documents</option>
+                      </select>
+                      <input
+                        value={editSearch}
+                        onChange={(e) => setEditSearch(e.target.value)}
+                        placeholder="Search document # or account..."
+                        className="w-56 px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!activeDoc}
+                        onClick={() => activeDoc && loadDocumentIntoPosForEdit(activeDoc)}
+                        className="px-5 py-1.5 rounded bg-[#0f172a] hover:bg-slate-800 text-white font-bold disabled:opacity-45 shadow-xs"
+                      >
+                        Select
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowEditModal(false)}
+                        className="px-4 py-1.5 rounded border border-slate-400 bg-white dark:bg-slate-800 font-bold"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Upper Table: Document Header List */}
+                  <div className="bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-700 h-44 overflow-y-auto">
+                    <table className="w-full text-[11px]">
+                      <thead className="sticky top-0 bg-slate-200 dark:bg-slate-800 border-b border-slate-300 dark:border-slate-700 text-left">
+                        <tr>
+                          <th className="px-2 py-1">Document Number</th>
+                          <th className="px-2 py-1">Account Code</th>
+                          <th className="px-2 py-1">Account Name</th>
+                          <th className="px-2 py-1">Document Date</th>
+                          <th className="px-2 py-1">Status</th>
+                          <th className="px-2 py-1 text-right">Total</th>
+                          <th className="px-2 py-1">Telephone</th>
+                          <th className="px-2 py-1">Sales Rep</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredDocs.length === 0 ? (
+                          <tr>
+                            <td colSpan={8} className="p-6 text-center text-slate-400">
+                              No documents found for this filter.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredDocs.map((d) => {
+                            const isSel = activeDoc?.key === d.key;
+                            return (
+                              <tr
+                                key={d.key}
+                                onClick={() => setSelectedEditKey(d.key)}
+                                onDoubleClick={() => loadDocumentIntoPosForEdit(d)}
+                                className={`cursor-pointer border-b border-slate-100 dark:border-slate-800 ${
+                                  isSel
+                                    ? 'bg-blue-600 text-white font-semibold'
+                                    : 'hover:bg-blue-50 dark:hover:bg-slate-800/70'
+                                }`}
+                              >
+                                <td className="px-2 py-1 font-mono-num">{d.docNumber}</td>
+                                <td className="px-2 py-1">{d.accountCode}</td>
+                                <td className="px-2 py-1 truncate max-w-[140px]">{d.accountName}</td>
+                                <td className="px-2 py-1 font-mono-num">
+                                  {new Date(d.docDate).toLocaleDateString()}
+                                </td>
+                                <td className="px-2 py-1">{d.status}</td>
+                                <td className="px-2 py-1 text-right font-mono-num">
+                                  {d.totalForeign.toFixed(2)}
+                                </td>
+                                <td className="px-2 py-1">{d.telephone || '—'}</td>
+                                <td className="px-2 py-1 truncate max-w-[100px]">{d.salesRep || '—'}</td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Show Details Checkbox matching Pastel Reference Document window */}
+                  <div className="flex items-center justify-between">
+                    <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={showEditDetails}
+                        onChange={(e) => setShowEditDetails(e.target.checked)}
+                      />
+                      <span>Show Details</span>
+                    </label>
+                    {activeDoc && (
+                      <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                        {activeDoc.source === 'SALES_DOC' &&
+                        ['DRAFT', 'SENT', 'ACCEPTED'].includes(activeDoc.status)
+                          ? `Draft ${activeDoc.docNumber} can be edited directly.`
+                          : `Posted ${activeDoc.docNumber} loads items to issue an amended / credit document.`}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Lower Table: Document Line Details */}
+                  {showEditDetails && (
+                    <div className="bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-700 h-36 overflow-y-auto">
+                      <table className="w-full text-[11px]">
+                        <thead className="sticky top-0 bg-slate-200 dark:bg-slate-800 border-b border-slate-300 dark:border-slate-700 text-left">
+                          <tr>
+                            <th className="px-2 py-1">Code</th>
+                            <th className="px-2 py-1">Description</th>
+                            <th className="px-2 py-1 text-right">Quantity</th>
+                            <th className="px-2 py-1 text-right">Qty Left</th>
+                            <th className="px-2 py-1 text-right">Unit Price</th>
+                            <th className="px-2 py-1 text-right">Line Total</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {!activeDoc || activeDoc.lines.length === 0 ? (
+                            <tr>
+                              <td colSpan={6} className="p-4 text-center text-slate-400">
+                                Select a document above to view line items.
+                              </td>
+                            </tr>
+                          ) : (
+                            activeDoc.lines.map((l, idx) => (
+                              <tr key={`${l.itemCode}-${idx}`} className="border-b border-slate-100 dark:border-slate-800">
+                                <td className="px-2 py-1 font-mono-num font-semibold">{l.itemCode}</td>
+                                <td className="px-2 py-1">{l.description}</td>
+                                <td className="px-2 py-1 text-right font-mono-num">{l.qty.toFixed(2)}</td>
+                                <td className="px-2 py-1 text-right font-mono-num">{l.qtyLeft.toFixed(2)}</td>
+                                <td className="px-2 py-1 text-right font-mono-num">
+                                  {l.unitPriceForeign.toFixed(2)}
+                                </td>
+                                <td className="px-2 py-1 text-right font-mono-num font-bold">
+                                  {l.lineTotalForeign.toFixed(2)}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
       {/* Admin / Manager Modal: Configure Restricted Items per Sales 1..20 */}
       {showRestrictionsModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print">
@@ -1676,12 +2570,12 @@ export default function PosPage() {
                 ))}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {mode === 'SALES' && (
                   <button
                     type="button"
                     onClick={() => setShowRecallQuotes((v) => !v)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-white/60 bg-white/90 text-[#1e1b4b] text-xs font-bold shadow-xs hover:bg-white"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/60 bg-white/90 text-[#1e1b4b] text-xs font-bold shadow-xs hover:bg-white"
                   >
                     <FileText className="h-3.5 w-3.5" />
                     <span>Recall Quote ({openQuotes.length})</span>
@@ -1693,13 +2587,23 @@ export default function PosPage() {
                   <button
                     type="button"
                     onClick={() => setShowRecallReceipts((v) => !v)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-white/60 bg-white/90 text-[#7f1d1d] text-xs font-bold shadow-xs hover:bg-white"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/60 bg-white/90 text-[#7f1d1d] text-xs font-bold shadow-xs hover:bg-white"
                   >
                     <Receipt className="h-3.5 w-3.5" />
                     <span>Recall Receipt</span>
                     <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showRecallReceipts ? 'rotate-180' : ''}`} />
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowOptionsDropdown((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-white/60 bg-white/90 text-slate-900 text-xs font-bold shadow-xs hover:bg-white"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-slate-600" />
+                  <span>Options ({posCurrency}{overallDiscountPct > 0 ? ` • ${overallDiscountPct}% Off` : ''})</span>
+                  <ChevronDown className={`h-3 w-3 transition-transform ${showOptionsDropdown ? 'rotate-180' : ''}`} />
+                </button>
 
                 <button
                   type="button"
@@ -1712,6 +2616,71 @@ export default function PosPage() {
                 </button>
               </div>
             </div>
+
+            {/* Pop-Down Till Options Card (Hides Currency, Order No, Overall Discount % until clicked) */}
+            {showOptionsDropdown && (
+              <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-lg border-2 border-slate-400 shadow-xl p-3 text-xs z-30">
+                <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-200 dark:border-slate-700">
+                  <span className="font-bold">Till Transaction Options</span>
+                  <button type="button" onClick={() => setShowOptionsDropdown(false)}>
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-bold mb-1">Currency</label>
+                    <select
+                      value={posCurrency}
+                      onChange={(e) => {
+                        const nextCurr = e.target.value;
+                        setPosCurrency(nextCurr);
+                        const nextRate =
+                          session?.currencies.find((c) => c.code === nextCurr)?.unitsPerBase ?? 1;
+                        setCart((prev) =>
+                          prev.map((item) => {
+                            const p = products.find((x) => x.id === item.productId);
+                            if (!p) return item;
+                            const baseP =
+                              selectedCustomer?.priceLevel === 'WHOLESALE' && (p.wholesalePrice ?? 0) > 0
+                                ? Number(p.wholesalePrice)
+                                : p.sellingPrice;
+                            return { ...item, price: Number((baseP * nextRate).toFixed(2)) };
+                          })
+                        );
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold"
+                    >
+                      {session?.currencies.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.code} — {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Order Number / Ref</label>
+                    <input
+                      value={orderNumber}
+                      onChange={(e) => setOrderNumber(e.target.value)}
+                      placeholder="Optional ref..."
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Overall Discount %</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.5"
+                      value={overallDiscountPct}
+                      onChange={(e) => setOverallDiscountPct(Number(e.target.value))}
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num font-bold"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Pop-Down Customer Details Card (Only visible when clicked) */}
             {showCustomerDropdown && (
@@ -1988,7 +2957,7 @@ export default function PosPage() {
               </div>
             )}
 
-            {/* Document Info (Left) + Digital Readouts (Right) */}
+            {/* Compact Document Info + Digital Readouts (Currency / Order / Discount neatly inside Options dropdown) */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-stretch">
               <div className="lg:col-span-4 bg-white/85 dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 rounded border border-black/25 p-2 space-y-1 text-[11px]">
                 <div className="flex items-center justify-between gap-2">
@@ -1997,11 +2966,13 @@ export default function PosPage() {
                     title="Shared sequence across 263 POS & 263 Accounts"
                     className="font-mono-num font-bold px-2 py-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded min-w-[115px] text-center"
                   >
-                    {mode === 'QUOTATION'
-                      ? nextNumbers.QUOTATION || 'QT-*Auto*'
-                      : mode === 'RETURNS'
-                      ? nextNumbers.CREDIT_NOTE || 'CN-*Auto*'
-                      : nextNumbers.TAX_INVOICE || 'INV-*Auto*'}
+                    {editingDocNumber && mode === 'QUOTATION'
+                      ? `${editingDocNumber} (EDIT)`
+                      : mode === 'QUOTATION'
+                        ? nextNumbers.QUOTATION || 'QT-*Auto*'
+                        : mode === 'RETURNS'
+                          ? nextNumbers.CREDIT_NOTE || 'CN-*Auto*'
+                          : nextNumbers.TAX_INVOICE || 'INV-*Auto*'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -2019,39 +2990,27 @@ export default function PosPage() {
                     ))}
                   </select>
                 </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-black dark:text-slate-300">Currency</span>
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="font-semibold text-black dark:text-slate-300 shrink-0">Salesman</span>
                   <select
-                    value={posCurrency}
-                    onChange={(e) => {
-                      const nextCurr = e.target.value;
-                      setPosCurrency(nextCurr);
-                      const nextRate =
-                        session?.currencies.find((c) => c.code === nextCurr)?.unitsPerBase ?? 1;
-                      setCart((prev) =>
-                        prev.map((item) => {
-                          const p = products.find((x) => x.id === item.productId);
-                          if (!p) return item;
-                          const baseP =
-                            selectedCustomer?.priceLevel === 'WHOLESALE' && (p.wholesalePrice ?? 0) > 0
-                              ? Number(p.wholesalePrice)
-                              : p.sellingPrice;
-                          return { ...item, price: Number((baseP * nextRate).toFixed(2)) };
-                        })
-                      );
-                    }}
-                    className="px-2 py-0.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded font-bold text-[11px]"
+                    value={salesmanCode}
+                    disabled={!canConfigureRestrictions}
+                    onChange={(e) => handleSalesmanChange(e.target.value)}
+                    className="px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-[11px]"
                   >
-                    {session?.currencies.map((c) => (
-                      <option key={c.code} value={c.code}>
-                        {c.code}
+                    {SALESMAN_SLOTS.map((slot) => (
+                      <option key={slot.code} value={slot.code}>
+                        {slot.label}
                       </option>
                     ))}
                   </select>
-                </div>
-                <div className="text-center font-bold tracking-wide text-[10px] py-0.5 bg-slate-200/80 dark:bg-slate-800 rounded text-black dark:text-slate-200">
-                  {custDetails.name || selectedCustomer?.name || tillTheme.labelTag}
-                  {selectedCustomer?.priceLevel === 'WHOLESALE' ? ' • WHOLESALE' : ''}
+                  <input
+                    value={salesmanName}
+                    readOnly={!canConfigureRestrictions}
+                    onChange={(e) => setSalesmanName(e.target.value)}
+                    placeholder="Rep name..."
+                    className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-medium text-blue-700 dark:text-blue-300 focus:outline-none"
+                  />
                 </div>
               </div>
 
@@ -2065,7 +3024,7 @@ export default function PosPage() {
 
                 <div className="bg-white/95 dark:bg-slate-900 text-black dark:text-white rounded border border-black/30 p-2 flex flex-col justify-between text-right">
                   <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                    Tendered ({totalTenderedEntered > 0 ? 'Entered Below' : 'Auto'})
+                    Tendered {totalTenderedEntered > 0 ? '(Entered)' : ''}
                   </div>
                   <div className="text-xl sm:text-2xl lg:text-3xl font-bold font-mono-num text-blue-700 dark:text-emerald-400">
                     {formatMoney(mode === 'QUOTATION' ? 0 : displayTendered, baseCurr)}
@@ -2078,65 +3037,6 @@ export default function PosPage() {
                     {formatMoney(mode === 'QUOTATION' ? 0 : changeDue, baseCurr)}
                   </div>
                 </div>
-              </div>
-            </div>
-
-            {/* Secondary Row: Salesman (Sales 1..20 + Typed Name) | Order Number | Overall Discount % */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 text-[11px]">
-              <div className="lg:col-span-6 flex flex-wrap items-center gap-1.5 bg-white/90 dark:bg-slate-900 text-black dark:text-white px-2.5 py-1 rounded border border-black/25">
-                <span className="font-bold shrink-0">Salesman</span>
-                <select
-                  value={salesmanCode}
-                  disabled={!canConfigureRestrictions}
-                  onChange={(e) => handleSalesmanChange(e.target.value)}
-                  className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-black dark:text-white disabled:opacity-75"
-                >
-                  {SALESMAN_SLOTS.map((slot) => (
-                    <option key={slot.code} value={slot.code}>
-                      {slot.label}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  value={salesmanName}
-                  readOnly={!canConfigureRestrictions}
-                  onChange={(e) => setSalesmanName(e.target.value)}
-                  placeholder="Write salesperson name..."
-                  className="flex-1 min-w-[130px] px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-medium text-blue-700 dark:text-blue-300 focus:outline-none read-only:bg-slate-100 dark:read-only:bg-slate-800/70"
-                />
-                {session?.user.username && (
-                  <span className="text-[10px] font-mono-num text-slate-500">
-                    @{session.user.username}
-                  </span>
-                )}
-                {activeRestrictedIds.size > 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 text-[10px] font-bold">
-                    {activeRestrictedIds.size} restricted
-                  </span>
-                )}
-              </div>
-
-              <div className="lg:col-span-3 flex items-center gap-2 bg-white/90 dark:bg-slate-900 text-black dark:text-white px-2.5 py-1 rounded border border-black/25">
-                <span className="font-bold shrink-0">Order No.</span>
-                <input
-                  value={orderNumber}
-                  onChange={(e) => setOrderNumber(e.target.value)}
-                  placeholder="Optional ref..."
-                  className="flex-1 min-w-0 bg-transparent font-mono-num focus:outline-none"
-                />
-              </div>
-
-              <div className="lg:col-span-3 flex items-center justify-between gap-2 bg-white/90 dark:bg-slate-900 text-black dark:text-white px-2.5 py-1 rounded border border-black/25">
-                <span className="font-bold">Overall Discount %</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  step="0.5"
-                  value={overallDiscountPct}
-                  onChange={(e) => setOverallDiscountPct(Number(e.target.value))}
-                  className="w-16 text-right bg-transparent font-mono-num font-bold focus:outline-none"
-                />
               </div>
             </div>
           </div>
@@ -2432,56 +3332,208 @@ export default function PosPage() {
             </div>
           </div>
 
-          {/* Bottom Pastel POS Chrome Function-Key Bar with Direct Amount Inputs Under Each Tab */}
+          {/* Bottom Pastel POS Chrome Bar: 5 Clean Payment Columns (with Dropdown for Extra Wallets/Bank) + <F12> Reprint & Edit */}
           <div className={`p-2.5 border-t border-black/25 space-y-2 ${tillTheme.chromeBand}`}>
             {mode === 'QUOTATION' ? (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold">
-                  Quotation Mode — generates Customer Quotation &amp; A4 printout without deducting stock.
+                  {editingDocNumber
+                    ? `Editing ${editingDocNumber} — updates saved draft without affecting inventory.`
+                    : 'Quotation Mode — generates Customer Quotation & A4 printout without deducting stock.'}
                 </span>
-                <button
-                  type="button"
-                  disabled={cart.length === 0}
-                  onClick={() => void savePosQuotation()}
-                  className={`inline-flex items-center gap-2 py-2 px-5 rounded border font-bold text-xs shadow-xs disabled:opacity-45 ${tillTheme.btnTile}`}
-                >
-                  <FileText className="h-4 w-4" />
-                  <span>&lt;F5 / F9&gt; Save &amp; Print A4 Quotation</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  {editingDocId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingDocId(null);
+                        setEditingDocNumber(null);
+                        setCart([]);
+                      }}
+                      className="px-3 py-2 rounded border border-slate-400 bg-white text-slate-900 text-xs font-bold"
+                    >
+                      New Blank Quote
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={cart.length === 0}
+                    onClick={() => void savePosQuotation()}
+                    className={`inline-flex items-center gap-2 py-2 px-5 rounded border font-bold text-xs shadow-xs disabled:opacity-45 ${tillTheme.btnTile}`}
+                  >
+                    <FileText className="h-4 w-4" />
+                    <span>
+                      &lt;F5 / F9&gt; {editingDocId ? `Update ${editingDocNumber}` : 'Save & Print A4 Quotation'}
+                    </span>
+                  </button>
+                </div>
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5">
-                  {TENDER_BUTTONS.map((btn) => (
-                    <div key={btn.method} className="flex flex-col gap-1">
-                      <button
-                        type="button"
-                        disabled={cart.length === 0}
-                        onClick={() => void processTender(btn.method)}
-                        className={`flex flex-col items-center justify-center py-1.5 px-2 rounded border text-xs font-bold shadow-xs disabled:opacity-45 transition-colors ${tillTheme.btnTile}`}
-                      >
-                        <div className="flex items-center gap-1">
-                          {tenderIcon(btn.method)}
-                          <span>&lt;{btn.fkey}&gt;</span>
-                        </div>
-                        <span>{mode === 'RETURNS' && btn.returnLabel ? btn.returnLabel : btn.label}</span>
-                      </button>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
+                  {/* 1. Cash <F2> (Manual Entry Required) */}
+                  <div className="flex flex-col gap-1">
+                    <button
+                      type="button"
+                      disabled={cart.length === 0}
+                      onClick={() => void handlePaymentTabPress('CASH')}
+                      className={`flex flex-col items-center justify-center py-1.5 px-2 rounded border text-xs font-bold shadow-xs disabled:opacity-45 transition-colors ${tillTheme.btnTile}`}
+                    >
+                      <div className="flex items-center gap-1">
+                        {tenderIcon('CASH')}
+                        <span>&lt;F2&gt;</span>
+                      </div>
+                      <span>{mode === 'RETURNS' ? 'Cash Refund' : 'Cash'}</span>
+                    </button>
+                    <input
+                      ref={cashInputRef}
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      disabled={mode === 'RETURNS'}
+                      value={tenderAmounts.CASH}
+                      onChange={(e) =>
+                        setTenderAmounts((prev) => ({ ...prev, CASH: e.target.value }))
+                      }
+                      placeholder={mode === 'RETURNS' ? 'Auto' : 'Enter Cash 0.00'}
+                      className="w-full px-2 py-1 rounded border border-black/30 bg-white dark:bg-slate-900 text-black dark:text-white text-right text-xs font-mono-num font-bold focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                    />
+                  </div>
 
-                      {/* Amount Given Input Box Directly Below Tender Tab */}
-                      <input
-                        type="number"
-                        step="0.01"
-                        min={0}
-                        disabled={mode === 'RETURNS'}
-                        value={tenderAmounts[btn.method]}
-                        onChange={(e) =>
-                          setTenderAmounts((prev) => ({ ...prev, [btn.method]: e.target.value }))
-                        }
-                        placeholder={mode === 'RETURNS' ? 'Auto' : 'Amount 0.00'}
-                        className="w-full px-2 py-1 rounded border border-black/30 bg-white dark:bg-slate-900 text-black dark:text-white text-right text-xs font-mono-num font-bold focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
-                      />
-                    </div>
-                  ))}
+                  {/* 2. EcoCash <F3> (Auto-fills Charged Amount when Clicked) */}
+                  <div className="flex flex-col gap-1">
+                    <button
+                      type="button"
+                      disabled={cart.length === 0}
+                      onClick={() => void handlePaymentTabPress('ECOCASH')}
+                      className={`flex flex-col items-center justify-center py-1.5 px-2 rounded border text-xs font-bold shadow-xs disabled:opacity-45 transition-colors ${tillTheme.btnTile}`}
+                    >
+                      <div className="flex items-center gap-1">
+                        {tenderIcon('ECOCASH')}
+                        <span>&lt;F3&gt;</span>
+                      </div>
+                      <span>EcoCash</span>
+                    </button>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      disabled={mode === 'RETURNS'}
+                      value={tenderAmounts.ECOCASH}
+                      onChange={(e) =>
+                        setTenderAmounts((prev) => ({ ...prev, ECOCASH: e.target.value }))
+                      }
+                      placeholder={mode === 'RETURNS' ? 'Auto' : 'Auto on tap'}
+                      className="w-full px-2 py-1 rounded border border-black/30 bg-white dark:bg-slate-900 text-black dark:text-white text-right text-xs font-mono-num font-bold focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                    />
+                  </div>
+
+                  {/* 3. Card <F4> (Auto-fills Charged Amount when Clicked) */}
+                  <div className="flex flex-col gap-1">
+                    <button
+                      type="button"
+                      disabled={cart.length === 0}
+                      onClick={() => void handlePaymentTabPress('CARD')}
+                      className={`flex flex-col items-center justify-center py-1.5 px-2 rounded border text-xs font-bold shadow-xs disabled:opacity-45 transition-colors ${tillTheme.btnTile}`}
+                    >
+                      <div className="flex items-center gap-1">
+                        {tenderIcon('CARD')}
+                        <span>&lt;F4&gt;</span>
+                      </div>
+                      <span>Card</span>
+                    </button>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      disabled={mode === 'RETURNS'}
+                      value={tenderAmounts.CARD}
+                      onChange={(e) =>
+                        setTenderAmounts((prev) => ({ ...prev, CARD: e.target.value }))
+                      }
+                      placeholder={mode === 'RETURNS' ? 'Auto' : 'Auto on tap'}
+                      className="w-full px-2 py-1 rounded border border-black/30 bg-white dark:bg-slate-900 text-black dark:text-white text-right text-xs font-mono-num font-bold focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                    />
+                  </div>
+
+                  {/* 4. Dropdown Payment Channel (Bank Trans / ZIPIT / InnBucks / OneMoney) */}
+                  {(() => {
+                    const extraMeta =
+                      EXTRA_DIGITAL_TENDERS.find((x) => x.method === extraTenderMethod) ??
+                      EXTRA_DIGITAL_TENDERS[0];
+                    return (
+                      <div className="flex flex-col gap-1">
+                        <div className={`flex flex-col items-center justify-center py-1 px-1.5 rounded border text-xs font-bold shadow-xs ${tillTheme.btnTile}`}>
+                          <div className="w-full flex items-center justify-between gap-1">
+                            <button
+                              type="button"
+                              disabled={cart.length === 0}
+                              onClick={() => void handlePaymentTabPress(extraMeta.method)}
+                              className="flex-1 flex items-center justify-center gap-1 text-xs font-bold disabled:opacity-45"
+                            >
+                              {tenderIcon(extraMeta.method)}
+                              <span>&lt;{extraMeta.fkey}&gt; {extraMeta.label}</span>
+                            </button>
+                          </div>
+                          <select
+                            aria-label="Other payment method"
+                            value={extraMeta.method}
+                            onChange={(e) => setExtraTenderMethod(e.target.value as TenderMethod)}
+                            className="mt-0.5 w-full bg-white/85 text-slate-900 rounded px-1 py-0 text-[10px] font-semibold border border-black/20 focus:outline-none"
+                          >
+                            {EXTRA_DIGITAL_TENDERS.map((opt) => (
+                              <option key={opt.method} value={opt.method}>
+                                {opt.label} ({opt.fkey})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min={0}
+                          disabled={mode === 'RETURNS'}
+                          value={tenderAmounts[extraMeta.method]}
+                          onChange={(e) =>
+                            setTenderAmounts((prev) => ({
+                              ...prev,
+                              [extraMeta.method]: e.target.value,
+                            }))
+                          }
+                          placeholder={mode === 'RETURNS' ? 'Auto' : 'Auto on tap'}
+                          className="w-full px-2 py-1 rounded border border-black/30 bg-white dark:bg-slate-900 text-black dark:text-white text-right text-xs font-mono-num font-bold focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                        />
+                      </div>
+                    );
+                  })()}
+
+                  {/* 5. On Account <F9> (Auto-fills Charged Amount when Clicked) */}
+                  <div className="flex flex-col gap-1">
+                    <button
+                      type="button"
+                      disabled={cart.length === 0}
+                      onClick={() => void handlePaymentTabPress('CREDIT_ACCOUNT')}
+                      className={`flex flex-col items-center justify-center py-1.5 px-2 rounded border text-xs font-bold shadow-xs disabled:opacity-45 transition-colors ${tillTheme.btnTile}`}
+                    >
+                      <div className="flex items-center gap-1">
+                        {tenderIcon('CREDIT_ACCOUNT')}
+                        <span>&lt;F9&gt;</span>
+                      </div>
+                      <span>{mode === 'RETURNS' ? 'On Account (Credit)' : 'On Account'}</span>
+                    </button>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      disabled={mode === 'RETURNS'}
+                      value={tenderAmounts.CREDIT_ACCOUNT}
+                      onChange={(e) =>
+                        setTenderAmounts((prev) => ({ ...prev, CREDIT_ACCOUNT: e.target.value }))
+                      }
+                      placeholder={mode === 'RETURNS' ? 'Auto' : 'Auto on tap'}
+                      className="w-full px-2 py-1 rounded border border-black/30 bg-white dark:bg-slate-900 text-black dark:text-white text-right text-xs font-mono-num font-bold focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                    />
+                  </div>
                 </div>
 
                 {mode === 'SALES' && enteredPayments.length > 0 && (
@@ -2516,6 +3568,31 @@ export default function PosPage() {
                 )}
               </>
             )}
+
+            {/* Pastel Bottom Utility Strip: <F12> Reprint | Edit | Clear/Next */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-black/15">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleOpenReprintModal()}
+                  className="px-3.5 py-1 rounded border border-black/30 bg-white/90 hover:bg-white text-slate-900 text-[11px] font-bold shadow-xs inline-flex items-center gap-1.5"
+                >
+                  <Printer className="h-3.5 w-3.5 text-blue-700" />
+                  <span>&lt;F12&gt; Reprint</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenEditModal()}
+                  className="px-3.5 py-1 rounded border border-black/30 bg-white/90 hover:bg-white text-slate-900 text-[11px] font-bold shadow-xs inline-flex items-center gap-1.5"
+                >
+                  <Pencil className="h-3.5 w-3.5 text-indigo-700" />
+                  <span>Edit Document</span>
+                </button>
+              </div>
+              <span className="text-[11px] font-medium opacity-85">
+                {custDetails.name || selectedCustomer?.name || tillTheme.labelTag}
+              </span>
+            </div>
           </div>
         </div>
       ) : (

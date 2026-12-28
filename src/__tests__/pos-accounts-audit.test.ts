@@ -44,7 +44,7 @@ import { POST as expensesPost } from '@/app/api/expenses/route';
 import { GET as financialsGet } from '@/app/api/reports/financials/route';
 import { GET as opsReportsGet } from '@/app/api/reports/operations/route';
 import { GET as salesReportsGet } from '@/app/api/reports/sales/route';
-import { POST as posPost } from '@/app/api/pos/route';
+import { GET as posGet, POST as posPost } from '@/app/api/pos/route';
 import { POST as usersPost } from '@/app/api/users/route';
 import { GET as notificationsGet, PATCH as notificationsPatch, PUT as notificationsPut } from '@/app/api/notifications/route';
 import { GET as backupsGet, POST as backupsPost } from '@/app/api/security/backups/route';
@@ -1555,5 +1555,57 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     );
     expect(confirmedRestore.status).toBe(200);
     expect((await confirmedRestore.json()).checksumVerified).toBe(true);
+
+    // 6. Edit Draft Quotation via PATCH /api/sales/documents & verify GET /api/pos returns posDocuments for Reprint/Edit
+    const draftQuoteRes = await salesDocsPost(
+      makeReq('/api/sales/documents', 'POST', {
+        docType: 'QUOTATION',
+        docDate: '2026-12-28',
+        branchId,
+        warehouseId,
+        customerId,
+        currencyCode: 'USD',
+        pricingMode: 'INCLUSIVE',
+        postImmediately: false,
+        lines: [
+          {
+            productId: wacProductId,
+            itemCode: 'AUD-INV',
+            description: '5kVA Hybrid Inverter',
+            qty: 1,
+            unitPriceForeign: 850,
+            taxRate: 15,
+          },
+        ],
+      })
+    );
+    expect(draftQuoteRes.status).toBe(201);
+    const draftDocId = (await draftQuoteRes.json()).document.id as string;
+
+    const editDraftRes = await salesDocsPatch(
+      makeReq('/api/sales/documents', 'PATCH', {
+        id: draftDocId,
+        action: 'UPDATE_DRAFT',
+        lines: [
+          {
+            productId: wacProductId,
+            itemCode: 'AUD-INV',
+            description: '5kVA Hybrid Inverter (Updated Qty)',
+            qty: 3,
+            unitPriceForeign: 850,
+            taxRate: 15,
+          },
+        ],
+      })
+    );
+    expect(editDraftRes.status).toBe(200);
+    const editedDoc = (await editDraftRes.json()).document;
+    expect(Number(editedDoc.totalForeign)).toBeCloseTo(2550, 2);
+
+    const posFetchRes = await posGet();
+    expect(posFetchRes.status).toBe(200);
+    const posFetchBody = await posFetchRes.json();
+    expect(Array.isArray(posFetchBody.posDocuments)).toBe(true);
+    expect(posFetchBody.posDocuments.some((d: { id: string }) => d.id === draftDocId)).toBe(true);
   }, 45000);
 });

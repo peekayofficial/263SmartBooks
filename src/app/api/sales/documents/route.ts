@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { PaymentMethod, PricingMode, SalesDocType } from '@prisma/client';
+import { PaymentMethod, PricingMode, Prisma, SalesDocType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { assertBranchAccess, hasModulePermission, requireModuleAuth } from '@/lib/auth';
 import { checkRequiresApproval, createNotification, notifyDailySalesUpdate } from '@/lib/security';
 import { createOrPostSalesDocument } from '@/lib/accounting/sales-posting';
+import { convertForeignToBase, resolveExchangeRate } from '@/lib/accounting/currency';
 import { peekNextDocumentNumbers } from '@/lib/sequence';
 import { recordAudit } from '@/lib/audit';
-import { toNum } from '@/lib/money';
+import { calculateDocumentLine, round2, toNum } from '@/lib/money';
 import { handleApiError } from '@/lib/api-utils';
 
 export async function GET(req: NextRequest) {
@@ -517,13 +518,50 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const ctx = await requireModuleAuth('TAX_INVOICES', 'EDIT');
-    const body = (await req.json()) as { id?: string; notes?: string; status?: string };
+    const body = (await req.json()) as {
+      id?: string;
+      notes?: string;
+      status?: string;
+      action?: string;
+      docDate?: string;
+      dueDate?: string | null;
+      expiryDate?: string | null;
+      customerId?: string;
+      salesCode?: string | null;
+      reference?: string | null;
+      reason?: string | null;
+      currencyCode?: string;
+      pricingMode?: PricingMode;
+      overallDiscountPct?: number;
+      customerSnapshotJson?: Record<string, string | null> | null;
+      lines?: {
+        productId?: string | null;
+        itemCode: string;
+        description: string;
+        unit?: string;
+        qty: number;
+        unitPriceForeign: number;
+        discountPct?: number;
+        taxCodeId?: string | null;
+        taxRate?: number;
+      }[];
+    };
     if (!body.id) {
       return NextResponse.json({ error: 'Document ID required.' }, { status: 400 });
     }
+    const rawCtx = await requireModuleAuth('TAX_INVOICES', 'EDIT', { allowReadOnlyLookup: true });
+    if (
+      !hasModulePermission(rawCtx, 'TAX_INVOICES', 'EDIT') &&
+      !hasModulePermission(rawCtx, 'QUOTATIONS', 'EDIT') &&
+      !hasModulePermission(rawCtx, 'POS', 'CREATE')
+    ) {
+      return NextResponse.json({ error: 'Permission denied: cannot edit sales documents.' }, { status: 403 });
+    }
+    const ctx = rawCtx;
+
     const existing = await prisma.salesDocument.findFirst({
       where: { id: body.id, companyId: ctx.company.id },
+      include: { lines: true },
     });
     if (!existing) {
       return NextResponse.json({ error: 'Sales document not found.' }, { status: 404 });
@@ -550,6 +588,140 @@ export async function PATCH(req: NextRequest) {
         { status: 403 }
       );
     }
+
+    if (body.lines && Array.isArray(body.lines) && body.lines.length > 0) {
+      const nextDate = body.docDate ? new Date(body.docDate) : existing.docDate;
+      const nextCurrency = body.currencyCode || existing.currencyCode;
+      const nextPricingMode = body.pricingMode || existing.pricingMode;
+      const overallDisc = Number(body.overallDiscountPct ?? existing.overallDiscountPct);
+      const rateInfo = await resolveExchangeRate(ctx.company.id, nextCurrency, nextDate);
+
+      let subtotalForeign = 0;
+      let taxForeign = 0;
+      let totalForeign = 0;
+
+      const computedLines = body.lines.map((line, index) => {
+        const effectiveTax = ctx.company.vatEnabled ? Number(line.taxRate ?? 15) : 0;
+        const calc = calculateDocumentLine({
+          qty: Number(line.qty),
+          unitPrice: Number(line.unitPriceForeign),
+          discountPct: Number(line.discountPct ?? 0),
+          taxRate: effectiveTax,
+          pricingMode: nextPricingMode,
+          overallDiscountPct: overallDisc,
+        });
+        subtotalForeign = round2(subtotalForeign + calc.lineSubtotalExcl);
+        taxForeign = round2(taxForeign + calc.lineTax);
+        totalForeign = round2(totalForeign + calc.lineTotalIncl);
+
+        return {
+          lineNumber: index + 1,
+          productId: line.productId ?? null,
+          warehouseId: existing.warehouseId,
+          itemCode: line.itemCode,
+          description: line.description,
+          unit: line.unit || 'Each',
+          qty: line.qty,
+          originalQty: line.qty,
+          unitPriceForeign: line.unitPriceForeign,
+          discountPct: line.discountPct ?? 0,
+          taxCodeId: line.taxCodeId ?? null,
+          taxRate: effectiveTax,
+          lineSubtotalForeign: calc.lineSubtotalExcl,
+          lineTaxForeign: calc.lineTax,
+          lineTotalForeign: calc.lineTotalIncl,
+          costPriceBase: 0,
+          lineCogsBase: 0,
+        };
+      });
+
+      const updated = await prisma.$transaction(async (tx) => {
+        await tx.salesDocumentLine.deleteMany({ where: { salesDocumentId: existing.id } });
+        return tx.salesDocument.update({
+          where: { id: existing.id },
+          data: {
+            docDate: nextDate,
+            dueDate: body.dueDate !== undefined ? (body.dueDate ? new Date(body.dueDate) : null) : existing.dueDate,
+            expiryDate:
+              body.expiryDate !== undefined
+                ? body.expiryDate
+                  ? new Date(body.expiryDate)
+                  : null
+                : existing.expiryDate,
+            customerId: body.customerId ?? existing.customerId,
+            salesCode: body.salesCode !== undefined ? body.salesCode : existing.salesCode,
+            reference: body.reference !== undefined ? body.reference : existing.reference,
+            reason: body.reason !== undefined ? body.reason : existing.reason,
+            notes: body.notes !== undefined ? body.notes : existing.notes,
+            currencyCode: nextCurrency,
+            exchangeRate: rateInfo.rateToBase,
+            pricingMode: nextPricingMode,
+            overallDiscountPct: overallDisc,
+            subtotalForeign,
+            taxForeign,
+            totalForeign,
+            subtotalBase: convertForeignToBase(subtotalForeign, rateInfo.rateToBase),
+            taxBase: convertForeignToBase(taxForeign, rateInfo.rateToBase),
+            totalBase: convertForeignToBase(totalForeign, rateInfo.rateToBase),
+            customerSnapshotJson:
+              body.customerSnapshotJson !== undefined
+                ? body.customerSnapshotJson
+                  ? (body.customerSnapshotJson as Prisma.InputJsonValue)
+                  : Prisma.JsonNull
+                : undefined,
+            lines: { create: computedLines },
+          },
+          include: { customer: true, lines: { orderBy: { lineNumber: 'asc' } }, branch: true, warehouse: true },
+        });
+      });
+
+      await recordAudit({
+        companyId: ctx.company.id,
+        userId: ctx.user.id,
+        username: ctx.user.username,
+        userName: ctx.user.name,
+        sessionId: ctx.sessionId,
+        ipAddress: ctx.ipAddress,
+        module: existing.docType === 'QUOTATION' ? 'QUOTATIONS' : 'POS',
+        action: 'UPDATE_DRAFT_DOCUMENT',
+        entityType: 'SalesDocument',
+        entityId: updated.id,
+        reference: updated.docNumber,
+        details: { totalForeign, lineCount: computedLines.length },
+      });
+
+      return NextResponse.json({
+        document: {
+          ...updated,
+          exchangeRate: Number(updated.exchangeRate),
+          overallDiscountPct: Number(updated.overallDiscountPct),
+          subtotalForeign: Number(updated.subtotalForeign),
+          discountForeign: Number(updated.discountForeign),
+          taxForeign: Number(updated.taxForeign),
+          totalForeign: Number(updated.totalForeign),
+          amountPaidForeign: Number(updated.amountPaidForeign),
+          balanceForeign: Number(updated.balanceForeign),
+          subtotalBase: Number(updated.subtotalBase),
+          taxBase: Number(updated.taxBase),
+          totalBase: Number(updated.totalBase),
+          cogsBase: Number(updated.cogsBase),
+          lines: updated.lines.map((l) => ({
+            ...l,
+            qty: Number(l.qty),
+            originalQty: Number(l.originalQty),
+            unitPriceForeign: Number(l.unitPriceForeign),
+            discountPct: Number(l.discountPct),
+            taxRate: Number(l.taxRate),
+            lineSubtotalForeign: Number(l.lineSubtotalForeign),
+            lineTaxForeign: Number(l.lineTaxForeign),
+            lineTotalForeign: Number(l.lineTotalForeign),
+            costPriceBase: Number(l.costPriceBase),
+            lineCogsBase: Number(l.lineCogsBase),
+          })),
+        },
+      });
+    }
+
     const updated = await prisma.salesDocument.update({
       where: { id: existing.id },
       data: { notes: body.notes ?? existing.notes },

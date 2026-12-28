@@ -17,6 +17,7 @@ import {
   CalendarDays,
 } from 'lucide-react';
 import { useApp } from '@/components/AppContext';
+import { BrandLogo } from '@/components/BrandLogo';
 import { PwaInstallControl } from '@/components/PwaInstallControl';
 import {
   getOrCreateDeviceIdentitySync,
@@ -354,10 +355,7 @@ export default function LoginPage() {
       {/* Top Executive Navigation Bar */}
       <header className="relative z-10 bg-[#0f172a] text-white px-5 h-12 flex items-center justify-between border-b border-slate-800 shadow-sm">
         <div className="flex items-center gap-2.5">
-          <div className="h-7 w-7 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center font-bold text-white text-[11px] shadow-xs">
-            263
-          </div>
-          <span className="font-bold text-sm tracking-tight">263smartbooks</span>
+          <BrandLogo />
           <span className="text-xs text-slate-400 hidden sm:inline">• Partner &amp; POS Suite</span>
         </div>
         <div className="flex items-center gap-2.5">
@@ -503,9 +501,7 @@ export default function LoginPage() {
                   )}
 
                   <div className="flex items-start gap-4">
-                    <div className="h-12 w-12 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center font-bold text-white text-sm shrink-0 shadow-sm mt-1">
-                      263
-                    </div>
+                    <BrandLogo compact className="!h-12 !w-12 rounded-xl shadow-sm mt-1" />
                     <div className="flex-1">
                       <label
                         htmlFor="login-password"

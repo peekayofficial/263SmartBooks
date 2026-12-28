@@ -30,7 +30,7 @@ export async function GET() {
         ? { branchId: { in: ctx.allowedBranchIds } }
         : {};
 
-    const [shifts, sales, company, nextNumbers, openQuotes] = await Promise.all([
+    const [shifts, sales, company, nextNumbers, openQuotes, allSalesDocs] = await Promise.all([
       prisma.posShift.findMany({
         where: { companyId: ctx.company.id, ...branchScope },
         include: {
@@ -96,6 +96,34 @@ export async function GET() {
         orderBy: { docDate: 'desc' },
         take: 40,
       }),
+      prisma.salesDocument.findMany({
+        where: {
+          companyId: ctx.company.id,
+          ...branchScope,
+          docType: { in: ['QUOTATION', 'PROFORMA', 'SALES_ORDER', 'TAX_INVOICE', 'CREDIT_NOTE'] },
+          status: { not: 'CANCELLED' },
+        },
+        include: {
+          customer: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              phone: true,
+              email: true,
+              taxNumber: true,
+              vatNumber: true,
+              billingAddress: true,
+            },
+          },
+          lines: {
+            include: { product: { select: { id: true, code: true, name: true } } },
+            orderBy: { lineNumber: 'asc' },
+          },
+        },
+        orderBy: { docDate: 'desc' },
+        take: 100,
+      }),
     ]);
 
     return NextResponse.json({
@@ -121,6 +149,44 @@ export async function GET() {
           unitPriceForeign: Number(l.unitPriceForeign),
           discountPct: Number(l.discountPct),
           taxRate: Number(l.taxRate),
+        })),
+      })),
+      posDocuments: allSalesDocs.map((d) => ({
+        id: d.id,
+        docNumber: d.docNumber,
+        docType: d.docType,
+        status: d.status,
+        docDate: d.docDate,
+        dueDate: d.dueDate,
+        currencyCode: d.currencyCode,
+        pricingMode: d.pricingMode,
+        overallDiscountPct: Number(d.overallDiscountPct),
+        subtotalForeign: Number(d.subtotalForeign),
+        discountForeign: Number(d.discountForeign),
+        taxForeign: Number(d.taxForeign),
+        totalForeign: Number(d.totalForeign),
+        amountPaidForeign: Number(d.amountPaidForeign),
+        balanceForeign: Number(d.balanceForeign),
+        reference: d.reference,
+        reason: d.reason,
+        notes: d.notes,
+        salesCode: d.salesCode,
+        customerId: d.customerId,
+        customer: d.customer,
+        customerSnapshotJson: d.customerSnapshotJson,
+        lines: d.lines.map((l) => ({
+          productId: l.productId,
+          itemCode: l.itemCode,
+          description: l.description,
+          unit: l.unit,
+          qty: Number(l.qty),
+          originalQty: Number(l.originalQty),
+          unitPriceForeign: Number(l.unitPriceForeign),
+          discountPct: Number(l.discountPct),
+          taxRate: Number(l.taxRate),
+          lineSubtotalForeign: Number(l.lineSubtotalForeign),
+          lineTaxForeign: Number(l.lineTaxForeign),
+          lineTotalForeign: Number(l.lineTotalForeign),
         })),
       })),
       salesmanSettings: (company?.salesmanSettingsJson as Record<string, unknown> | null) ?? {},
