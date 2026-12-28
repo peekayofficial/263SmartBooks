@@ -4,29 +4,48 @@ import { AccountType, SystemAccountRole, UserRole } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { hashPassword, setSessionCookie } from '@/lib/auth';
 import { validateStrongPassword } from '@/lib/security';
-import { getDefaultPermissionsForRole } from '@/lib/permissions';
+import { getDefaultModuleMatrixForRole, getDefaultPermissionsForRole } from '@/lib/permissions';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
-import { FIRST_TIME_TRIAL_DAYS } from '@/lib/plans';
+import { FIRST_TIME_TRIAL_DAYS, getPlanDefinition } from '@/lib/plans';
 
-const registerSchema = z.object({
-  companyName: z.string().min(2).max(120),
-  tradingName: z.string().max(120).optional().nullable(),
-  companyPhone: z.string().max(40).optional().nullable(),
-  companyCity: z.string().max(60).optional().nullable(),
-  companyAddress: z.string().max(200).optional().nullable(),
-  companyTaxNumber: z.string().max(40).optional().nullable(),
-  companyVatNumber: z.string().max(40).optional().nullable(),
-  fullName: z.string().min(2).max(120),
-  username: z
-    .string()
-    .min(3)
-    .max(40)
-    .regex(/^[a-zA-Z0-9._-]+$/, 'Username may contain letters, numbers, dots, underscores, or hyphens.'),
-  email: z.string().email(),
-  password: z.string().min(8).max(128),
-  baseCurrencyCode: z.enum(['USD', 'ZIG', 'ZAR', 'GBP', 'EUR']).default('USD'),
-});
+const registerSchema = z
+  .object({
+    companyName: z.string().max(120).optional().nullable(),
+    joinCode: z.string().max(32).optional().nullable(),
+    tradingName: z.string().max(120).optional().nullable(),
+    companyPhone: z.string().max(40).optional().nullable(),
+    companyCity: z.string().max(60).optional().nullable(),
+    companyAddress: z.string().max(200).optional().nullable(),
+    companyTaxNumber: z.string().max(40).optional().nullable(),
+    companyVatNumber: z.string().max(40).optional().nullable(),
+    fullName: z.string().max(120).optional().nullable(),
+    username: z
+      .string()
+      .max(40)
+      .regex(/^[a-zA-Z0-9._-]*$/, 'Username may contain letters, numbers, dots, underscores, or hyphens.')
+      .optional()
+      .nullable(),
+    email: z.string().email(),
+    password: z.string().min(8).max(128),
+    baseCurrencyCode: z.enum(['USD', 'ZIG', 'ZAR', 'GBP', 'EUR']).default('USD'),
+  })
+  .refine(
+    (d) => Boolean(d.joinCode?.trim()) || Boolean(d.companyName && d.companyName.trim().length >= 2),
+    { message: 'Enter your Business / Shop Name (at least 2 characters) or a Shop Join Code.' }
+  );
+
+function deriveUserFields(email: string, fullNameInput?: string | null, usernameInput?: string | null) {
+  const local = email.split('@')[0]?.trim() || 'owner';
+  const words = local
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+  const fullName = fullNameInput?.trim() || words.join(' ') || 'Shop Owner';
+  const rawUser = usernameInput?.trim() || local.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 30);
+  const username = (rawUser.length >= 3 ? rawUser : `user_${Date.now().toString(36)}`).toLowerCase();
+  return { fullName, username };
+}
 
 function slugifyCompany(name: string): string {
   const base = name
@@ -48,7 +67,9 @@ export async function POST(req: NextRequest) {
       );
     }
     const email = body.email.toLowerCase().trim();
-    const username = body.username.toLowerCase().trim();
+    const derived = deriveUserFields(email, body.fullName, body.username);
+    let username = derived.username;
+    const explicitUsername = Boolean(body.username && body.username.trim().length >= 3);
 
     const [existingEmail, existingUsername] = await Promise.all([
       prisma.user.findUnique({ where: { email } }),
@@ -56,28 +77,106 @@ export async function POST(req: NextRequest) {
     ]);
 
     if (existingEmail) {
-      return NextResponse.json({ error: 'An account with this email already exists.' }, { status: 409 });
+      return NextResponse.json({ error: 'An account with this email already exists. Try Sign in instead.' }, { status: 409 });
     }
     if (existingUsername) {
-      return NextResponse.json({ error: 'This username is already taken.' }, { status: 409 });
+      if (explicitUsername) {
+        return NextResponse.json({ error: 'This username is already taken.' }, { status: 409 });
+      }
+      username = `${username.slice(0, 24)}_${Math.random().toString(36).slice(2, 6)}`;
     }
 
     const passwordHash = await hashPassword(body.password);
+
+    // Optional path: Joining someone else's shop with a code during sign-up
+    const joinCode = body.joinCode?.trim().toUpperCase();
+    if (joinCode) {
+      const targetShop = await prisma.company.findFirst({ where: { shopJoinCode: joinCode } });
+      if (!targetShop) {
+        return NextResponse.json(
+          { error: `No shop found with code "${joinCode}". Check the code with your shop owner.` },
+          { status: 404 }
+        );
+      }
+      const plan = getPlanDefinition(targetShop.planCode);
+      const memberCount = await prisma.companyUser.count({ where: { companyId: targetShop.id } });
+      if (plan.limits.people !== null && memberCount >= plan.limits.people) {
+        return NextResponse.json(
+          {
+            error: `This shop's ${plan.name} plan allows up to ${plan.limits.people} team member(s). Ask the shop owner to upgrade first.`,
+          },
+          { status: 403 }
+        );
+      }
+
+      const joinedUser = await prisma.$transaction(async (tx) => {
+        const u = await tx.user.create({
+          data: {
+            username,
+            email,
+            name: derived.fullName,
+            passwordHash,
+            salesCode: username.slice(0, 6).toUpperCase(),
+          },
+        });
+        await tx.companyUser.create({
+          data: {
+            companyId: targetShop.id,
+            userId: u.id,
+            role: UserRole.SALESPERSON,
+            permissions: getDefaultPermissionsForRole(UserRole.SALESPERSON) as object,
+            moduleMatrixJson: getDefaultModuleMatrixForRole(UserRole.SALESPERSON) as object,
+            branchAccessMode: 'ALL',
+            maxDiscountPct: 10,
+            isDefault: true,
+          },
+        });
+        return u;
+      });
+
+      await setSessionCookie({
+        userId: joinedUser.id,
+        companyId: targetShop.id,
+        email: joinedUser.email,
+        name: joinedUser.name,
+        username: joinedUser.username,
+      });
+
+      return NextResponse.json(
+        {
+          user: {
+            id: joinedUser.id,
+            username: joinedUser.username,
+            email: joinedUser.email,
+            name: joinedUser.name,
+          },
+          companyId: targetShop.id,
+          companyName: targetShop.tradingName || targetShop.name,
+          role: UserRole.SALESPERSON,
+        },
+        { status: 201 }
+      );
+    }
+
     const baseCurr = body.baseCurrencyCode;
+    const compName = (body.companyName || '').trim();
+    const joinPrefix = compName.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 4) || 'SHOP';
+    const generatedShopCode = `${joinPrefix}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
     const result = await prisma.$transaction(async (tx) => {
       const currentYr = new Date().getFullYear();
-      const dbClean = body.companyName.trim().replace(/[^a-zA-Z0-9]/g, '') || 'Company';
+      const dbClean = compName.replace(/[^a-zA-Z0-9]/g, '') || 'Company';
       const groupKey = `${dbClean.toLowerCase()}-${Math.random().toString(36).slice(2, 7)}`;
       const company = await tx.company.create({
         data: {
-          name: body.companyName.trim(),
-          slug: slugifyCompany(body.companyName),
+          name: compName,
+          slug: slugifyCompany(compName),
           companyGroupKey: groupKey,
           databaseName: `${dbClean}${currentYr}`,
           fiscalYear: currentYr,
           isCurrentFiscalYear: true,
-          tradingName: body.tradingName?.trim() || body.companyName.trim(),
+          shopJoinCode: generatedShopCode,
+          tradingName: body.tradingName?.trim() || compName,
           phone: body.companyPhone?.trim() || null,
           city: body.companyCity?.trim() || 'Harare',
           address1: body.companyAddress?.trim() || null,
@@ -216,7 +315,7 @@ export async function POST(req: NextRequest) {
           companyId: company.id,
           accountId: bankGlId,
           bankName: 'Primary Operating Bank',
-          accountName: `${body.companyName.trim()} Current`,
+          accountName: `${compName} Current`,
           accountNumber: '000100001',
           currencyCode: baseCurr,
           isDefault: true,
@@ -276,7 +375,7 @@ export async function POST(req: NextRequest) {
         data: {
           username,
           email,
-          name: body.fullName.trim(),
+          name: derived.fullName,
           passwordHash,
           salesCode: username.slice(0, 6).toUpperCase(),
         },
@@ -288,6 +387,7 @@ export async function POST(req: NextRequest) {
           userId: user.id,
           role: UserRole.BUSINESS_OWNER,
           permissions: getDefaultPermissionsForRole(UserRole.BUSINESS_OWNER) as object,
+          moduleMatrixJson: getDefaultModuleMatrixForRole(UserRole.BUSINESS_OWNER) as object,
           isDefault: true,
         },
       });

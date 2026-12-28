@@ -95,15 +95,13 @@ export interface AuthContext {
 export function checkIsPlatformAdmin(params: {
   username?: string | null;
   email?: string | null;
-  role?: string | null;
 }): boolean {
   const u = (params.username || '').toLowerCase().trim();
   const e = (params.email || '').toLowerCase().trim();
   return (
     u === 'admin' ||
     e === 'admin@263smartbooks.co.zw' ||
-    e === 'percivalkufamusarira1@gmail.com' ||
-    params.role === 'SYSTEM_ADMIN'
+    e === 'percivalkufamusarira1@gmail.com'
   );
 }
 
@@ -372,7 +370,6 @@ export async function getAuthContext(): Promise<AuthContext | null> {
     isPlatformAdmin: checkIsPlatformAdmin({
       username: membership.user.username,
       email: membership.user.email,
-      role: membership.role,
     }),
   };
 }

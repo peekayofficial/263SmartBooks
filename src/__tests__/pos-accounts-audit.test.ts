@@ -1711,73 +1711,135 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     );
     expect(noCodeUpgradeRes.status).toBe(403);
 
-    // 7. Platform Admin (SYSTEM_ADMIN) approves POP & generates a 24-digit license code
-    const sysAdminUsername = `sysadm_${suffix}`;
-    const sysAdminPass = 'SysAdm@Password2026!';
-    const sysAdminPwdHash = await (await import('bcryptjs')).default.hash(sysAdminPass, 10);
-    const sysAdminUser = await prisma.user.create({
+    // 7. Strictly ONLY Percival's account (admin / percivalkufamusarira1@gmail.com) can generate 24-digit PIN keys;
+    // even a SYSTEM_ADMIN on another shop gets 403!
+    const otherSysAdmUser = await prisma.user.create({
       data: {
-        username: sysAdminUsername,
-        email: `${sysAdminUsername}@263test.co.zw`,
-        name: 'Platform Admin Tester',
-        passwordHash: sysAdminPwdHash,
+        username: `otheradm_${suffix}`,
+        email: `otheradm_${suffix}@263test.co.zw`,
+        name: 'Other System Admin',
+        passwordHash: await (await import('bcryptjs')).default.hash('OtherAdm@2026!', 10),
       },
     });
-    createdUserIds.push(sysAdminUser.id);
+    createdUserIds.push(otherSysAdmUser.id);
     await prisma.companyUser.create({
       data: {
         companyId: companyBId,
-        userId: sysAdminUser.id,
+        userId: otherSysAdmUser.id,
         role: 'SYSTEM_ADMIN',
         permissions: {},
       },
     });
-
-    await loginAs(sysAdminUsername, sysAdminPass, companyBId);
-    const genRes = await shopPost(
+    await loginAs(`otheradm_${suffix}`, 'OtherAdm@2026!', companyBId);
+    const otherAdminGenRes = await shopPost(
       makeReq('/api/shop', 'POST', {
         action: 'GENERATE_LICENSE_KEY',
         planCode: 'PREMIUM',
         billingCycle: 'YEARLY',
-        issuedForLabel: 'Audit Corp A',
-        popRequestId: popId,
       })
     );
-    expect(genRes.status).toBe(201);
-    const genBody = await genRes.json();
-    const rawCode24 = genBody.licenseKey.code as string;
-    const formattedCode24 = genBody.licenseKey.formattedCode as string;
-    expect(rawCode24).toMatch(/^\d{24}$/);
+    expect(otherAdminGenRes.status).toBe(403);
 
-    // 8. Shop owner enters the formatted 24-digit code to activate PREMIUM YEARLY; reusing code is blocked (409)
-    await loginAs(ownerUsername, ownerPassword, companyId);
-    const redeemRes = await shopPost(
-      makeReq('/api/shop', 'POST', {
-        action: 'REDEEM_LICENSE_KEY',
-        licenseCode: formattedCode24,
-        expectedPlanCode: 'PREMIUM',
-      })
-    );
-    expect(redeemRes.status).toBe(200);
+    // Ensure platform admin account (`admin`) exists in local test DB, login and generate key
+    const existingPlatformAdmin = await prisma.user.findUnique({ where: { username: 'admin' } });
+    let createdTempAdmin = false;
+    const tempAdminPass = 'PlatformAdm@2026!';
+    const tempAdminHash = await (await import('bcryptjs')).default.hash(tempAdminPass, 10);
+    const platAdmin =
+      existingPlatformAdmin ??
+      (await (async () => {
+        createdTempAdmin = true;
+        const u = await prisma.user.create({
+          data: {
+            username: 'admin',
+            email: 'admin@263smartbooks.co.zw',
+            name: 'Percival Kufamusarira',
+            passwordHash: tempAdminHash,
+          },
+        });
+        await prisma.companyUser.create({
+          data: {
+            companyId: companyBId,
+            userId: u.id,
+            role: 'SYSTEM_ADMIN',
+            permissions: {},
+          },
+        });
+        return u;
+      })());
 
-    const reuseRes = await shopPost(
-      makeReq('/api/shop', 'POST', {
-        action: 'REDEEM_LICENSE_KEY',
-        licenseCode: rawCode24,
-        expectedPlanCode: 'PREMIUM',
-      })
-    );
-    expect(reuseRes.status).toBe(409);
+    const origHash = platAdmin.passwordHash;
+    if (!createdTempAdmin) {
+      await prisma.user.update({ where: { id: platAdmin.id }, data: { passwordHash: tempAdminHash } });
+    }
+    try {
+      await loginAs('admin', tempAdminPass);
+      const genRes = await shopPost(
+        makeReq('/api/shop', 'POST', {
+          action: 'GENERATE_LICENSE_KEY',
+          planCode: 'PREMIUM',
+          billingCycle: 'YEARLY',
+          issuedForLabel: 'Audit Corp A',
+          popRequestId: popId,
+        })
+      );
+      expect(genRes.status).toBe(201);
+      const genBody = await genRes.json();
+      const rawCode24 = genBody.licenseKey.code as string;
+      const formattedCode24 = genBody.licenseKey.formattedCode as string;
+      expect(rawCode24).toMatch(/^\d{24}$/);
 
-    const verifyRes = await shopGet();
-    const verifyBody = await verifyRes.json();
-    expect(verifyBody.plan.code).toBe('PREMIUM');
-    expect(verifyBody.billingCycle).toBe('YEARLY');
-    expect(verifyBody.activatedByLicense).toBe(true);
-    expect(verifyBody.isOnTrial).toBe(false);
-    expect(verifyBody.company.defaultReorderLevel).toBe(7);
+      // 8. Shop owner enters the formatted 24-digit code to activate PREMIUM YEARLY; reusing code is blocked (409)
+      await loginAs(ownerUsername, ownerPassword, companyId);
+      const redeemRes = await shopPost(
+        makeReq('/api/shop', 'POST', {
+          action: 'REDEEM_LICENSE_KEY',
+          licenseCode: formattedCode24,
+          expectedPlanCode: 'PREMIUM',
+        })
+      );
+      expect(redeemRes.status).toBe(200);
 
-    // Clean up generated license key
-    await prisma.planLicenseKey.deleteMany({ where: { id: genBody.licenseKey.id } }).catch(() => {});
+      const reuseRes = await shopPost(
+        makeReq('/api/shop', 'POST', {
+          action: 'REDEEM_LICENSE_KEY',
+          licenseCode: rawCode24,
+          expectedPlanCode: 'PREMIUM',
+        })
+      );
+      expect(reuseRes.status).toBe(409);
+
+      const verifyRes = await shopGet();
+      const verifyBody = await verifyRes.json();
+      expect(verifyBody.plan.code).toBe('PREMIUM');
+      expect(verifyBody.billingCycle).toBe('YEARLY');
+      expect(verifyBody.activatedByLicense).toBe(true);
+      expect(verifyBody.isOnTrial).toBe(false);
+      expect(verifyBody.company.defaultReorderLevel).toBe(7);
+
+      // 9. Quick simplified onboarding (email + password + business name only, auto-deriving username/fullName)
+      const quickRegRes = await registerPost(
+        makeReq('/api/auth/register', 'POST', {
+          email: `quick_${suffix}@gmail.com`,
+          password: 'Quick@Password2026!',
+          companyName: `Audit Corp Quick ${suffix}`,
+          baseCurrencyCode: 'USD',
+        })
+      );
+      expect(quickRegRes.status).toBe(201);
+      const quickRegBody = await quickRegRes.json();
+      createdCompanyIds.push(quickRegBody.companyId);
+      createdUserIds.push(quickRegBody.user.id);
+
+      // Clean up generated license key
+      await prisma.planLicenseKey.deleteMany({ where: { id: genBody.licenseKey.id } }).catch(() => {});
+    } finally {
+      if (createdTempAdmin) {
+        await prisma.companyUser.deleteMany({ where: { userId: platAdmin.id } }).catch(() => {});
+        await prisma.user.delete({ where: { id: platAdmin.id } }).catch(() => {});
+      } else {
+        await prisma.user.update({ where: { id: platAdmin.id }, data: { passwordHash: origHash } }).catch(() => {});
+      }
+    }
   }, 45000);
 });

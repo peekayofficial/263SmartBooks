@@ -11,8 +11,12 @@ function resolveSafeOrigin(req: NextRequest): string {
 }
 
 export async function GET(req: NextRequest) {
+  const origin = resolveSafeOrigin(req);
+  const appUrl = `${origin}/`;
+  const icoUrl = `${origin}/favicon.ico`;
+  const pngIconUrl = `${origin}/icons/icon-192.png`;
+
   const os = (req.nextUrl.searchParams.get('os') || 'windows').toLowerCase();
-  const appUrl = `${resolveSafeOrigin(req)}/`;
 
   if (os === 'mac') {
     const script = [
@@ -46,13 +50,15 @@ export async function GET(req: NextRequest) {
       'for b in google-chrome chromium chromium-browser microsoft-edge; do',
       '  if command -v "$b" >/dev/null 2>&1; then BROWSER="$b"; break; fi',
       'done',
-      'mkdir -p "$HOME/.local/share/applications"',
+      'mkdir -p "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/192x192/apps"',
+      `curl -fsSL "${pngIconUrl}" -o "$HOME/.local/share/icons/hicolor/192x192/apps/263smartbooks.png" >/dev/null 2>&1 || true`,
       'cat > "$HOME/.local/share/applications/263smartbooks.desktop" <<EOF',
       '[Desktop Entry]',
       'Version=1.0',
       'Name=263smartbooks',
       'Comment=Business Accounting, 263 POS & Inventory',
       'Exec=${BROWSER:-xdg-open} --app=' + appUrl,
+      'Icon=263smartbooks',
       'Terminal=false',
       'Type=Application',
       'Categories=Office;Finance;',
@@ -71,11 +77,16 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  // Default: Windows standalone Chrome/Edge PWA-style Desktop shortcut & launcher (.cmd)
+  // Default: Windows standalone Chrome/Edge PWA-style Desktop shortcut & launcher (.cmd) with real 263 logo .ico
   const cmd = [
     '@echo off',
     'setlocal',
     `set "APP_URL=${appUrl}"`,
+    `set "ICO_URL=${icoUrl}"`,
+    'set "ICO_DIR=%LocalAppData%\\263smartbooks"',
+    'set "ICO_PATH=%ICO_DIR%\\263smartbooks.ico"',
+    'if not exist "%ICO_DIR%" mkdir "%ICO_DIR%"',
+    'powershell -NoProfile -Command "try { Invoke-WebRequest -UseBasicParsing -Uri \'%ICO_URL%\' -OutFile \'%ICO_PATH%\' } catch {}"',
     'set "BROWSER="',
     'if exist "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" set "BROWSER=%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe"',
     'if not defined BROWSER if exist "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe" set "BROWSER=%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe"',
@@ -83,7 +94,7 @@ export async function GET(req: NextRequest) {
     'if not defined BROWSER if exist "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" set "BROWSER=%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe"',
     'if not defined BROWSER if exist "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe" set "BROWSER=%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe"',
     'if defined BROWSER (',
-    '  powershell -NoProfile -Command "$ws=New-Object -ComObject WScript.Shell; $d=[Environment]::GetFolderPath(\'Desktop\'); $s=$ws.CreateShortcut(\"$d\\263smartbooks.lnk\"); $s.TargetPath=\'%BROWSER%\'; $s.Arguments=\'--app=' + appUrl + '\'; $s.IconLocation=\'%BROWSER%,0\'; $s.Description=\'263smartbooks Partner & POS Suite\'; $s.Save()"',
+    '  powershell -NoProfile -Command "$ws=New-Object -ComObject WScript.Shell; $d=[Environment]::GetFolderPath(\'Desktop\'); $s=$ws.CreateShortcut(\"$d\\263smartbooks.lnk\"); $s.TargetPath=\'%BROWSER%\'; $s.Arguments=\'--app=' + appUrl + '\'; $icon=if(Test-Path \'%ICO_PATH%\'){\'%ICO_PATH%,0\'}else{\'%BROWSER%,0\'}; $s.IconLocation=$icon; $s.Description=\'263smartbooks Partner & POS Suite\'; $s.Save()"',
     '  start "" "%BROWSER%" --app=%APP_URL%',
     ') else (',
     '  start "" "%APP_URL%"',

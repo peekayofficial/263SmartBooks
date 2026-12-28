@@ -20,6 +20,11 @@ import {
   CheckCircle2,
   Sparkles,
   X,
+  Wifi,
+  Bluetooth,
+  Crown,
+  Copy,
+  Radio,
 } from 'lucide-react';
 import type { UserRole } from '@prisma/client';
 import { AppShell } from '@/components/AppShell';
@@ -96,9 +101,13 @@ function generateStrongStaffPassword(): string {
   return `${pick(uppers)}${pick(lowers)}${pick(lowers)}${pick(digits)}${pick(digits)}${pick(symbols)}${pick(uppers)}${pick(lowers)}${pick(digits)}${pick(symbols)}`;
 }
 
+function makePrinterId(): string {
+  return `prt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
 export default function SettingsPage() {
   const { session, notify, refreshSession } = useApp();
-  const [activeTab, setActiveTab] = useState<'ALL' | 'USERS' | 'PRINTERS' | 'BRANDING' | 'BRANCHES'>('ALL');
+  const [activeTab, setActiveTab] = useState<'ALL' | 'USERS' | 'PRINTERS' | 'LICENSES' | 'BRANDING' | 'BRANCHES'>('ALL');
 
   const [company, setCompany] = useState({
     name: '',
@@ -187,6 +196,69 @@ export default function SettingsPage() {
   const [products, setProducts] = useState<ProductOption[]>([]);
   const [productSearch, setProductSearch] = useState('');
   const [savingRestrictions, setSavingRestrictions] = useState(false);
+
+  // Wireless Printer Scanner state
+  const [showWirelessScanner, setShowWirelessScanner] = useState(false);
+  const [scanSubnet, setScanSubnet] = useState('192.168.1');
+  const [scanManualIp, setScanManualIp] = useState('');
+  const [scanPort, setScanPort] = useState<'9100' | '631' | '80'>('9100');
+  const [scanningWireless, setScanningWireless] = useState(false);
+  const [scanNote, setScanNote] = useState<string | null>(null);
+  const [discoveredPrinters, setDiscoveredPrinters] = useState<
+    {
+      id: string;
+      name: string;
+      connection: 'BLUETOOTH' | 'NETWORK_IP' | 'USB_SYSTEM';
+      address: string;
+      suggestedRole: 'POS' | 'A4';
+      suggestedPaper: '80mm' | '58mm' | 'A4';
+      detail: string;
+    }[]
+  >([]);
+
+  // Plan & 24-Digit Licence PIN state (Customer redeem + Percival Admin generator)
+  const [shopPlanState, setShopPlanState] = useState<{
+    isPlatformAdmin: boolean;
+    plan: { code: string; name: string };
+    billingCycle: string;
+    isOnTrial: boolean;
+    trialDaysLeft: number;
+    activatedByLicense: boolean;
+    licenseExpiresAt: string | null;
+    licenseKeys: {
+      id: string;
+      code: string;
+      formattedCode: string;
+      planCode: string;
+      billingCycle: string;
+      durationDays: number;
+      issuedForLabel: string | null;
+      status: string;
+      redeemedCompanyName: string | null;
+      createdAt: string;
+    }[];
+    popRequests: {
+      id: string;
+      companyName: string;
+      requestedByName: string;
+      planCode: string;
+      billingCycle: string;
+      amountUsd: number;
+      paymentMethod: string;
+      reference: string;
+      status: string;
+      createdAt: string;
+    }[];
+  } | null>(null);
+  const [pinEntry, setPinEntry] = useState('');
+  const [redeemingPin, setRedeemingPin] = useState(false);
+  const [adminPinForm, setAdminPinForm] = useState({
+    planCode: 'BUSINESS' as 'BASIC' | 'BUSINESS' | 'PREMIUM',
+    billingCycle: 'MONTHLY' as 'MONTHLY' | 'YEARLY',
+    issuedForLabel: '',
+  });
+  const [generatingPin, setGeneratingPin] = useState(false);
+  const [latestAdminPin, setLatestAdminPin] = useState<string | null>(null);
 
   const canManageUsers = Boolean(
     session?.role === 'SYSTEM_ADMIN' ||
@@ -280,6 +352,276 @@ export default function SettingsPage() {
     };
   }, [loadSettings, loadUsersAndSalesmen, canManageUsers]);
 
+  const loadPlanState = useCallback(async () => {
+    const res = await fetch('/api/shop', { cache: 'no-store' });
+    if (!res.ok) return;
+    setShopPlanState(await res.json());
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadPlanState();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadPlanState]);
+
+  const formatPin24 = (raw: string) =>
+    raw
+      .replace(/\D/g, '')
+      .slice(0, 24)
+      .replace(/(\d{4})(?=\d)/g, '$1-');
+
+  const handleRedeemPinFromSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const digits = pinEntry.replace(/\D/g, '');
+    if (digits.length !== 24) {
+      notify(`Please enter all 24 digits of your licence PIN (${digits.length}/24).`, 'error');
+      return;
+    }
+    setRedeemingPin(true);
+    try {
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'REDEEM_LICENSE_KEY', licenseCode: digits }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        notify(d.error ?? 'Failed to activate 24-digit licence PIN', 'error');
+        return;
+      }
+      notify(`Activated ${d.plan.name} (${d.billingCycle}) cleanly!`);
+      setPinEntry('');
+      await loadPlanState();
+      await refreshSession();
+    } finally {
+      setRedeemingPin(false);
+    }
+  };
+
+  const handleAdminGeneratePin = async (override?: {
+    planCode: 'BASIC' | 'BUSINESS' | 'PREMIUM';
+    billingCycle: 'MONTHLY' | 'YEARLY';
+    issuedForLabel?: string;
+    popRequestId?: string;
+  }) => {
+    setGeneratingPin(true);
+    try {
+      const p = override ?? adminPinForm;
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'GENERATE_LICENSE_KEY',
+          planCode: p.planCode,
+          billingCycle: p.billingCycle,
+          issuedForLabel: p.issuedForLabel || null,
+          popRequestId: override?.popRequestId ?? null,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        notify(d.error ?? 'Failed to generate 24-digit PIN', 'error');
+        return;
+      }
+      setLatestAdminPin(d.licenseKey.formattedCode);
+      notify(`24-Digit PIN Ready: ${d.licenseKey.formattedCode}`);
+      if (!override) setAdminPinForm((prev) => ({ ...prev, issuedForLabel: '' }));
+      await loadPlanState();
+    } finally {
+      setGeneratingPin(false);
+    }
+  };
+
+  const handleScanBluetoothPrinter = async () => {
+    const nav = navigator as Navigator & {
+      bluetooth?: {
+        requestDevice: (opts: {
+          acceptAllDevices?: boolean;
+          optionalServices?: (string | number)[];
+        }) => Promise<{ id: string; name?: string }>;
+      };
+    };
+    if (!nav.bluetooth || typeof nav.bluetooth.requestDevice !== 'function') {
+      setScanNote(
+        'Web Bluetooth is not supported in this browser. Open in Chrome/Edge (Android, Windows or macOS) or add by Wi-Fi IP below.'
+      );
+      notify('Use Chrome/Edge for Bluetooth printer pairing, or scan Wi-Fi IP.', 'info');
+      return;
+    }
+    setScanningWireless(true);
+    setScanNote('Opening Bluetooth printer chooser...');
+    try {
+      const device = await nav.bluetooth.requestDevice({
+        acceptAllDevices: true,
+        optionalServices: [
+          '000018f0-0000-1000-8000-00805f9b34fb',
+          'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+          '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+        ],
+      });
+      const devName = device.name?.trim() || `Bluetooth Printer (${device.id.slice(0, 6)})`;
+      setDiscoveredPrinters((prev) => {
+        const next = prev.filter((p) => p.address !== `BT:${device.id}`);
+        return [
+          {
+            id: `bt-${device.id}`,
+            name: devName,
+            connection: 'BLUETOOTH',
+            address: `BT:${device.id}`,
+            suggestedRole: 'POS',
+            suggestedPaper: '80mm',
+            detail: 'Bluetooth Wireless Printer (Paired)',
+          },
+          ...next,
+        ];
+      });
+      setScanNote(`Found Bluetooth printer: ${devName}. Click Connect & Save below.`);
+      notify(`Paired Bluetooth device "${devName}".`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Cancelled';
+      setScanNote(`Bluetooth scan closed: ${msg}`);
+    } finally {
+      setScanningWireless(false);
+    }
+  };
+
+  const handleScanUsbPrinter = async () => {
+    const nav = navigator as Navigator & {
+      usb?: {
+        requestDevice: (opts: { filters: Record<string, unknown>[] }) => Promise<{
+          productName?: string;
+          manufacturerName?: string;
+          vendorId: number;
+          productId: number;
+        }>;
+      };
+    };
+    if (!nav.usb || typeof nav.usb.requestDevice !== 'function') {
+      setScanNote('WebUSB requires Chrome/Edge on Desktop or Android.');
+      return;
+    }
+    setScanningWireless(true);
+    try {
+      const dev = await nav.usb.requestDevice({ filters: [] });
+      const label =
+        [dev.manufacturerName, dev.productName].filter(Boolean).join(' ') ||
+        `USB Printer (${dev.vendorId.toString(16)}:${dev.productId.toString(16)})`;
+      setDiscoveredPrinters((prev) => [
+        {
+          id: `usb-${dev.vendorId}-${dev.productId}`,
+          name: label,
+          connection: 'USB_SYSTEM',
+          address: `USB:${dev.vendorId.toString(16)}:${dev.productId.toString(16)}`,
+          suggestedRole: 'POS',
+          suggestedPaper: '80mm',
+          detail: 'USB / OTG Receipt or Office Printer',
+        },
+        ...prev.filter((p) => p.id !== `usb-${dev.vendorId}-${dev.productId}`),
+      ]);
+      notify(`Detected USB printer "${label}".`);
+    } catch {
+      setScanNote('USB chooser cancelled.');
+    } finally {
+      setScanningWireless(false);
+    }
+  };
+
+  const probeHost = async (ip: string, port: string): Promise<boolean> => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 550);
+    try {
+      await fetch(`http://${ip}:${port}/`, { mode: 'no-cors', signal: ctrl.signal });
+      return true;
+    } catch (e) {
+      // TypeError/network failure quickly vs AbortError timeout
+      return e instanceof Error && e.name !== 'AbortError' && false;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const handleScanWifiPrinters = async () => {
+    setScanningWireless(true);
+    setScanNote(`Scanning local Wi-Fi / LAN (${scanSubnet}.x on port ${scanPort})...`);
+    const found: typeof discoveredPrinters = [];
+    const customIp = scanManualIp.trim();
+    const commonSuffixes = [100, 101, 102, 105, 110, 150, 200, 201, 202, 220, 250, 2, 10, 20, 50];
+    const candidates = customIp
+      ? [customIp]
+      : commonSuffixes.map((s) => `${scanSubnet.trim()}.${s}`);
+
+    // Note: HTTPS pages may block private HTTP probes on some browsers cleanly; manual IP connect always works.
+    await Promise.all(
+      candidates.map(async (ip) => {
+        const alive = await probeHost(ip, scanPort);
+        if (alive) {
+          found.push({
+            id: `wifi-${ip}-${scanPort}`,
+            name: `Wi-Fi Printer (${ip})`,
+            connection: 'NETWORK_IP',
+            address: `${ip}:${scanPort}`,
+            suggestedRole: scanPort === '9100' ? 'POS' : 'A4',
+            suggestedPaper: scanPort === '9100' ? '80mm' : 'A4',
+            detail: `LAN / Wi-Fi IP ${ip}:${scanPort}`,
+          });
+        }
+      })
+    );
+
+    if (customIp && found.length === 0) {
+      found.push({
+        id: `wifi-${customIp}-${scanPort}`,
+        name: `Wireless Printer (${customIp})`,
+        connection: 'NETWORK_IP',
+        address: `${customIp}:${scanPort}`,
+        suggestedRole: scanPort === '9100' ? 'POS' : 'A4',
+        suggestedPaper: scanPort === '9100' ? '80mm' : 'A4',
+        detail: `Ready to save Wi-Fi printer endpoint ${customIp}:${scanPort}`,
+      });
+    }
+
+    if (found.length > 0) {
+      setDiscoveredPrinters((prev) => [
+        ...found,
+        ...prev.filter((old) => !found.some((f) => f.id === old.id)),
+      ]);
+      setScanNote(`Found ${found.length} wireless endpoint(s). Click Connect & Save to add.`);
+    } else {
+      setScanNote(
+        `No automatic LAN reply from HTTPS browser sandbox on ${scanSubnet}.x. Enter your printer's Wi-Fi IP above (e.g. 192.168.1.100) to add it directly, or pair via Bluetooth.`
+      );
+    }
+    setScanningWireless(false);
+  };
+
+  const handleConnectDiscoveredPrinter = async (item: (typeof discoveredPrinters)[number]) => {
+    const hasSameDefault = company.printers.some((p) =>
+      item.suggestedRole === 'POS' ? p.isDefaultPos : p.isDefaultA4
+    );
+    const created: PrinterProfile = {
+      id: makePrinterId(),
+      name: item.name,
+      role: item.suggestedRole,
+      connection: item.connection,
+      address: item.address,
+      paperSize: item.suggestedPaper,
+      copies: 1,
+      isDefaultPos: item.suggestedRole === 'POS' && !hasSameDefault,
+      isDefaultA4: item.suggestedRole === 'A4' && !hasSameDefault,
+    };
+    const nextPrinters = [...company.printers, created];
+    const nextOverrides: Partial<typeof company> = { printers: nextPrinters };
+    if (created.isDefaultPos) nextOverrides.posPrinterName = created.name;
+    if (created.isDefaultA4) nextOverrides.a4PrinterName = created.name;
+    setCompany((prev) => ({ ...prev, ...nextOverrides }));
+    await persistCompanySettings(nextOverrides, `Connected & saved wireless printer "${created.name}".`);
+    setShowWirelessScanner(false);
+  };
+
   const buildTemplatePayload = (overrides?: Partial<typeof company>) => {
     const merged = { ...company, ...overrides };
     return {
@@ -371,7 +713,7 @@ export default function SettingsPage() {
       newPrinter.role === 'POS' ? p.isDefaultPos : p.isDefaultA4
     );
     const created: PrinterProfile = {
-      id: `prt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: makePrinterId(),
       name: cleanName,
       role: newPrinter.role,
       connection: newPrinter.connection,
@@ -694,7 +1036,8 @@ export default function SettingsPage() {
           [
             { id: 'ALL', label: 'All Settings' },
             ...(canManageUsers ? [{ id: 'USERS', label: 'Users & Salesmen Access' }] : []),
-            { id: 'PRINTERS', label: 'Printers & Printing' },
+            { id: 'PRINTERS', label: 'Printers & Wireless Scan' },
+            { id: 'LICENSES', label: 'Plans & 24-Digit PINs' },
             { id: 'BRANDING', label: 'Company & A4 Branding' },
             { id: 'BRANCHES', label: 'Sequences, Branches & Warehouses' },
           ] as { id: typeof activeTab; label: string }[]
@@ -1227,9 +1570,113 @@ export default function SettingsPage() {
             <div className="p-5 space-y-5">
               {/* Add New Printer Bar */}
               <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 space-y-3">
-                <div className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
-                  <Plus className="h-3.5 w-3.5 text-blue-600" /> Add a Printer
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                    <Plus className="h-3.5 w-3.5 text-blue-600" /> Add or Scan Wireless Printer
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowWirelessScanner((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold shadow-xs"
+                  >
+                    <Radio className="h-3.5 w-3.5" />
+                    {showWirelessScanner ? 'Hide Wireless Scanner' : 'Scan Wireless Printers (Bluetooth / Wi-Fi)'}
+                  </button>
                 </div>
+
+                {showWirelessScanner && (
+                  <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-800 space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={scanningWireless}
+                        onClick={() => void handleScanBluetoothPrinter()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] disabled:opacity-60"
+                      >
+                        <Bluetooth className="h-3.5 w-3.5" /> Scan Bluetooth Printer
+                      </button>
+                      <button
+                        type="button"
+                        disabled={scanningWireless}
+                        onClick={() => void handleScanUsbPrinter()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 font-bold text-[11px] hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        <Printer className="h-3.5 w-3.5 text-blue-600" /> Detect USB / OTG Printer
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+                      <div>
+                        <label className="block font-semibold mb-1">Wi-Fi Subnet</label>
+                        <input
+                          value={scanSubnet}
+                          onChange={(e) => setScanSubnet(e.target.value)}
+                          placeholder="192.168.1"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">Or Direct Printer IP</label>
+                        <input
+                          value={scanManualIp}
+                          onChange={(e) => setScanManualIp(e.target.value)}
+                          placeholder="e.g. 192.168.1.100"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">Port Protocol</label>
+                        <select
+                          value={scanPort}
+                          onChange={(e) => setScanPort(e.target.value as '9100' | '631' | '80')}
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono-num"
+                        >
+                          <option value="9100">RAW ESC/POS (9100)</option>
+                          <option value="631">IPP AirPrint / A4 (631)</option>
+                          <option value="80">HTTP Web Print (80)</option>
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={scanningWireless}
+                        onClick={() => void handleScanWifiPrinters()}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0f172a] hover:bg-slate-800 text-white font-bold text-[11px] disabled:opacity-60"
+                      >
+                        <Wifi className="h-3.5 w-3.5 text-sky-400" />
+                        {scanningWireless ? 'Scanning...' : 'Scan Wi-Fi Network'}
+                      </button>
+                    </div>
+
+                    {scanNote && (
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300 bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/70 dark:border-blue-800/60 rounded-lg px-3 py-2">
+                        {scanNote}
+                      </div>
+                    )}
+
+                    {discoveredPrinters.length > 0 && (
+                      <div className="space-y-1.5">
+                        {discoveredPrinters.map((d) => (
+                          <div
+                            key={d.id}
+                            className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <div>
+                              <div className="font-bold text-slate-900 dark:text-white">{d.name}</div>
+                              <div className="text-[11px] text-slate-500 font-mono-num">{d.detail}</div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleConnectDiscoveredPrinter(d)}
+                              className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px]"
+                            >
+                              Connect &amp; Save
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <datalist id="printer-name-presets">
                   <option value="Epson TM-T20III (80mm Thermal)" />
                   <option value="Xprinter XP-80C (80mm)" />
@@ -1738,7 +2185,195 @@ export default function SettingsPage() {
         )}
       </form>
 
-      {/* SECTION 4: SEQUENCES, BRANCHES & WAREHOUSES */}
+      {/* SECTION 4: PLANS, 24-DIGIT LICENCE PIN & ADMIN GENERATOR */}
+      {showSection('LICENSES') && (
+        <div id="licenses" className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs mb-6 text-xs">
+          <div className="px-5 py-3 bg-[#0f172a] text-white flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold text-xs">
+              <Crown className="h-4 w-4 text-amber-400" />
+              Subscription Plan &amp; 24-Digit Licence PIN
+            </div>
+            <span className="px-2.5 py-0.5 rounded-full bg-blue-600 text-[11px] font-bold">
+              {shopPlanState?.plan?.name ?? 'Premium'} •{' '}
+              {shopPlanState?.isOnTrial
+                ? `${shopPlanState.trialDaysLeft}d Free Trial`
+                : shopPlanState?.billingCycle ?? 'MONTHLY'}
+            </span>
+          </div>
+
+          <div className="p-5 space-y-5">
+            {/* Enter 24-Digit Licence PIN (All Businesses) */}
+            <form
+              onSubmit={handleRedeemPinFromSettings}
+              className="p-4 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <KeyRound className="h-3.5 w-3.5 text-blue-600" /> Activate Paid Plan with 24-Digit Licence PIN
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                    Enter your 24-digit PIN issued by Admin after Proof of Payment (POP). Need a code?{' '}
+                    <strong className="font-mono-num">0717761048</strong>
+                  </div>
+                </div>
+                <a
+                  href="/plan"
+                  className="px-3 py-1.5 rounded-lg border border-blue-300 dark:border-blue-700 text-blue-700 dark:text-blue-300 font-bold"
+                >
+                  View Plans &amp; Send POP →
+                </a>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  value={pinEntry}
+                  onChange={(e) => setPinEntry(formatPin24(e.target.value))}
+                  placeholder="0000-0000-0000-0000-0000-0000 (24 digits)"
+                  className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-num font-bold tracking-wider"
+                />
+                <button
+                  type="submit"
+                  disabled={redeemingPin || pinEntry.replace(/\D/g, '').length !== 24}
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-50"
+                >
+                  {redeemingPin ? 'Activating...' : 'Activate Licence PIN'}
+                </button>
+              </div>
+            </form>
+
+            {/* PERCIVAL ADMIN ONLY: 24-Digit Licence PIN Generator for Paid Customers */}
+            {shopPlanState?.isPlatformAdmin && (
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-blue-300 dark:border-blue-800 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Sparkles className="h-4 w-4 text-blue-600" />
+                    Platform Admin Only: Generate 24-Digit PIN Licence for Paid Customer
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 text-[10px] font-bold">
+                    Visible on Your Admin Account Only
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+                  <div>
+                    <label className="block font-semibold mb-1">Select Paid Plan</label>
+                    <select
+                      value={adminPinForm.planCode}
+                      onChange={(e) =>
+                        setAdminPinForm((p) => ({
+                          ...p,
+                          planCode: e.target.value as 'BASIC' | 'BUSINESS' | 'PREMIUM',
+                        }))
+                      }
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                    >
+                      <option value="BASIC">Basic ($1.50/mo · $18/yr)</option>
+                      <option value="BUSINESS">Business ($4.50/mo · $45/yr)</option>
+                      <option value="PREMIUM">Premium ($9.50/mo · $95/yr)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Billing Period</label>
+                    <select
+                      value={adminPinForm.billingCycle}
+                      onChange={(e) =>
+                        setAdminPinForm((p) => ({
+                          ...p,
+                          billingCycle: e.target.value as 'MONTHLY' | 'YEARLY',
+                        }))
+                      }
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                    >
+                      <option value="MONTHLY">Monthly (30 days)</option>
+                      <option value="YEARLY">Yearly (365 days)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Customer / Shop Label</label>
+                    <input
+                      placeholder="e.g. Acme Trading (POP #123)"
+                      value={adminPinForm.issuedForLabel}
+                      onChange={(e) =>
+                        setAdminPinForm((p) => ({ ...p, issuedForLabel: e.target.value }))
+                      }
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={generatingPin}
+                    onClick={() => void handleAdminGeneratePin()}
+                    className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-60"
+                  >
+                    {generatingPin ? 'Generating...' : 'Generate 24-Digit PIN'}
+                  </button>
+                </div>
+
+                {latestAdminPin && (
+                  <div className="p-3 rounded-lg bg-blue-600 text-white flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-blue-100 font-bold">
+                        Generated 24-Digit Licence PIN
+                      </div>
+                      <div className="font-mono-num text-sm font-extrabold tracking-wider">
+                        {latestAdminPin}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(latestAdminPin);
+                        notify('Copied 24-digit licence PIN!');
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white text-blue-900 font-bold"
+                    >
+                      <Copy className="h-3.5 w-3.5" /> Copy PIN
+                    </button>
+                  </div>
+                )}
+
+                {(shopPlanState.popRequests?.filter((r) => r.status === 'PENDING').length ?? 0) > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="font-bold text-slate-800 dark:text-slate-100">
+                      Pending Customer POP Requests
+                    </div>
+                    {shopPlanState.popRequests
+                      .filter((r) => r.status === 'PENDING')
+                      .map((pop) => (
+                        <div
+                          key={pop.id}
+                          className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div>
+                            <strong>{pop.companyName}</strong> — {pop.planCode} ({pop.billingCycle} · $
+                            {pop.amountUsd.toFixed(2)}) • Ref: <strong>{pop.reference}</strong>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={generatingPin}
+                            onClick={() =>
+                              void handleAdminGeneratePin({
+                                planCode: pop.planCode as 'BASIC' | 'BUSINESS' | 'PREMIUM',
+                                billingCycle: pop.billingCycle as 'MONTHLY' | 'YEARLY',
+                                issuedForLabel: `${pop.companyName} (${pop.reference})`,
+                                popRequestId: pop.id,
+                              })
+                            }
+                            className="px-3 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px]"
+                          >
+                            Approve POP &amp; Generate PIN
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 5: SEQUENCES, BRANCHES & WAREHOUSES */}
       {showSection('BRANCHES') && (
         <>
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 mb-6 space-y-3 text-xs">

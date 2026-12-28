@@ -39,7 +39,6 @@ import {
   HardDriveDownload,
   Wifi,
   WifiOff,
-  CalendarDays,
   Store,
   Crown,
   Scale,
@@ -517,25 +516,25 @@ export function AppShell({
               <select
                 value={session.company.id}
                 onChange={(e) => void handleSwitchCompany(e.target.value)}
-                title="Switch Company / Financial Year Database"
-                className="hidden md:block bg-slate-800 text-[11px] text-white rounded px-2 py-1 border border-slate-700 max-w-[140px] xl:max-w-[180px]"
+                title="Switch Active Workspace"
+                className="hidden md:block bg-slate-800 text-[11px] text-white rounded px-2 py-1 border border-slate-700 max-w-[155px] xl:max-w-[190px]"
               >
                 {session.companies.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.databaseName || c.name}
-                    {c.isCurrentFiscalYear ? ' (CURRENT FY)' : c.fiscalYear ? ` (${c.fiscalYear})` : ''}
+                    {c.name}
+                    {c.isCurrentFiscalYear ? ' (Current)' : c.fiscalYear ? ` (${c.fiscalYear})` : ''}
                   </option>
                 ))}
               </select>
             ) : (
               <Link
-                href="/sync"
-                className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[11px] text-slate-200 hover:border-blue-500 truncate max-w-[135px] xl:max-w-[175px]"
-                title={session.company.databaseName || session.company.tradingName || session.company.name}
+                href="/shop"
+                className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[11px] text-slate-200 hover:border-blue-500 truncate max-w-[140px] xl:max-w-[180px]"
+                title={session.company.tradingName || session.company.name}
               >
-                <CalendarDays className="h-3 w-3 text-sky-400 shrink-0" />
+                <Store className="h-3 w-3 text-sky-400 shrink-0" />
                 <span className="truncate font-semibold">
-                  {session.company.databaseName || session.company.tradingName || session.company.name}
+                  {session.company.tradingName || session.company.name}
                 </span>
               </Link>
             )}
@@ -784,7 +783,7 @@ export function AppShell({
               {session.companies.length > 1 && (
                 <div>
                   <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                    Active Company / FY Database
+                    Active Workspace
                   </label>
                   <select
                     value={session.company.id}
@@ -793,8 +792,8 @@ export function AppShell({
                   >
                     {session.companies.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.databaseName || c.name}
-                        {c.isCurrentFiscalYear ? ' (CURRENT FY)' : c.fiscalYear ? ` (${c.fiscalYear})` : ''}
+                        {c.name}
+                        {c.isCurrentFiscalYear ? ' (Current)' : c.fiscalYear ? ` (${c.fiscalYear})` : ''}
                       </option>
                     ))}
                   </select>
