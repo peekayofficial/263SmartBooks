@@ -7,14 +7,11 @@ import {
   UserPlus,
   Eye,
   EyeOff,
-  ShieldCheck,
   Database,
   Sun,
   Moon,
   ArrowRight,
   Lock,
-  Sparkles,
-  CheckCircle2,
 } from 'lucide-react';
 import { useApp } from '@/components/AppContext';
 import { PwaInstallControl } from '@/components/PwaInstallControl';
@@ -228,77 +225,35 @@ export default function LoginPage() {
         </div>
       </header>
 
-      {/* Main Executive Sign-In Container */}
-      <div className="relative z-10 flex-1 flex items-center justify-center p-4 sm:p-6">
-        <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 rounded-2xl overflow-hidden shadow-2xl border border-slate-300/80 dark:border-slate-800 bg-white dark:bg-slate-900">
-          {/* Left Executive Brand Column */}
-          <div className="lg:col-span-5 bg-gradient-to-br from-[#0f172a] via-[#13203d] to-[#1e3a8a] text-white p-7 flex flex-col justify-between relative overflow-hidden">
-            <div className="absolute -bottom-16 -right-16 h-48 w-48 rounded-full bg-sky-400/10 blur-2xl pointer-events-none" />
-            <div>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold text-blue-200 mb-5">
-                <Sparkles className="h-3 w-3 text-sky-300" />
-                Enterprise Accounting &amp; Retail Suite
-              </div>
-              <h1 className="text-2xl font-bold tracking-tight leading-snug">
-                263smartbooks
-              </h1>
-              <p className="text-xs text-blue-100/85 mt-2 leading-relaxed">
-                Centralised double-entry General Ledger, 263 POS daily till, 263 Accounts invoicing,
-                multi-warehouse FIFO/WAC inventory, and Zimbabwe PAYE/NSSA payroll.
-              </p>
-
-              <div className="mt-6 space-y-2.5 text-xs text-blue-100">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                  <span>Password-only fast staff login &amp; RBAC controls</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                  <span>Multi-Currency (USD, ZiG, ZAR, GBP, EUR)</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                  <span>Real-time 263 POS ↔ 263 Accounts sync</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                  <span>Encrypted daily backups &amp; tamper-resistant audit logs</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-8 pt-4 border-t border-white/15 flex items-center justify-between text-[11px] text-blue-200/80">
-              <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-300" />
-                Encrypted Session Security
-              </span>
-              <span className="font-mono-num">v2.0</span>
-            </div>
+      {/* Compact Sign-In Window */}
+      <div className="relative z-10 flex-1 flex items-center justify-center p-4">
+        <div
+          className={`w-full ${
+            mode === 'register' ? 'max-w-lg' : 'max-w-md'
+          } rounded-2xl overflow-hidden shadow-xl border border-slate-300/80 dark:border-slate-800 bg-white dark:bg-slate-900 transition-all`}
+        >
+          <div className="bg-gradient-to-r from-[#0f172a] via-[#13203d] to-[#1e3a8a] text-white px-5 py-3 flex items-center justify-between">
+            <span className="text-xs font-bold tracking-wide flex items-center gap-2">
+              {mode === 'signin' ? (
+                <>
+                  <Lock className="h-3.5 w-3.5 text-sky-300" /> Open a Company — Enter Password
+                </>
+              ) : mode === 'forgot' ? (
+                <>
+                  <KeyRound className="h-3.5 w-3.5 text-sky-300" /> Reset Account Password
+                </>
+              ) : (
+                <>
+                  <UserPlus className="h-3.5 w-3.5 text-sky-300" /> Create User Account &amp; Business
+                </>
+              )}
+            </span>
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-blue-200">
+              Secure Access
+            </span>
           </div>
 
-          {/* Right Form Card */}
-          <div className="lg:col-span-7 flex flex-col justify-between bg-white dark:bg-slate-900">
-            <div>
-              <div className="bg-slate-50 dark:bg-slate-800/60 px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                <span className="text-xs font-bold tracking-wide text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                  {mode === 'signin' ? (
-                    <>
-                      <Lock className="h-3.5 w-3.5 text-blue-600" /> Open a Company — Enter Password
-                    </>
-                  ) : mode === 'forgot' ? (
-                    <>
-                      <KeyRound className="h-3.5 w-3.5 text-blue-600" /> Reset Account Password
-                    </>
-                  ) : (
-                    <>
-                      <UserPlus className="h-3.5 w-3.5 text-blue-600" /> Create User Account &amp; Business
-                    </>
-                  )}
-                </span>
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  Secure Access
-                </span>
-              </div>
+          <div>
 
               {/* Active Session Banner so already-logged-in users are never logged out automatically */}
               {session && (
@@ -710,7 +665,6 @@ export default function LoginPage() {
                   </div>
                 </form>
               )}
-            </div>
           </div>
         </div>
       </div>
