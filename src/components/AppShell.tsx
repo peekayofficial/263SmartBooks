@@ -518,7 +518,7 @@ export function AppShell({
                 value={session.company.id}
                 onChange={(e) => void handleSwitchCompany(e.target.value)}
                 title="Switch Company / Financial Year Database"
-                className="bg-slate-800 text-[11px] text-white rounded px-2 py-1 border border-slate-700 max-w-[140px] xl:max-w-[180px]"
+                className="hidden md:block bg-slate-800 text-[11px] text-white rounded px-2 py-1 border border-slate-700 max-w-[140px] xl:max-w-[180px]"
               >
                 {session.companies.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -642,7 +642,7 @@ export function AppShell({
               type="button"
               onClick={() => setShowPwdModal(true)}
               title="Change Password"
-              className="p-1.5 rounded hover:bg-slate-800 text-slate-300"
+              className="hidden sm:inline-flex p-1.5 rounded hover:bg-slate-800 text-slate-300"
             >
               <KeyRound className="h-3.5 w-3.5" />
             </button>
@@ -651,12 +651,14 @@ export function AppShell({
               type="button"
               onClick={toggleDarkMode}
               title={darkMode ? 'Light Mode' : 'Dark Mode'}
-              className="p-1.5 rounded hover:bg-slate-800 text-slate-300"
+              className="hidden sm:inline-flex p-1.5 rounded hover:bg-slate-800 text-slate-300"
             >
               {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             </button>
 
-            <PwaInstallControl variant="header" />
+            <div className="hidden sm:inline-flex">
+              <PwaInstallControl variant="header" />
+            </div>
 
             <button
               type="button"
@@ -779,6 +781,35 @@ export function AppShell({
               );
             })}
             <div className="pt-3 border-t border-slate-800 space-y-2">
+              {session.companies.length > 1 && (
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Active Company / FY Database
+                  </label>
+                  <select
+                    value={session.company.id}
+                    onChange={(e) => void handleSwitchCompany(e.target.value)}
+                    className="w-full bg-slate-800 text-xs text-white rounded px-2.5 py-2 border border-slate-700"
+                  >
+                    {session.companies.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.databaseName || c.name}
+                        {c.isCurrentFiscalYear ? ' (CURRENT FY)' : c.fiscalYear ? ` (${c.fiscalYear})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  toggleDarkMode();
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded text-xs font-medium text-slate-200 bg-slate-800/70 hover:bg-slate-800"
+              >
+                {darkMode ? <Sun className="h-3.5 w-3.5 text-amber-300" /> : <Moon className="h-3.5 w-3.5 text-sky-300" />}
+                {darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              </button>
               <PwaInstallControl variant="mobile" />
               <button
                 type="button"

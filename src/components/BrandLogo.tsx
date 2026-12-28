@@ -24,7 +24,7 @@ export function BrandLogo({
     <img
       src="/263smartbooks-logo.png"
       alt="263smartbooks"
-      className={`h-7 sm:h-8 w-auto object-contain shrink-0 ${className}`}
+      className={`h-6 sm:h-7 lg:h-8 w-auto object-contain shrink-0 ${className}`}
     />
   );
 }
