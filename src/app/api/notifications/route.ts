@@ -23,7 +23,17 @@ export async function GET(req: NextRequest) {
       await evaluateOperationalAlerts(ctx.company.id);
     }
 
-    const [notifications, setting, unreadCount] = await Promise.all([
+    const shiftMs = 120 * 60_000;
+    const localNow = new Date(Date.now() + shiftMs);
+    const today = localNow.toISOString().slice(0, 10);
+    const startOfToday = new Date(
+      Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate(), 0, 0, 0) - shiftMs
+    );
+    const endOfToday = new Date(
+      Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate(), 23, 59, 59, 999) - shiftMs
+    );
+
+    const [notifications, setting, unreadCount, posSalesToday, salesDocsToday] = await Promise.all([
       prisma.notification.findMany({
         where: { companyId: ctx.company.id },
         orderBy: [{ isRead: 'asc' }, { createdAt: 'desc' }],
@@ -33,11 +43,51 @@ export async function GET(req: NextRequest) {
       prisma.notification.count({
         where: { companyId: ctx.company.id, isRead: false },
       }),
+      prisma.posSale.findMany({
+        where: {
+          companyId: ctx.company.id,
+          saleDate: { gte: startOfToday, lte: endOfToday },
+          status: { not: 'VOIDED' },
+        },
+        select: { saleType: true, totalBase: true },
+      }),
+      prisma.salesDocument.findMany({
+        where: {
+          companyId: ctx.company.id,
+          docType: { in: ['TAX_INVOICE', 'CREDIT_NOTE'] },
+          status: { in: ['POSTED', 'PARTIALLY_PAID', 'PAID'] },
+          docDate: { gte: startOfToday, lte: endOfToday },
+        },
+        select: { docType: true, totalBase: true },
+      }),
     ]);
+
+    const posNetToday = posSalesToday.reduce(
+      (s, p) => s + (p.saleType === 'REFUND' ? -toNum(p.totalBase) : toNum(p.totalBase)),
+      0
+    );
+    const accNetToday = salesDocsToday.reduce(
+      (s, d) => s + (d.docType === 'CREDIT_NOTE' ? -toNum(d.totalBase) : toNum(d.totalBase)),
+      0
+    );
+    const dailyTotal = round2(posNetToday + accNetToday);
+    const txCount = posSalesToday.length + salesDocsToday.length;
+    const baseCurrencyCode = ctx.company.baseCurrencyCode || 'USD';
+    const summaryText =
+      txCount === 0
+        ? `No sales today (${baseCurrencyCode} 0.00).`
+        : `${txCount} sale(s) today • Combined Net: ${baseCurrencyCode} ${dailyTotal.toFixed(2)}.`;
 
     return NextResponse.json({
       unreadCount,
       notifications,
+      todaySales: {
+        today,
+        txCount,
+        dailyTotal,
+        baseCurrencyCode,
+        summaryText,
+      },
       setting: {
         ...setting,
         unusualSaleThresholdBase: Number(setting.unusualSaleThresholdBase),

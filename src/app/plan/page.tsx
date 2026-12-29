@@ -87,6 +87,8 @@ interface PlatformUserItem {
   companyId: string;
   companyName: string;
   lastLoginAt: string | null;
+  lastOnlineAt?: string | null;
+  isOnlineNow?: boolean;
 }
 
 interface PlatformShopItem {
@@ -104,9 +106,15 @@ interface PlatformShopItem {
   isSuspended: boolean;
   suspendedReason: string | null;
   shopJoinCode: string | null;
+  ownerUserId?: string | null;
+  ownerUsername?: string | null;
   ownerName: string;
   ownerEmail: string | null;
+  ownerPassword?: string | null;
   lastLoginAt: string | null;
+  loggedInAt?: string | null;
+  lastOnlineAt?: string | null;
+  isOnlineNow?: boolean;
   isLoggedInNow?: boolean;
   users?: {
     id: string;
@@ -116,6 +124,8 @@ interface PlatformShopItem {
     role: string;
     issuedPassword: string | null;
     lastLoginAt: string | null;
+    lastOnlineAt?: string | null;
+    isOnlineNow?: boolean;
   }[];
   productsCount: number;
   usersCount: number;
@@ -480,6 +490,35 @@ export default function PlanPage() {
       return;
     }
     notify(`Shop updated cleanly (${operation}).`);
+    await loadPlan();
+  };
+
+  const handleQuickEditOwnerPassword = async (sh: PlatformShopItem) => {
+    if (!sh.ownerUserId) {
+      notify('No owner user attached to this shop.', 'error');
+      return;
+    }
+    const nextPwd = window.prompt(
+      `Enter new password for ${sh.tradingName || sh.name} (${sh.ownerEmail || sh.ownerUsername || sh.ownerName}):`,
+      sh.ownerPassword || ''
+    );
+    if (!nextPwd || nextPwd.trim().length < 6) return;
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'ADMIN_MANAGE_USER',
+        targetUserId: sh.ownerUserId,
+        operation: 'UPDATE',
+        newPassword: nextPwd.trim(),
+      }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      notify(d.error ?? 'Failed to update company password', 'error');
+      return;
+    }
+    notify(`Updated password for ${sh.tradingName || sh.name} cleanly.`);
     await loadPlan();
   };
 
@@ -1058,9 +1097,17 @@ export default function PlanPage() {
                               <td className="p-2">
                                 <div className="font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-1.5">
                                   <span>{sh.tradingName || sh.name}</span>
-                                  {sh.isLoggedInNow && (
+                                  {sh.isOnlineNow ? (
                                     <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-[9px] font-bold">
+                                      ● ONLINE NOW
+                                    </span>
+                                  ) : sh.isLoggedInNow ? (
+                                    <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300 text-[9px] font-bold">
                                       LOGGED IN
+                                    </span>
+                                  ) : (
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 text-[9px] font-bold">
+                                      OFFLINE
                                     </span>
                                   )}
                                   {sh.id === data.company.id && (
@@ -1069,16 +1116,43 @@ export default function PlanPage() {
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-[10px] text-slate-500">
-                                  {sh.ownerName} • {sh.ownerEmail || 'No email'}
+                                <div className="text-[10px] text-slate-500 mt-0.5">
+                                  {sh.ownerName} • {sh.ownerEmail || sh.ownerUsername || 'No email'}
+                                </div>
+                                <div className="text-[10px] text-slate-600 dark:text-slate-300 mt-0.5 font-mono-num">
+                                  Logged in: <strong>{sh.lastLoginAt ? new Date(sh.lastLoginAt).toLocaleString() : 'Never'}</strong>
+                                  {' • '}Last online: <strong>{sh.lastOnlineAt ? new Date(sh.lastOnlineAt).toLocaleString() : 'Never'}</strong>
+                                </div>
+                                <div className="text-[10px] mt-0.5 flex flex-wrap items-center gap-1.5">
+                                  <span>
+                                    Company Password:{' '}
+                                    <strong className="font-mono-num text-emerald-700 dark:text-emerald-400">
+                                      {sh.ownerPassword || 'Set / Reset →'}
+                                    </strong>
+                                  </span>
+                                  {sh.ownerUserId && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleQuickEditOwnerPassword(sh)}
+                                      className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold hover:underline"
+                                    >
+                                      Edit Pwd
+                                    </button>
+                                  )}
                                 </div>
                                 {(sh.users?.length ?? 0) > 0 && (
-                                  <div className="mt-1 space-y-0.5 text-[10px] font-mono-num text-slate-600 dark:text-slate-300">
+                                  <div className="mt-1.5 pl-2 border-l-2 border-blue-300 dark:border-blue-800 space-y-0.5 text-[10px] font-mono-num text-slate-600 dark:text-slate-300">
+                                    <div className="font-sans font-bold text-slate-500">Created Users ({sh.users?.length}):</div>
                                     {sh.users?.map((u) => (
-                                      <div key={u.id}>
-                                        • {u.username} ({u.salesCode || u.role}) • Pwd:{' '}
-                                        <span className="font-bold text-blue-700 dark:text-blue-300">
-                                          {u.issuedPassword || '—'}
+                                      <div key={u.id} className="flex flex-wrap items-center gap-1.5">
+                                        <span>
+                                          • <strong>{u.name}</strong> (@{u.username}, {u.salesCode || u.role})
+                                        </span>
+                                        <span>
+                                          • Pwd: <strong className="text-blue-700 dark:text-blue-300">{u.issuedPassword || 'Set New'}</strong>
+                                        </span>
+                                        <span className="text-slate-400">
+                                          • {u.isOnlineNow ? 'Online Now' : u.lastOnlineAt ? `Last: ${new Date(u.lastOnlineAt).toLocaleString()}` : 'Never logged'}
                                         </span>
                                       </div>
                                     ))}
@@ -1260,6 +1334,7 @@ export default function PlanPage() {
                             <th className="p-2">Company</th>
                             <th className="p-2">Name &amp; Username</th>
                             <th className="p-2">Sales Code</th>
+                            <th className="p-2">Last Online</th>
                             <th className="p-2">Password</th>
                             <th className="p-2 text-right">Actions</th>
                           </tr>
@@ -1277,8 +1352,17 @@ export default function PlanPage() {
                               <td className="p-2 font-mono-num font-bold text-blue-700 dark:text-blue-300">
                                 {u.salesCode || '—'}
                               </td>
+                              <td className="p-2 text-[10px] font-mono-num text-slate-600 dark:text-slate-300">
+                                {u.isOnlineNow ? (
+                                  <span className="text-emerald-600 font-bold">● Online Now</span>
+                                ) : u.lastOnlineAt ? (
+                                  new Date(u.lastOnlineAt).toLocaleString()
+                                ) : (
+                                  'Never'
+                                )}
+                              </td>
                               <td className="p-2 font-mono-num font-bold text-emerald-700 dark:text-emerald-400">
-                                {u.issuedPassword || 'Encrypted'}
+                                {u.issuedPassword || 'Set via Edit →'}
                               </td>
                               <td className="p-2 text-right whitespace-nowrap space-x-1">
                                 <button

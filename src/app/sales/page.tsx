@@ -18,6 +18,7 @@ import {
 import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
 import { A4DocumentPrintout } from '@/components/A4DocumentPrintout';
+import { SystematicSearchModal } from '@/components/SystematicSearchModal';
 import { calculateDocumentLine, formatMoney } from '@/lib/money';
 import { generateSalesDocumentPdf } from '@/lib/export-utils';
 import {
@@ -158,6 +159,8 @@ export default function SalesPage() {
   const [openQuotesList, setOpenQuotesList] = useState<SalesDoc[]>([]);
   const [linkQuoteInput, setLinkQuoteInput] = useState('');
   const [quickScanCode, setQuickScanCode] = useState('');
+  const [showItemSearchModal, setShowItemSearchModal] = useState(false);
+  const [showCustSearchModal, setShowCustSearchModal] = useState(false);
   const [showQuickStockModal, setShowQuickStockModal] = useState(false);
   const [savingQuickStock, setSavingQuickStock] = useState(false);
   const [quickStockForm, setQuickStockForm] = useState({
@@ -1235,6 +1238,14 @@ export default function SalesPage() {
                       </option>
                     ))}
                   </select>
+                  <button
+                    type="button"
+                    onClick={() => setShowCustSearchModal(true)}
+                    title="Search Customers A–Z"
+                    className="p-1 rounded border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 shrink-0"
+                  >
+                    <Search className="h-3.5 w-3.5" />
+                  </button>
                 </div>
 
                 <div className="flex items-center gap-1.5">
@@ -1434,6 +1445,14 @@ export default function SalesPage() {
                   </button>
                 </div>
               )}
+
+              <button
+                type="button"
+                onClick={() => setShowItemSearchModal(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold shrink-0"
+              >
+                <Search className="h-3.5 w-3.5" /> Search Items (A–Z)
+              </button>
 
               <button
                 type="button"
@@ -1959,6 +1978,74 @@ export default function SalesPage() {
           </div>
         )}
       </div>
+
+      {/* Systematic Item Search Modal */}
+      <SystematicSearchModal
+        open={showItemSearchModal}
+        title="Inventory Item Search — 263 Accounts"
+        items={products}
+        getKey={(p) => p.id}
+        modes={[
+          { id: 'code', label: 'Code', getSortValue: (p) => p.code },
+          { id: 'description', label: 'Description', getSortValue: (p) => p.name },
+          { id: 'barcode', label: 'Barcode', getSortValue: (p) => p.barcode || p.code },
+        ]}
+        getSearchableText={(p) => `${p.code} ${p.name} ${p.barcode || ''}`}
+        columns={[
+          { id: 'code', label: 'Code', render: (p) => <span className="font-mono-num font-bold">{p.code}</span> },
+          { id: 'desc', label: 'Description', render: (p) => p.name },
+          { id: 'price', label: 'Price', align: 'right', render: (p) => formatMoney(p.sellingPrice, currencyCode) },
+          { id: 'hand', label: 'Qty On Hand', align: 'right', render: (p) => (p.isService ? 'Svc' : String(p.totalOnHand)) },
+        ]}
+        createLabel="Create a new Inventory Item"
+        onCreateNew={() => {
+          setShowItemSearchModal(false);
+          setShowQuickStockModal(true);
+        }}
+        onSelect={(p) => {
+          setLines((prev) => [
+            ...prev,
+            {
+              productId: p.id,
+              itemCode: p.code,
+              description: p.name,
+              unit: p.unit,
+              qty: 1,
+              unitPriceForeign: p.sellingPrice,
+              discountPct: 0,
+              taxRate: p.taxCode?.rate ?? 15,
+            },
+          ]);
+          setShowItemSearchModal(false);
+        }}
+        onClose={() => setShowItemSearchModal(false)}
+      />
+
+      {/* Systematic Customer Search Modal */}
+      <SystematicSearchModal
+        open={showCustSearchModal}
+        title="Customer Account Search"
+        items={customers}
+        getKey={(c) => c.id}
+        modes={[
+          { id: 'code', label: 'Code', getSortValue: (c) => c.code },
+          { id: 'name', label: 'Customer Name', getSortValue: (c) => c.name },
+          { id: 'phone', label: 'Phone', getSortValue: (c) => c.phone || c.name },
+        ]}
+        getSearchableText={(c) => `${c.code} ${c.name} ${c.phone || ''} ${c.email || ''}`}
+        columns={[
+          { id: 'code', label: 'Account Code', render: (c) => <span className="font-mono-num font-bold">{c.code}</span> },
+          { id: 'name', label: 'Customer Name', render: (c) => c.name },
+          { id: 'phone', label: 'Phone', render: (c) => c.phone || '-' },
+          { id: 'bal', label: 'Balance', align: 'right', render: (c) => formatMoney(c.currentBalanceBase, currencyCode) },
+        ]}
+        onSelect={(cust) => {
+          setCustomerId(cust.id);
+          applyCustomerFields(cust);
+          setShowCustSearchModal(false);
+        }}
+        onClose={() => setShowCustSearchModal(false)}
+      />
     </AppShell>
   );
 }

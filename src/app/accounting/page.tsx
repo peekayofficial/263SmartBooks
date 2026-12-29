@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Plus, RotateCcw, Lock, Unlock, Pencil, Trash2, ListFilter } from 'lucide-react';
+import { Plus, RotateCcw, Lock, Unlock, Pencil, Trash2, ListFilter, Search } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { QueryPanel } from '@/components/QueryPanel';
+import { SystematicSearchModal } from '@/components/SystematicSearchModal';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 
@@ -59,6 +60,7 @@ export default function AccountingPage() {
   const [hasQueried, setHasQueried] = useState(false);
   const [queryLoading, setQueryLoading] = useState(false);
   const [search, setSearch] = useState('');
+  const [showCoaSearchModal, setShowCoaSearchModal] = useState(false);
   const [showAccForm, setShowAccForm] = useState(false);
   const [editingAccId, setEditingAccId] = useState<string | null>(null);
   const [showJnlForm, setShowJnlForm] = useState(false);
@@ -236,7 +238,17 @@ export default function AccountingPage() {
       title="Accounting & General Ledger"
       subtitle="Double-entry Chart of Accounts, Balanced Journals, Reversals & Fiscal Periods"
       actions={
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              void loadAccountOptions();
+              setShowCoaSearchModal(true);
+            }}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-semibold border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300"
+          >
+            <Search className="h-3.5 w-3.5" /> Search GL Accounts (A–Z)
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -453,8 +465,18 @@ export default function AccountingPage() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Filter by account code, name, or journal description..."
-          className="flex-1 min-w-[220px] px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+          className="w-full sm:w-auto sm:flex-1 min-w-0 px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
         />
+        <button
+          type="button"
+          onClick={() => {
+            void loadAccountOptions();
+            setShowCoaSearchModal(true);
+          }}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-bold"
+        >
+          <Search className="h-3.5 w-3.5" /> Search A–Z
+        </button>
       </QueryPanel>
 
       {hasQueried && tab === 'coa' && (
@@ -628,6 +650,41 @@ export default function AccountingPage() {
           </table>
         </div>
       )}
+
+      {/* Systematic GL Account Search Modal (A–Z) */}
+      <SystematicSearchModal
+        open={showCoaSearchModal}
+        title="General Ledger Account Search"
+        items={accounts}
+        getKey={(a) => a.id}
+        modes={[
+          { id: 'code', label: 'GL Code', getSortValue: (a) => a.code },
+          { id: 'name', label: 'Description', getSortValue: (a) => a.name },
+          { id: 'type', label: 'Category / Type', getSortValue: (a) => `${a.type} ${a.subType || ''}` },
+        ]}
+        getSearchableText={(a) => `${a.code} ${a.name} ${a.type} ${a.subType || ''}`}
+        columns={[
+          { id: 'code', label: 'GL Code', render: (a) => <span className="font-mono-num font-bold">{a.code}</span> },
+          { id: 'name', label: 'Account Name', render: (a) => a.name },
+          { id: 'type', label: 'Type', render: (a) => a.type },
+          { id: 'bal', label: 'Net Balance', align: 'right', render: (a) => formatMoney(a.netBalance, baseCurr) },
+        ]}
+        createLabel="Create a new GL Account"
+        onCreateNew={() => {
+          setShowCoaSearchModal(false);
+          setEditingAccId(null);
+          setAccForm({ code: '', name: '', type: 'EXPENSE', subType: 'Operating Expense' });
+          setTab('coa');
+          setShowAccForm(true);
+        }}
+        onSelect={(a) => {
+          setShowCoaSearchModal(false);
+          setSearch(a.code);
+          setHasQueried(true);
+          setTab('coa');
+        }}
+        onClose={() => setShowCoaSearchModal(false)}
+      />
     </AppShell>
   );
 }

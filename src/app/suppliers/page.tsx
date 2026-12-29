@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Plus, CreditCard, FileText } from 'lucide-react';
+import { Plus, CreditCard, FileText, Search } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { QueryPanel } from '@/components/QueryPanel';
+import { SystematicSearchModal } from '@/components/SystematicSearchModal';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 import { getOfflineSnapshotData, offlineSubmit } from '@/lib/offline/sync-client';
@@ -28,6 +29,9 @@ export default function SuppliersPage() {
   const [hasQueried, setHasQueried] = useState(false);
   const [queryLoading, setQueryLoading] = useState(false);
   const [search, setSearch] = useState('');
+  const [showSupSearchModal, setShowSupSearchModal] = useState(false);
+  const [searchSupList, setSearchSupList] = useState<Supplier[]>([]);
+  const [loadingSupSearch, setLoadingSupSearch] = useState(false);
   const [showSupplierForm, setShowSupplierForm] = useState(false);
   const [showPayForm, setShowPayForm] = useState(false);
   const [statement, setStatement] = useState<{ supplier: Supplier; documents: { id: string; docNumber: string; docType: string; docDate: string; totalForeign: number; balanceForeign: number; currencyCode: string }[] } | null>(null);
@@ -143,6 +147,23 @@ export default function SuppliersPage() {
     await loadData();
   };
 
+  const openSupSearch = useCallback(async () => {
+    setShowSupSearchModal(true);
+    if (suppliers.length > 0 && !search.trim()) {
+      setSearchSupList(suppliers);
+      return;
+    }
+    setLoadingSupSearch(true);
+    try {
+      const sRes = await fetch('/api/purchasing/suppliers', { cache: 'no-store' });
+      if (sRes.ok) {
+        setSearchSupList((await sRes.json()).suppliers ?? []);
+      }
+    } finally {
+      setLoadingSupSearch(false);
+    }
+  }, [suppliers, search]);
+
   const baseCurr = session?.company.baseCurrencyCode ?? 'USD';
 
   return (
@@ -150,7 +171,14 @@ export default function SuppliersPage() {
       title="Suppliers & Payments"
       subtitle="Creditors ledger, supplier statements & supplier payment tracking"
       actions={
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => void openSupSearch()}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-semibold border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300"
+          >
+            <Search className="h-3.5 w-3.5" /> Search Suppliers (A–Z)
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -244,8 +272,15 @@ export default function SuppliersPage() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Filter supplier by code or name..."
-          className="flex-1 min-w-[200px] px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+          className="w-full sm:w-auto sm:flex-1 min-w-0 px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
         />
+        <button
+          type="button"
+          onClick={() => void openSupSearch()}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-bold"
+        >
+          <Search className="h-3.5 w-3.5" /> Search A–Z
+        </button>
       </QueryPanel>
 
       {hasQueried && (
@@ -302,6 +337,39 @@ export default function SuppliersPage() {
           </div>
         </div>
       )}
+
+      {/* Systematic Supplier Search Modal (A–Z) */}
+      <SystematicSearchModal
+        open={showSupSearchModal}
+        title="Supplier Account Search"
+        items={searchSupList}
+        loading={loadingSupSearch}
+        getKey={(s) => s.id}
+        modes={[
+          { id: 'code', label: 'Code', getSortValue: (s) => s.code },
+          { id: 'name', label: 'Supplier Name', getSortValue: (s) => s.name },
+          { id: 'phone', label: 'Phone', getSortValue: (s) => s.phone || s.name },
+        ]}
+        getSearchableText={(s) => `${s.code} ${s.name} ${s.phone || ''} ${s.email || ''}`}
+        columns={[
+          { id: 'code', label: 'Code', render: (s) => <span className="font-mono-num font-bold">{s.code}</span> },
+          { id: 'name', label: 'Supplier Name', render: (s) => s.name },
+          { id: 'contact', label: 'Contact', render: (s) => s.phone ?? s.email ?? '-' },
+          { id: 'bal', label: 'Balance Owed', align: 'right', render: (s) => formatMoney(s.currentBalanceBase, baseCurr) },
+        ]}
+        createLabel="Create a new Supplier"
+        onCreateNew={() => {
+          setShowSupSearchModal(false);
+          setShowSupplierForm(true);
+        }}
+        onSelect={(s) => {
+          setShowSupSearchModal(false);
+          setSuppliers([s]);
+          setHasQueried(true);
+          void fetch(`/api/purchasing/suppliers?id=${s.id}`).then((r) => r.json()).then(setStatement);
+        }}
+        onClose={() => setShowSupSearchModal(false)}
+      />
     </AppShell>
   );
 }

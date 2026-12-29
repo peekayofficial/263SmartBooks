@@ -116,15 +116,15 @@ function makePrinterId(): string {
 
 export default function SettingsPage() {
   const { session, notify, refreshSession } = useApp();
-  const [activeTab, setActiveTab] = useState<'USERS' | 'PRINTERS' | 'LICENSES' | 'BRANDING' | 'BRANCHES'>('USERS');
+  const [activeTab, setActiveTab] = useState<'USERS' | 'PRINTERS' | 'LICENSES' | 'BRANDING' | 'BRANCHES' | 'ADMIN_COMPANIES'>('USERS');
   const [showSalesmanSlotSection, setShowSalesmanSlotSection] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const applyHash = () => {
       const h = window.location.hash.replace('#', '').toUpperCase();
-      if (h === 'PRINTERS' || h === 'LICENSES' || h === 'BRANDING' || h === 'BRANCHES' || h === 'USERS') {
-        setActiveTab(h as 'USERS' | 'PRINTERS' | 'LICENSES' | 'BRANDING' | 'BRANCHES');
+      if (h === 'PRINTERS' || h === 'LICENSES' || h === 'BRANDING' || h === 'BRANCHES' || h === 'USERS' || h === 'ADMIN_COMPANIES') {
+        setActiveTab(h as 'USERS' | 'PRINTERS' | 'LICENSES' | 'BRANDING' | 'BRANCHES' | 'ADMIN_COMPANIES');
       }
     };
     const timer = window.setTimeout(applyHash, 0);
@@ -279,8 +279,16 @@ export default function SettingsPage() {
       id: string;
       name: string;
       tradingName: string | null;
+      ownerUserId?: string | null;
+      ownerUsername?: string | null;
       ownerName: string;
       ownerEmail: string | null;
+      ownerPassword?: string | null;
+      lastLoginAt?: string | null;
+      loggedInAt?: string | null;
+      lastOnlineAt?: string | null;
+      isOnlineNow?: boolean;
+      isLoggedInNow?: boolean;
       planName: string;
       billingCycle: string;
       isOnTrial: boolean;
@@ -289,6 +297,17 @@ export default function SettingsPage() {
       productsCount: number;
       usersCount: number;
       salesCount: number;
+      users?: {
+        id: string;
+        name: string;
+        username: string;
+        salesCode: string | null;
+        role: string;
+        issuedPassword: string | null;
+        lastLoginAt: string | null;
+        lastOnlineAt?: string | null;
+        isOnlineNow?: boolean;
+      }[];
     }[];
   } | null>(null);
   const [pinEntry, setPinEntry] = useState('');
@@ -506,6 +525,35 @@ export default function SettingsPage() {
       return;
     }
     notify(`Shop updated (${operation}).`);
+    await loadPlanState();
+  };
+
+  const handleSettingsEditUserOrCompanyPassword = async (
+    targetUserId: string,
+    label: string,
+    currentPwd?: string | null
+  ) => {
+    const nextPwd = window.prompt(
+      `Enter new password for ${label} (minimum 6 characters):`,
+      currentPwd || ''
+    );
+    if (!nextPwd || nextPwd.trim().length < 6) return;
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'ADMIN_MANAGE_USER',
+        targetUserId,
+        operation: 'UPDATE',
+        newPassword: nextPwd.trim(),
+      }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      notify(d.error ?? 'Failed to update password', 'error');
+      return;
+    }
+    notify(`Password updated cleanly for ${label}.`);
     await loadPlanState();
   };
 
@@ -1112,6 +1160,9 @@ export default function SettingsPage() {
             { id: 'LICENSES', label: 'Plans & 18-Digit PINs' },
             { id: 'BRANDING', label: 'Company & A4 Template' },
             { id: 'BRANCHES', label: 'Branches & Sequences' },
+            ...(shopPlanState?.isPlatformAdmin
+              ? [{ id: 'ADMIN_COMPANIES', label: `Companies & Passwords (${shopPlanState.allShops?.length ?? 0})` }]
+              : []),
           ] as { id: typeof activeTab; label: string }[]
         ).map((t) => (
           <button
@@ -2527,14 +2578,22 @@ export default function SettingsPage() {
 
                 {(shopPlanState.allShops?.length ?? 0) > 0 && (
                   <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-700">
-                    <div className="font-bold text-slate-800 dark:text-slate-100">
-                      Master Control — All Registered Shops ({shopPlanState.allShops?.length})
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-bold text-slate-800 dark:text-slate-100">
+                        Master Control — Logged-In Companies, Passwords &amp; Created Users ({shopPlanState.allShops?.length})
+                      </div>
+                      <a
+                        href="/plan"
+                        className="text-[11px] font-bold text-blue-600 hover:underline"
+                      >
+                        Open Full Admin Console →
+                      </a>
                     </div>
                     <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900">
                       <table className="w-full text-[11px]">
                         <thead className="bg-slate-50 dark:bg-slate-800 text-left text-slate-500">
                           <tr>
-                            <th className="p-2">Shop &amp; Login Email</th>
+                            <th className="p-2">Company, Login Date/Time, Password &amp; Users</th>
                             <th className="p-2">Plan</th>
                             <th className="p-2">Usage</th>
                             <th className="p-2 text-right">Control</th>
@@ -2544,12 +2603,82 @@ export default function SettingsPage() {
                           {shopPlanState.allShops?.map((sh) => (
                             <tr key={sh.id}>
                               <td className="p-2">
-                                <div className="font-bold text-slate-900 dark:text-white">
-                                  {sh.tradingName || sh.name}
+                                <div className="font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-1.5">
+                                  <span>{sh.tradingName || sh.name}</span>
+                                  {sh.isOnlineNow ? (
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-[9px] font-bold">
+                                      ● ONLINE NOW
+                                    </span>
+                                  ) : sh.isLoggedInNow ? (
+                                    <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300 text-[9px] font-bold">
+                                      LOGGED IN
+                                    </span>
+                                  ) : (
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 text-[9px] font-bold">
+                                      OFFLINE
+                                    </span>
+                                  )}
                                 </div>
-                                <div className="text-[10px] text-slate-500">
-                                  {sh.ownerName} • {sh.ownerEmail || '—'}
+                                <div className="text-[10px] text-slate-500 mt-0.5">
+                                  {sh.ownerName} • {sh.ownerEmail || sh.ownerUsername || '—'}
                                 </div>
+                                <div className="text-[10px] font-mono-num text-slate-600 dark:text-slate-300 mt-0.5">
+                                  Logged in: <strong>{sh.lastLoginAt ? new Date(sh.lastLoginAt).toLocaleString() : 'Never'}</strong>
+                                  {' • '}Last online: <strong>{sh.lastOnlineAt ? new Date(sh.lastOnlineAt).toLocaleString() : 'Never'}</strong>
+                                </div>
+                                <div className="text-[10px] mt-0.5 flex flex-wrap items-center gap-1.5">
+                                  <span>
+                                    Company Password:{' '}
+                                    <strong className="font-mono-num text-emerald-700 dark:text-emerald-400">
+                                      {sh.ownerPassword || 'Set / Edit →'}
+                                    </strong>
+                                  </span>
+                                  {sh.ownerUserId && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleSettingsEditUserOrCompanyPassword(
+                                          sh.ownerUserId!,
+                                          sh.tradingName || sh.name,
+                                          sh.ownerPassword
+                                        )
+                                      }
+                                      className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold hover:underline"
+                                    >
+                                      Edit Pwd
+                                    </button>
+                                  )}
+                                </div>
+                                {(sh.users?.length ?? 0) > 0 && (
+                                  <div className="mt-1.5 pl-2 border-l-2 border-blue-300 dark:border-blue-800 space-y-0.5 text-[10px] font-mono-num text-slate-600 dark:text-slate-300">
+                                    {sh.users?.map((u) => (
+                                      <div key={u.id} className="flex flex-wrap items-center gap-1.5">
+                                        <span>
+                                          • <strong>{u.name}</strong> (@{u.username}, {u.salesCode || u.role})
+                                        </span>
+                                        <span>
+                                          • Pwd: <strong className="text-blue-700 dark:text-blue-300">{u.issuedPassword || 'Set'}</strong>
+                                        </span>
+                                        <span className="text-slate-400">
+                                          • {u.isOnlineNow ? 'Online Now' : u.lastOnlineAt ? new Date(u.lastOnlineAt).toLocaleString() : 'Never'}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void handleSettingsEditUserOrCompanyPassword(
+                                              u.id,
+                                              `${u.name} (@${u.username})`,
+                                              u.issuedPassword
+                                            )
+                                          }
+                                          className="text-blue-600 hover:underline font-sans font-semibold"
+                                        >
+                                          Edit Pwd
+                                        </button>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                               </td>
                               <td className="p-2">
                                 <strong>{sh.planName}</strong> ({sh.isOnTrial ? `${sh.trialDaysLeft}d Trial` : sh.billingCycle})
@@ -2924,6 +3053,163 @@ export default function SettingsPage() {
               </div>
             </div>
           </form>
+        </div>
+      )}
+      {/* SECTION 6: PLATFORM ADMIN — LOGGED-IN COMPANIES, PASSWORDS & CREATED USERS */}
+      {shopPlanState?.isPlatformAdmin && showSection('ADMIN_COMPANIES') && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs mb-6 text-xs">
+          <div className="px-5 py-3 bg-[#0f172a] text-white flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold text-xs">
+              <Building className="h-4 w-4 text-sky-400" />
+              Admin Master Control — Logged-In Companies, Online Activity, Passwords &amp; Created Users
+            </div>
+            <a href="/plan" className="text-[11px] font-bold text-sky-300 hover:underline">
+              Open Full Admin Console / Secured Delete →
+            </a>
+          </div>
+          <div className="p-4 overflow-x-auto">
+            <table className="w-full text-[11px]">
+              <thead className="bg-slate-50 dark:bg-slate-800 text-left text-slate-500">
+                <tr>
+                  <th className="p-2.5">Company, Online Status, Date/Time &amp; Password</th>
+                  <th className="p-2.5">Created Users &amp; Passwords</th>
+                  <th className="p-2.5">Plan &amp; Usage</th>
+                  <th className="p-2.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {(shopPlanState.allShops ?? []).map((sh) => (
+                  <tr key={sh.id} className="align-top">
+                    <td className="p-2.5">
+                      <div className="font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-1.5">
+                        <span>{sh.tradingName || sh.name}</span>
+                        {sh.isOnlineNow ? (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-[9px] font-bold">
+                            ● ONLINE NOW
+                          </span>
+                        ) : sh.isLoggedInNow ? (
+                          <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300 text-[9px] font-bold">
+                            LOGGED IN
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 text-[9px] font-bold">
+                            OFFLINE
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-slate-500 mt-0.5">
+                        {sh.ownerName} • {sh.ownerEmail || sh.ownerUsername || '—'}
+                      </div>
+                      <div className="text-[10px] font-mono-num text-slate-600 dark:text-slate-300 mt-1">
+                        Logged in: <strong>{sh.lastLoginAt ? new Date(sh.lastLoginAt).toLocaleString() : 'Never'}</strong>
+                      </div>
+                      <div className="text-[10px] font-mono-num text-slate-600 dark:text-slate-300">
+                        Last online: <strong>{sh.lastOnlineAt ? new Date(sh.lastOnlineAt).toLocaleString() : 'Never'}</strong>
+                      </div>
+                      <div className="text-[10px] mt-1 flex flex-wrap items-center gap-1.5">
+                        <span>
+                          Company Pwd:{' '}
+                          <strong className="font-mono-num text-emerald-700 dark:text-emerald-400">
+                            {sh.ownerPassword || 'Not captured yet'}
+                          </strong>
+                        </span>
+                        {sh.ownerUserId && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleSettingsEditUserOrCompanyPassword(
+                                sh.ownerUserId!,
+                                sh.tradingName || sh.name,
+                                sh.ownerPassword
+                              )
+                            }
+                            className="px-1.5 py-0.5 rounded bg-blue-600 text-white font-semibold"
+                          >
+                            Edit Pwd
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                    <td className="p-2.5">
+                      {(sh.users?.length ?? 0) === 0 ? (
+                        <span className="text-slate-400">No users</span>
+                      ) : (
+                        <div className="space-y-1 text-[10px] font-mono-num">
+                          {sh.users?.map((u) => (
+                            <div key={u.id} className="p-1.5 rounded bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
+                                <span className="font-sans font-bold text-slate-900 dark:text-white">
+                                  {u.name} (@{u.username})
+                                </span>
+                                <span className="px-1 py-0.5 rounded bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 text-[9px]">
+                                  {u.salesCode || u.role}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                                <span>
+                                  Pwd: <strong className="text-emerald-700 dark:text-emerald-400">{u.issuedPassword || 'Set New'}</strong>
+                                </span>
+                                <span className="text-slate-400">
+                                  {u.isOnlineNow ? '● Online Now' : u.lastOnlineAt ? new Date(u.lastOnlineAt).toLocaleString() : 'Never logged in'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleSettingsEditUserOrCompanyPassword(
+                                      u.id,
+                                      `${u.name} (@${u.username})`,
+                                      u.issuedPassword
+                                    )
+                                  }
+                                  className="text-blue-600 hover:underline font-sans font-bold ml-auto"
+                                >
+                                  Edit Pwd
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                    <td className="p-2.5">
+                      <div className="font-bold">{sh.planName}</div>
+                      <div className="text-[10px] text-slate-500">
+                        {sh.isOnTrial ? `${sh.trialDaysLeft}d Trial` : sh.billingCycle}
+                      </div>
+                      <div className="text-[10px] font-mono-num mt-1">
+                        {sh.productsCount} items · {sh.usersCount} staff · {sh.salesCount} sales
+                      </div>
+                    </td>
+                    <td className="p-2.5 text-right whitespace-nowrap space-x-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleSettingsControlShop(sh.id, 'SWITCH_INTO_SHOP')}
+                        className="px-2 py-1 rounded bg-blue-600 text-white font-semibold"
+                      >
+                        Open Shop
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleSettingsControlShop(
+                            sh.id,
+                            sh.isSuspended ? 'ACTIVATE' : 'SUSPEND'
+                          )
+                        }
+                        className={`px-2 py-1 rounded font-semibold ${
+                          sh.isSuspended
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : 'bg-rose-100 text-rose-700'
+                        }`}
+                      >
+                        {sh.isSuspended ? 'Activate' : 'Suspend'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </AppShell>

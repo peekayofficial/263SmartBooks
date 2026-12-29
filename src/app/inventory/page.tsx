@@ -2,9 +2,10 @@
 
 import React, { useCallback, useState } from 'react';
 import Link from 'next/link';
-import { Plus, Upload, Download, AlertTriangle, ArrowLeftRight, Pencil } from 'lucide-react';
+import { Plus, Upload, Download, AlertTriangle, ArrowLeftRight, Pencil, Search, X } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { QueryPanel } from '@/components/QueryPanel';
+import { SystematicSearchModal } from '@/components/SystematicSearchModal';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 import { exportToExcel, exportTableToPdf } from '@/lib/export-utils';
@@ -51,6 +52,10 @@ export default function InventoryPage() {
   const [queryLoading, setQueryLoading] = useState(false);
   const [query, setQuery] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [showQuickModal, setShowQuickModal] = useState(false);
+  const [showItemSearchModal, setShowItemSearchModal] = useState(false);
+  const [searchModalItems, setSearchModalItems] = useState<ProductRow[]>([]);
+  const [loadingSearchItems, setLoadingSearchItems] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [quickRow, setQuickRow] = useState({
     code: '',
@@ -244,6 +249,33 @@ export default function InventoryPage() {
     }
   };
 
+  const openAlphabeticalSearch = useCallback(async () => {
+    setShowItemSearchModal(true);
+    if (products.length > 0 && !query.trim()) {
+      setSearchModalItems(products);
+      return;
+    }
+    setLoadingSearchItems(true);
+    try {
+      const res = await fetch('/api/inventory/products', { cache: 'no-store' });
+      if (res.ok) {
+        const d = await res.json();
+        setSearchModalItems(d.products ?? []);
+        if (d.categories) setCategories(d.categories);
+      } else if (session?.company.id) {
+        const snap = await getOfflineSnapshotData(session.company.id).catch(() => null);
+        if (snap?.products) setSearchModalItems(snap.products as ProductRow[]);
+      }
+    } catch {
+      if (session?.company.id) {
+        const snap = await getOfflineSnapshotData(session.company.id).catch(() => null);
+        if (snap?.products) setSearchModalItems(snap.products as ProductRow[]);
+      }
+    } finally {
+      setLoadingSearchItems(false);
+    }
+  }, [products, query, session]);
+
   const startEdit = (p: ProductRow) => {
     setEditingId(p.id);
     setForm({
@@ -305,7 +337,15 @@ export default function InventoryPage() {
           : 'Multi-warehouse stock control, FIFO & Weighted Average costing • Stock valuations hidden until queried'
       }
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void openAlphabeticalSearch()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100"
+          >
+            <Search className="h-3.5 w-3.5" />
+            Search Items (A–Z)
+          </button>
           <Link
             href="/inventory/operations"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
@@ -322,123 +362,206 @@ export default function InventoryPage() {
             type="button"
             onClick={() => {
               setEditingId(null);
-              setShowForm((v) => !v);
+              setShowQuickModal(true);
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 shadow-xs"
+            title="Add New Stock Item"
           >
-            <Plus className="h-3.5 w-3.5" />
-            {editingId ? 'Edit Item' : 'Full Stock Form'}
+            <Plus className="h-4 w-4" />
+            <span>Add Stock</span>
           </button>
         </div>
       }
     >
-      {/* Convenient Always-Ready Quick Add Stock Row (+ Sign) */}
-      <form
-        onSubmit={handleQuickAddRow}
-        className="mb-4 bg-blue-50/70 dark:bg-slate-900 border-2 border-blue-500/40 rounded-xl p-3 text-xs shadow-xs"
-      >
-        <div className="flex items-center justify-between mb-2">
-          <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-            <span className="h-5 w-5 rounded-md bg-blue-600 text-white inline-flex items-center justify-center">
-              <Plus className="h-3.5 w-3.5" />
-            </span>
-            Quick Add Stock Item (+ Enter Price &amp; Barcode — Auto-opens Next Row on Save)
-          </span>
-          <span className="text-[10px] text-slate-500 font-medium">Currency: {baseCurr}</span>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 items-end">
-          <div>
-            <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-0.5">
-              Item Code *
-            </label>
-            <input
-              ref={quickCodeInputRef}
-              required
-              placeholder="e.g. PC-01"
-              value={quickRow.code}
-              onChange={(e) => setQuickRow((r) => ({ ...r, code: e.target.value }))}
-              className="w-full px-2.5 py-1.5 rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-800 font-mono-num uppercase font-bold"
-            />
-          </div>
-          <div>
-            <label className="block text-[10px] font-bold text-blue-700 dark:text-blue-400 mb-0.5">
-              Barcode / Scan
-            </label>
-            <input
-              placeholder="Scan barcode..."
-              value={quickRow.barcode}
-              onChange={(e) => setQuickRow((r) => ({ ...r, barcode: e.target.value }))}
-              className="w-full px-2.5 py-1.5 rounded-lg border border-blue-400 dark:border-blue-600 bg-white dark:bg-slate-800 font-mono-num"
-            />
-          </div>
-          <div className="col-span-2 sm:col-span-2">
-            <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-0.5">
-              Product Description *
-            </label>
-            <input
-              required
-              placeholder="Item name or description"
-              value={quickRow.name}
-              onChange={(e) => setQuickRow((r) => ({ ...r, name: e.target.value }))}
-              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-            />
-          </div>
-          <div>
-            <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-0.5">
-              Cost Price
-            </label>
-            <input
-              type="number"
-              step="0.01"
-              min={0}
-              placeholder="0.00"
-              value={quickRow.buyingPrice}
-              onChange={(e) => setQuickRow((r) => ({ ...r, buyingPrice: e.target.value }))}
-              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
-            />
-          </div>
-          <div>
-            <label className="block text-[10px] font-bold text-emerald-700 dark:text-emerald-400 mb-0.5">
-              Selling Price *
-            </label>
-            <input
-              type="number"
-              step="0.01"
-              min={0}
-              required
-              placeholder="0.00"
-              value={quickRow.sellingPrice}
-              onChange={(e) => setQuickRow((r) => ({ ...r, sellingPrice: e.target.value }))}
-              className="w-full px-2.5 py-1.5 rounded-lg border border-emerald-400 dark:border-emerald-700 bg-white dark:bg-slate-800 font-mono-num font-bold"
-            />
-          </div>
-          <div className="flex gap-1.5 items-end col-span-2 sm:col-span-1">
-            <div className="flex-1 min-w-0">
-              <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-0.5">
-                Qty
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min={0}
-                placeholder="0"
-                value={quickRow.openingQty}
-                onChange={(e) => setQuickRow((r) => ({ ...r, openingQty: e.target.value }))}
-                className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
-              />
+      {/* Popup Modal: Quick + Full Stock Entry (Hidden until pressing + button) */}
+      {showQuickModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-3 sm:p-5 no-print"
+          onClick={() => setShowQuickModal(false)}
+        >
+          <div
+            className="w-full max-w-2xl bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 shadow-2xl overflow-hidden text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 bg-gradient-to-r from-[#0f172a] via-[#1e3a8a] to-[#2563eb] text-white flex items-center justify-between">
+              <div className="flex items-center gap-2 font-bold text-sm">
+                <Plus className="h-4 w-4 text-sky-300" />
+                <span>Add Stock Item ({baseCurr})</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowQuickModal(false)}
+                className="p-1 rounded hover:bg-white/15"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-            <button
-              type="submit"
-              disabled={savingQuickRow}
-              title="Save Stock Item & Prepare Next Row"
-              className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
-            >
-              <Plus className="h-4 w-4" />
-              <span>{savingQuickRow ? '...' : 'Add'}</span>
-            </button>
+            <form onSubmit={handleQuickAddRow} className="p-4 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Item Code *
+                  </label>
+                  <input
+                    ref={quickCodeInputRef}
+                    required
+                    autoFocus
+                    placeholder="e.g. PC-01"
+                    value={quickRow.code}
+                    onChange={(e) => setQuickRow((r) => ({ ...r, code: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-800 font-mono-num uppercase font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-blue-700 dark:text-blue-400 mb-1">
+                    Barcode / Scan
+                  </label>
+                  <input
+                    placeholder="Scan barcode..."
+                    value={quickRow.barcode}
+                    onChange={(e) => setQuickRow((r) => ({ ...r, barcode: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg border border-blue-400 dark:border-blue-600 bg-white dark:bg-slate-800 font-mono-num"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Product Description *
+                </label>
+                <input
+                  required
+                  placeholder="Item name or description"
+                  value={quickRow.name}
+                  onChange={(e) => setQuickRow((r) => ({ ...r, name: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    Buying / Cost Price
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    placeholder="0.00"
+                    value={quickRow.buyingPrice}
+                    onChange={(e) => setQuickRow((r) => ({ ...r, buyingPrice: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-emerald-700 dark:text-emerald-400 mb-1">
+                    Selling Price *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    required
+                    placeholder="0.00"
+                    value={quickRow.sellingPrice}
+                    onChange={(e) => setQuickRow((r) => ({ ...r, sellingPrice: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg border border-emerald-400 dark:border-emerald-700 bg-white dark:bg-slate-800 font-mono-num font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    Opening Qty
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    placeholder="0"
+                    value={quickRow.openingQty}
+                    onChange={(e) => setQuickRow((r) => ({ ...r, openingQty: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowQuickModal(false);
+                    setEditingId(null);
+                    setShowForm(true);
+                  }}
+                  className="text-blue-600 hover:underline font-semibold text-[11px]"
+                >
+                  Open Full Options (Category / FIFO / Min-Max / Photo)
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickModal(false)}
+                    className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingQuickRow}
+                    className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>{savingQuickRow ? 'Saving...' : 'Save & Next (+)'}</span>
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
         </div>
-      </form>
+      )}
+
+      {/* Alphabetical Systematic Item Search Modal */}
+      <SystematicSearchModal
+        open={showItemSearchModal}
+        title="Inventory Item Search"
+        items={searchModalItems}
+        loading={loadingSearchItems}
+        getKey={(p) => p.id}
+        modes={[
+          { id: 'code', label: 'Code', getSortValue: (p) => p.code },
+          { id: 'description', label: 'Description', getSortValue: (p) => p.name },
+          { id: 'barcode', label: 'Barcode', getSortValue: (p) => p.barcode || p.code },
+          { id: 'category', label: 'Category', getSortValue: (p) => p.category?.name || 'General' },
+        ]}
+        getSearchableText={(p) => `${p.code} ${p.name} ${p.barcode || ''} ${p.category?.name || ''}`}
+        columns={[
+          { id: 'code', label: 'Code', render: (p) => <span className="font-mono-num font-bold">{p.code}</span> },
+          { id: 'desc', label: 'Description', render: (p) => p.name },
+          { id: 'buy', label: 'Buy Price', align: 'right', render: (p) => formatMoney(p.buyingPrice, baseCurr) },
+          { id: 'sell', label: 'Sell Price', align: 'right', render: (p) => formatMoney(p.sellingPrice, baseCurr) },
+          {
+            id: 'store',
+            label: 'Qty In Store',
+            align: 'right',
+            render: (p) => (p.isService ? 'Svc' : String(p.totalAvailable ?? p.totalOnHand)),
+          },
+          {
+            id: 'hand',
+            label: 'Qty On Hand',
+            align: 'right',
+            render: (p) => (p.isService ? 'Svc' : String(p.totalOnHand)),
+          },
+        ]}
+        createLabel="Create a new Inventory Item"
+        onCreateNew={() => {
+          setShowItemSearchModal(false);
+          setEditingId(null);
+          setShowQuickModal(true);
+        }}
+        onSelect={(item) => {
+          setShowItemSearchModal(false);
+          setProducts([item]);
+          setHasQueried(true);
+          startEdit(item);
+        }}
+        onClose={() => setShowItemSearchModal(false)}
+      />
 
       {showForm && (
         <form
@@ -570,6 +693,13 @@ export default function InventoryPage() {
           placeholder="Filter by item code, barcode or description..."
           className="w-full sm:w-auto sm:flex-1 min-w-0 px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
         />
+        <button
+          type="button"
+          onClick={() => void openAlphabeticalSearch()}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-bold"
+        >
+          <Search className="h-3.5 w-3.5" /> Search A–Z
+        </button>
       </QueryPanel>
 
       {hasQueried && (

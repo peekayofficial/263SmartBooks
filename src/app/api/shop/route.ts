@@ -205,6 +205,34 @@ export async function GET() {
     ]);
 
     const activeCompanyIds = new Set(activeSessionsRaw.map((s) => s.companyId));
+    const fifteenMinsAgo = Date.now() - 15 * 60_000;
+    const companySessionMap = new Map<
+      string,
+      { lastOnlineAt: string; loggedInAt: string; isOnlineNow: boolean }
+    >();
+    const userSessionMap = new Map<
+      string,
+      { lastOnlineAt: string; loggedInAt: string; isOnlineNow: boolean }
+    >();
+
+    for (const s of activeSessionsRaw) {
+      const online = s.lastActivityAt.getTime() >= fifteenMinsAgo;
+      if (!companySessionMap.has(s.companyId)) {
+        companySessionMap.set(s.companyId, {
+          lastOnlineAt: s.lastActivityAt.toISOString(),
+          loggedInAt: s.createdAt.toISOString(),
+          isOnlineNow: online,
+        });
+      }
+      if (!userSessionMap.has(s.userId)) {
+        userSessionMap.set(s.userId, {
+          lastOnlineAt: s.lastActivityAt.toISOString(),
+          loggedInAt: s.createdAt.toISOString(),
+          isOnlineNow: online,
+        });
+      }
+    }
+
     const safeDecrypt = (enc?: string | null): string | null => {
       if (!enc) return null;
       try {
@@ -251,6 +279,15 @@ export async function GET() {
         const eff = resolveEffectivePlanState(sh);
         const ownerMembership =
           sh.companyUsers.find((cu) => cu.role === 'BUSINESS_OWNER') ?? sh.companyUsers[0];
+        const sessMeta = companySessionMap.get(sh.id);
+        const latestUserLoginMs = sh.companyUsers.reduce((maxMs, cu) => {
+          const t = cu.user.lastLoginAt?.getTime() ?? 0;
+          return t > maxMs ? t : maxMs;
+        }, 0);
+        const resolvedLastLoginAt =
+          latestUserLoginMs > 0
+            ? new Date(latestUserLoginMs).toISOString()
+            : ownerMembership?.user.lastLoginAt?.toISOString() ?? null;
         return {
           id: sh.id,
           name: sh.name,
@@ -266,51 +303,66 @@ export async function GET() {
           isSuspended: sh.isSuspended,
           suspendedReason: sh.suspendedReason,
           shopJoinCode: sh.shopJoinCode,
+          ownerUserId: ownerMembership?.user.id ?? null,
+          ownerUsername: ownerMembership?.user.username ?? null,
           ownerName: ownerMembership?.user.name ?? sh.name,
           ownerEmail: ownerMembership?.user.email ?? sh.email,
           ownerPassword: safeDecrypt(ownerMembership?.user.credentialVaultEncrypted),
-          lastLoginAt: ownerMembership?.user.lastLoginAt?.toISOString() ?? null,
+          lastLoginAt: resolvedLastLoginAt,
+          loggedInAt: sessMeta?.loggedInAt ?? resolvedLastLoginAt,
+          lastOnlineAt: sessMeta?.lastOnlineAt ?? resolvedLastLoginAt,
+          isOnlineNow: Boolean(sessMeta?.isOnlineNow),
           isLoggedInNow: activeCompanyIds.has(sh.id),
           productsCount: sh._count.products,
           usersCount: sh._count.companyUsers,
           salesCount: sh._count.salesDocuments + sh._count.posSales,
           createdAt: sh.createdAt.toISOString(),
-          users: sh.companyUsers.map((cu) => ({
-            id: cu.user.id,
-            userId: cu.user.id,
-            name: cu.user.name,
-            username: cu.user.username,
-            email: cu.user.email,
-            salesCode: cu.user.salesCode,
-            role: cu.role,
-            isActive: cu.user.isActive,
-            lastLoginAt: cu.user.lastLoginAt?.toISOString() ?? null,
-            issuedPassword: safeDecrypt(cu.user.credentialVaultEncrypted),
-          })),
+          users: sh.companyUsers.map((cu) => {
+            const uSess = userSessionMap.get(cu.user.id);
+            return {
+              id: cu.user.id,
+              userId: cu.user.id,
+              name: cu.user.name,
+              username: cu.user.username,
+              email: cu.user.email,
+              salesCode: cu.user.salesCode,
+              role: cu.role,
+              isActive: cu.user.isActive,
+              lastLoginAt: cu.user.lastLoginAt?.toISOString() ?? null,
+              lastOnlineAt: uSess?.lastOnlineAt ?? cu.user.lastLoginAt?.toISOString() ?? null,
+              isOnlineNow: Boolean(uSess?.isOnlineNow),
+              issuedPassword: safeDecrypt(cu.user.credentialVaultEncrypted),
+            };
+          }),
         };
       }),
       platformUsers: ctx.isPlatformAdmin
-        ? platformUsersRaw.map((u) => ({
-            id: u.id,
-            name: u.name,
-            username: u.username,
-            email: u.email,
-            salesCode: u.salesCode,
-            role: u.companyUsers[0]?.role ?? 'USER',
-            isPlatformAdmin: (u.username ?? '').toLowerCase() === 'admin',
-            companyId: u.companyUsers[0]?.company.id ?? '',
-            companyName:
-              u.companyUsers.map((cu) => cu.company.tradingName || cu.company.name).join(', ') ||
-              'Unassigned',
-            isActive: u.isActive,
-            lastLoginAt: u.lastLoginAt?.toISOString() ?? null,
-            issuedPassword: safeDecrypt(u.credentialVaultEncrypted),
-            companies: u.companyUsers.map((cu) => ({
-              companyId: cu.company.id,
-              companyName: cu.company.tradingName || cu.company.name,
-              role: cu.role,
-            })),
-          }))
+        ? platformUsersRaw.map((u) => {
+            const uSess = userSessionMap.get(u.id);
+            return {
+              id: u.id,
+              name: u.name,
+              username: u.username,
+              email: u.email,
+              salesCode: u.salesCode,
+              role: u.companyUsers[0]?.role ?? 'USER',
+              isPlatformAdmin: (u.username ?? '').toLowerCase() === 'admin',
+              companyId: u.companyUsers[0]?.company.id ?? '',
+              companyName:
+                u.companyUsers.map((cu) => cu.company.tradingName || cu.company.name).join(', ') ||
+                'Unassigned',
+              isActive: u.isActive,
+              lastLoginAt: u.lastLoginAt?.toISOString() ?? null,
+              lastOnlineAt: uSess?.lastOnlineAt ?? u.lastLoginAt?.toISOString() ?? null,
+              isOnlineNow: Boolean(uSess?.isOnlineNow),
+              issuedPassword: safeDecrypt(u.credentialVaultEncrypted),
+              companies: u.companyUsers.map((cu) => ({
+                companyId: cu.company.id,
+                companyName: cu.company.tradingName || cu.company.name,
+                role: cu.role,
+              })),
+            };
+          })
         : [],
     });
   } catch (err) {

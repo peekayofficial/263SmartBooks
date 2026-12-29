@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useCallback, useState } from 'react';
-import { Plus, FileText, Upload, Download, Pencil, Trash2 } from 'lucide-react';
+import { Plus, FileText, Upload, Download, Pencil, Trash2, Search } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { QueryPanel } from '@/components/QueryPanel';
+import { SystematicSearchModal } from '@/components/SystematicSearchModal';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 import { exportTableToPdf } from '@/lib/export-utils';
@@ -54,6 +55,9 @@ export default function CustomersPage() {
   const [hasQueried, setHasQueried] = useState(false);
   const [queryLoading, setQueryLoading] = useState(false);
   const [search, setSearch] = useState('');
+  const [showCustSearchModal, setShowCustSearchModal] = useState(false);
+  const [searchCustList, setSearchCustList] = useState<Customer[]>([]);
+  const [loadingCustSearch, setLoadingCustSearch] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
   const [statement, setStatement] = useState<StatementData | null>(null);
@@ -226,6 +230,24 @@ export default function CustomersPage() {
     }
   };
 
+  const openCustSearch = useCallback(async () => {
+    setShowCustSearchModal(true);
+    if (customers.length > 0 && !search.trim()) {
+      setSearchCustList(customers);
+      return;
+    }
+    setLoadingCustSearch(true);
+    try {
+      const res = await fetch('/api/sales/customers', { cache: 'no-store' });
+      if (res.ok) {
+        const d = await res.json();
+        setSearchCustList(d.customers ?? []);
+      }
+    } finally {
+      setLoadingCustSearch(false);
+    }
+  }, [customers, search]);
+
   const baseCurr = session?.company.baseCurrencyCode ?? 'USD';
 
   return (
@@ -233,7 +255,14 @@ export default function CustomersPage() {
       title="Customers & Statements"
       subtitle="Debtors master file, credit limits, TIN/VAT details, and customer statements"
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void openCustSearch()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100"
+          >
+            <Search className="h-3.5 w-3.5" /> Search Customers (A–Z)
+          </button>
           <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer">
             <Upload className="h-3.5 w-3.5" />
             Import CSV
@@ -467,6 +496,13 @@ export default function CustomersPage() {
           placeholder="Filter by code, customer name, phone or email..."
           className="w-full sm:w-auto sm:flex-1 min-w-0 px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
         />
+        <button
+          type="button"
+          onClick={() => void openCustSearch()}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-bold"
+        >
+          <Search className="h-3.5 w-3.5" /> Search A–Z
+        </button>
       </QueryPanel>
 
       {hasQueried && (
@@ -539,6 +575,40 @@ export default function CustomersPage() {
           </div>
         </div>
       )}
+
+      {/* Systematic Customer Search Modal (A–Z) */}
+      <SystematicSearchModal
+        open={showCustSearchModal}
+        title="Customer Account Search"
+        items={searchCustList}
+        loading={loadingCustSearch}
+        getKey={(c) => c.id}
+        modes={[
+          { id: 'code', label: 'Code', getSortValue: (c) => c.code },
+          { id: 'name', label: 'Customer Name', getSortValue: (c) => c.name },
+          { id: 'phone', label: 'Phone', getSortValue: (c) => c.phone || c.name },
+        ]}
+        getSearchableText={(c) => `${c.code} ${c.name} ${c.phone || ''} ${c.email || ''}`}
+        columns={[
+          { id: 'code', label: 'Code', render: (c) => <span className="font-mono-num font-bold">{c.code}</span> },
+          { id: 'name', label: 'Customer Name', render: (c) => c.name },
+          { id: 'contact', label: 'Phone / Email', render: (c) => c.phone ?? c.email ?? '-' },
+          { id: 'bal', label: 'Balance', align: 'right', render: (c) => formatMoney(c.currentBalanceBase, baseCurr) },
+        ]}
+        createLabel="Create a new Customer"
+        onCreateNew={() => {
+          setShowCustSearchModal(false);
+          setEditingCustomerId(null);
+          setShowForm(true);
+        }}
+        onSelect={(c) => {
+          setShowCustSearchModal(false);
+          setCustomers([c]);
+          setHasQueried(true);
+          void viewStatement(c.id);
+        }}
+        onClose={() => setShowCustSearchModal(false)}
+      />
     </AppShell>
   );
 }

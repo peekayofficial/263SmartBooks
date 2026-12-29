@@ -108,8 +108,49 @@ export function AppShell({
   >([]);
   const [showPwdModal, setShowPwdModal] = useState(false);
   const [pwdForm, setPwdForm] = useState({ currentPassword: '', newPassword: '' });
+  const [todaySalesPopup, setTodaySalesPopup] = useState<{
+    today: string;
+    txCount: number;
+    dailyTotal: number;
+    baseCurrencyCode: string;
+    summaryText: string;
+  } | null>(null);
+  const [pushPerm, setPushPerm] = useState<string>('default');
 
   const lastAlertIdRef = React.useRef<string | null>(null);
+  const pushDailyNativeNotification = React.useCallback(
+    async (title: string, bodyText: string) => {
+      if (typeof window === 'undefined' || !('Notification' in window)) return;
+      if (window.Notification.permission !== 'granted') return;
+      try {
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.getRegistration();
+          if (reg && typeof reg.showNotification === 'function') {
+            await reg.showNotification(title, {
+              body: bodyText,
+              icon: '/icons/icon-192.png',
+              badge: '/icons/icon-192.png',
+              tag: 'sb263-daily-sales',
+            });
+            return;
+          }
+        }
+        new window.Notification(title, {
+          body: bodyText,
+          icon: '/icons/icon-192.png',
+        });
+      } catch {}
+    },
+    []
+  );
+
+  React.useEffect(() => {
+    Promise.resolve().then(() => {
+      if (typeof window !== 'undefined' && 'Notification' in window) {
+        setPushPerm(window.Notification.permission);
+      }
+    });
+  }, []);
 
   const syncNotifications = React.useCallback(
     async (evaluate = true) => {
@@ -131,28 +172,30 @@ export function AppShell({
         setUnreadAlerts(d.unreadCount ?? 0);
         setAlerts(list);
 
-        const latestDaily = list.find((a) => !a.isRead && a.category === 'DAILY_SUMMARY');
-        if (
-          latestDaily &&
-          lastAlertIdRef.current !== `${latestDaily.id}:${latestDaily.title}`
-        ) {
-          lastAlertIdRef.current = `${latestDaily.id}:${latestDaily.title}`;
-          if (
-            typeof window !== 'undefined' &&
-            'Notification' in window &&
-            window.Notification.permission === 'granted'
-          ) {
-            try {
-              new window.Notification(latestDaily.title, {
-                body: latestDaily.message,
-                icon: '/icons/icon-192.png',
-              });
-            } catch {}
+        if (d.todaySales && typeof window !== 'undefined') {
+          const ts = d.todaySales as {
+            today: string;
+            txCount: number;
+            dailyTotal: number;
+            baseCurrencyCode: string;
+            summaryText: string;
+          };
+          const compKey = `${session?.company.id || 'shop'}:${ts.today}:${ts.dailyTotal.toFixed(2)}:${ts.txCount}`;
+          const dismissedKey = `sb263_daily_sales_dismissed_${compKey}`;
+          if (!window.sessionStorage.getItem(dismissedKey)) {
+            setTodaySalesPopup(ts);
+          }
+          if (lastAlertIdRef.current !== compKey) {
+            lastAlertIdRef.current = compKey;
+            void pushDailyNativeNotification(
+              `Sales Today (${ts.today})`,
+              ts.summaryText
+            );
           }
         }
       } catch {}
     },
-    []
+    [session, pushDailyNativeNotification]
   );
 
   React.useEffect(() => {
@@ -263,8 +306,15 @@ export function AppShell({
       return;
     }
     const perm = await window.Notification.requestPermission();
+    setPushPerm(perm);
     if (perm === 'granted') {
       notify('Desktop/mobile push alerts enabled for Daily Sales & stock notifications.');
+      if (todaySalesPopup) {
+        void pushDailyNativeNotification(
+          `Sales Today (${todaySalesPopup.today})`,
+          todaySalesPopup.summaryText
+        );
+      }
     } else {
       notify('Notification permission was not granted.', 'info');
     }
@@ -990,6 +1040,49 @@ export function AppShell({
             </div>
           );
         })()}
+
+        {todaySalesPopup && (
+          <div className="mb-3 rounded-xl bg-gradient-to-r from-[#0f172a] via-[#1e3a8a] to-[#1d4ed8] text-white border border-blue-500/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs shadow-sm no-print">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="h-7 w-7 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+                <Bell className="h-4 w-4 text-sky-300" />
+              </span>
+              <div className="min-w-0">
+                <div className="font-bold text-white truncate">
+                  Sales Today ({todaySalesPopup.today}) — {session.company.tradingName || session.company.name}
+                </div>
+                <div className="text-[11px] text-blue-100 font-mono-num">
+                  {todaySalesPopup.summaryText}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {pushPerm === 'default' && (
+                <button
+                  type="button"
+                  onClick={() => void enableBrowserNotifications()}
+                  className="px-2.5 py-1 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-[11px]"
+                >
+                  Enable Phone/PC Alert
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const compKey = `${session.company.id || 'shop'}:${todaySalesPopup.today}:${todaySalesPopup.dailyTotal.toFixed(2)}:${todaySalesPopup.txCount}`;
+                  if (typeof window !== 'undefined') {
+                    window.sessionStorage.setItem(`sb263_daily_sales_dismissed_${compKey}`, '1');
+                  }
+                  setTodaySalesPopup(null);
+                }}
+                className="p-1 text-blue-100 hover:bg-white/15 rounded"
+                aria-label="Dismiss today sales notification"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 no-print">
           <div className="flex items-center gap-2.5">

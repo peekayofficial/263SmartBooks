@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useCallback, useState } from 'react';
-import { Play, Download, Plus, Settings2 } from 'lucide-react';
+import { Play, Download, Plus, Settings2, Search } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { QueryPanel } from '@/components/QueryPanel';
+import { SystematicSearchModal } from '@/components/SystematicSearchModal';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 import { generatePayslipPdf } from '@/lib/export-utils';
@@ -74,6 +75,8 @@ export default function PayrollPage() {
   const [hasQueried, setHasQueried] = useState(false);
   const [queryLoading, setQueryLoading] = useState(false);
   const [search, setSearch] = useState('');
+  const [showPayslipSearchModal, setShowPayslipSearchModal] = useState(false);
+  const [loadingPayslipSearch, setLoadingPayslipSearch] = useState(false);
   const [loans, setLoans] = useState<{ id: string; loanNumber: string; principalAmount: number; monthlyDeduction: number; balanceRemaining: number; status: string; employee: { firstName: string; lastName: string } }[]>([]);
   const [leaves, setLeaves] = useState<{ id: string; leaveType: string; startDate: string; endDate: string; days: number; status: string; employee: { firstName: string; lastName: string } }[]>([]);
 
@@ -202,12 +205,44 @@ export default function PayrollPage() {
     await loadPayroll();
   };
 
+  const openPayslipSearch = useCallback(async () => {
+    setShowPayslipSearchModal(true);
+    if (runs.length > 0) return;
+    setLoadingPayslipSearch(true);
+    try {
+      await loadPayroll();
+    } finally {
+      setLoadingPayslipSearch(false);
+    }
+  }, [runs.length, loadPayroll]);
+
+  const flatPayslips = runs.flatMap((r) =>
+    r.payslips.map((slip) => ({
+      run: r,
+      slip,
+      empNumber: slip.employee.employeeNumber,
+      empName: `${slip.employee.firstName} ${slip.employee.lastName}`,
+      runNumber: r.runNumber,
+      payDateStr: new Date(r.payDate).toISOString().slice(0, 10),
+    }))
+  );
+
   const baseCurr = session?.company.baseCurrencyCode ?? 'USD';
 
   return (
     <AppShell
       title="Payroll & Zimbabwe Statutory Engine"
       subtitle="Employee records, PAYE, 3% AIDS Levy, NSSA, loans, leave management, GL journals & PDF payslips"
+      actions={
+        <button
+          type="button"
+          onClick={() => void openPayslipSearch()}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100"
+        >
+          <Search className="h-3.5 w-3.5" />
+          Search Payslips (A–Z)
+        </button>
+      }
     >
       <QueryPanel
         title="Query Payroll Runs, Payslips & Employee Salaries"
@@ -228,8 +263,15 @@ export default function PayrollPage() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Filter by employee name, # or run #..."
-          className="flex-1 min-w-[220px] px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+          className="w-full sm:w-auto sm:flex-1 min-w-0 px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
         />
+        <button
+          type="button"
+          onClick={() => void openPayslipSearch()}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-bold"
+        >
+          <Search className="h-3.5 w-3.5" /> Search Payslips (A–Z)
+        </button>
       </QueryPanel>
 
       {hasQueried && (
@@ -593,6 +635,42 @@ export default function PayrollPage() {
       )}
       </>
       )}
+
+      {/* Systematic Payslip Search Modal (A–Z) */}
+      <SystematicSearchModal
+        open={showPayslipSearchModal}
+        title="Payslip & Employee Search"
+        items={flatPayslips}
+        loading={loadingPayslipSearch}
+        getKey={(row) => row.slip.id}
+        modes={[
+          { id: 'empName', label: 'Employee Name', getSortValue: (row) => row.empName },
+          { id: 'empNumber', label: 'Emp #', getSortValue: (row) => row.empNumber },
+          { id: 'runNumber', label: 'Run #', getSortValue: (row) => row.runNumber },
+          { id: 'payDate', label: 'Pay Date', getSortValue: (row) => row.payDateStr },
+        ]}
+        getSearchableText={(row) =>
+          `${row.empNumber} ${row.empName} ${row.runNumber} ${row.slip.employee.department} ${row.payDateStr}`
+        }
+        columns={[
+          { id: 'empNo', label: 'Emp #', render: (row) => <span className="font-mono-num font-bold">{row.empNumber}</span> },
+          { id: 'name', label: 'Employee Name', render: (row) => row.empName },
+          { id: 'run', label: 'Run #', render: (row) => <span className="font-mono-num">{row.runNumber}</span> },
+          { id: 'date', label: 'Pay Date', render: (row) => <span className="font-mono-num">{row.payDateStr}</span> },
+          { id: 'gross', label: 'Gross Pay', align: 'right', render: (row) => formatMoney(row.slip.grossPay, baseCurr) },
+          { id: 'net', label: 'Net Pay', align: 'right', render: (row) => formatMoney(row.slip.netPay, baseCurr) },
+        ]}
+        onSelect={(row) => {
+          setShowPayslipSearchModal(false);
+          setHasQueried(true);
+          setTab('runs');
+          if (session) {
+            generatePayslipPdf(row.slip, row.run, session.company);
+            notify(`Opened payslip PDF for ${row.empName} (${row.runNumber}).`);
+          }
+        }}
+        onClose={() => setShowPayslipSearchModal(false)}
+      />
     </AppShell>
   );
 }

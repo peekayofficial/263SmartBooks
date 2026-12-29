@@ -4,6 +4,7 @@ import { DevicePlatform } from '@prisma/client';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import { getRequestMetadata, setSessionCookie, verifyPassword, checkIsPlatformAdmin } from '@/lib/auth';
+import { encryptPayload } from '@/lib/crypto';
 import { normalizeSecuritySettings, logSecurityEvent, createNotification, evaluateOperationalAlerts } from '@/lib/security';
 import { sendAppEmail } from '@/lib/mailer';
 import { SUPPORT_CONTACT } from '@/lib/plans';
@@ -242,6 +243,9 @@ export async function POST(req: NextRequest) {
         failedLoginAttempts: 0,
         lockedUntil: null,
         lastLoginAt: now,
+        ...(!user.credentialVaultEncrypted
+          ? { credentialVaultEncrypted: encryptPayload(body.password) }
+          : {}),
       },
     });
 
