@@ -12,7 +12,11 @@ import { provisionCompanyDefaults } from '@/lib/accounting/seed-company';
 import { recordAudit } from '@/lib/audit';
 import { createNotification } from '@/lib/security';
 import { decryptPayload, encryptPayload, sha256Hex } from '@/lib/crypto';
-import { sendAppEmail } from '@/lib/mailer';
+import {
+  getMailTransportStatus,
+  savePlatformMailConfig,
+  sendAppEmail,
+} from '@/lib/mailer';
 import {
   getDefaultPermissionsForRole,
   getDefaultModuleMatrixForRole,
@@ -242,6 +246,8 @@ export async function GET() {
       }
     };
 
+    const mailStatus = ctx.isPlatformAdmin ? await getMailTransportStatus() : undefined;
+
     return NextResponse.json({
       company: {
         ...company,
@@ -249,6 +255,7 @@ export async function GET() {
         shopJoinCode,
       },
       isPlatformAdmin: ctx.isPlatformAdmin,
+      mailStatus,
       plan: effective.plan,
       billingCycle: effective.billingCycle,
       isOnTrial: effective.isOnTrial,
@@ -468,6 +475,21 @@ const shopActionSchema = z.discriminatedUnion('action', [
     joinCode: z.string().min(4).max(32),
   }),
   z.object({
+    action: z.literal('ADMIN_MAIL_CONFIG'),
+    mode: z.enum(['GMAIL_SMTP', 'CUSTOM_SMTP', 'RESEND']),
+    smtpHost: z.string().max(120).optional(),
+    smtpPort: z.number().int().min(1).max(65535).optional(),
+    smtpSecure: z.boolean().optional(),
+    smtpUser: z.string().max(160).optional(),
+    smtpPass: z.string().max(200).optional(),
+    fromEmail: z.string().max(160).optional(),
+    resendApiKey: z.string().max(200).optional(),
+  }),
+  z.object({
+    action: z.literal('ADMIN_TEST_MAIL'),
+    testTo: z.string().email(),
+  }),
+  z.object({
     action: z.literal('SUBMIT_FEEDBACK'),
     kind: z.enum(['PROBLEM_REPORT', 'RATING', 'BUSINESS_CHECKUP']),
     subject: z.string().min(2).max(160),
@@ -555,6 +577,87 @@ export async function POST(req: NextRequest) {
         ok: true,
         companyId: target.id,
         shopName: target.tradingName || target.name,
+      });
+    }
+
+    if (body.action === 'ADMIN_MAIL_CONFIG') {
+      const ctx = await getAuthContext();
+      if (!ctx) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+      if (!ctx.isPlatformAdmin) {
+        return NextResponse.json(
+          { error: 'Only 263 Smartbooks Admin can configure server email delivery.' },
+          { status: 403 }
+        );
+      }
+
+      if (body.mode === 'RESEND') {
+        if (!body.resendApiKey?.trim()) {
+          return NextResponse.json({ error: 'Enter your Resend API Key.' }, { status: 400 });
+        }
+        await savePlatformMailConfig({
+          mode: 'RESEND',
+          resendApiKey: body.resendApiKey.trim(),
+          fromEmail: body.fromEmail?.trim() || '263 Smart Books <no-reply@263smartbooks.co.zw>',
+        });
+      } else {
+        if (!body.smtpUser?.trim() || !body.smtpPass?.trim()) {
+          return NextResponse.json(
+            { error: 'Enter both Email Address / Username and App Password.' },
+            { status: 400 }
+          );
+        }
+        await savePlatformMailConfig({
+          mode: body.mode,
+          smtpHost: body.mode === 'GMAIL_SMTP' ? 'smtp.gmail.com' : body.smtpHost?.trim() || 'smtp.gmail.com',
+          smtpPort: body.mode === 'GMAIL_SMTP' ? 465 : body.smtpPort ?? 465,
+          smtpSecure: body.mode === 'GMAIL_SMTP' ? true : body.smtpSecure ?? true,
+          smtpUser: body.smtpUser.trim(),
+          smtpPass: body.smtpPass.replace(/\s+/g, '').trim(),
+          fromEmail: body.fromEmail?.trim() || `263 Smart Books <${body.smtpUser.trim()}>`,
+        });
+      }
+
+      const status = await getMailTransportStatus();
+      await recordAudit({
+        companyId: ctx.company.id,
+        userId: ctx.user.id,
+        username: ctx.user.username,
+        userName: ctx.user.name,
+        module: 'SECURITY',
+        action: 'UPDATE_PLATFORM_MAIL_CONFIG',
+        entityType: 'MailConfig',
+        entityId: ctx.company.id,
+        reference: `${body.mode} (${status.senderEmail ?? 'configured'})`,
+      });
+      return NextResponse.json({ ok: true, mailStatus: status });
+    }
+
+    if (body.action === 'ADMIN_TEST_MAIL') {
+      const ctx = await getAuthContext();
+      if (!ctx) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+      if (!ctx.isPlatformAdmin) {
+        return NextResponse.json({ error: 'Admin access required.' }, { status: 403 });
+      }
+      const res = await sendAppEmail({
+        to: body.testTo.trim(),
+        subject: '263 Smart Books — Email Verification Delivery Test',
+        text: 'Your 263 Smart Books email server is configured and delivering verification emails cleanly.',
+        companyId: ctx.company.id,
+        userId: ctx.user.id,
+        userName: ctx.user.name,
+        action: 'TEST_PLATFORM_MAIL',
+      });
+      if (!res.dispatched) {
+        return NextResponse.json(
+          { error: res.error || 'Email transport failed to dispatch test message.', provider: res.provider },
+          { status: 400 }
+        );
+      }
+      return NextResponse.json({
+        ok: true,
+        dispatched: true,
+        provider: res.provider,
+        message: `Test verification email sent to ${body.testTo.trim()} via ${res.provider}!`,
       });
     }
 

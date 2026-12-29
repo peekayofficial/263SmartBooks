@@ -280,6 +280,10 @@ export async function getAuthContext(): Promise<AuthContext | null> {
     email: membership.user.email,
   });
 
+  if (!isPlatAdmin && membership.user.emailVerifyTokenHash && !membership.user.emailVerifiedAt) {
+    return null;
+  }
+
   if (membership.company.isSuspended && !isPlatAdmin) return null;
 
   if (membership.user.lockedUntil && membership.user.lockedUntil > now) return null;

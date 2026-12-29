@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { getAuthContext } from '@/lib/auth';
+import { getAuthContext, setSessionCookie } from '@/lib/auth';
 import { sha256Hex } from '@/lib/crypto';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
@@ -22,12 +22,16 @@ const verifyActionSchema = z.discriminatedUnion('action', [
     token: z.string().min(16),
   }),
   z.object({
+    action: z.literal('CHECK_STATUS'),
+    email: z.string().email(),
+  }),
+  z.object({
     action: z.literal('RESEND'),
     email: z.string().email().optional(),
   }),
 ]);
 
-async function markUserEmailVerified(user: {
+async function markUserEmailVerifiedAndOpenSession(user: {
   id: string;
   email: string;
   username: string | null;
@@ -45,6 +49,13 @@ async function markUserEmailVerified(user: {
   });
 
   if (user.companyId) {
+    await setSessionCookie({
+      userId: user.id,
+      companyId: user.companyId,
+      email: user.email,
+      name: user.name,
+      username: user.username,
+    });
     await recordAudit({
       companyId: user.companyId,
       userId: user.id,
@@ -79,7 +90,7 @@ export async function GET(req: NextRequest) {
         emailVerifyTokenHash: { startsWith: tokenPrefix },
         emailVerifyExpiresAt: { gt: now },
       },
-      include: { companyUsers: { take: 1 } },
+      include: { companyUsers: { orderBy: { isDefault: 'desc' }, take: 1 } },
     });
 
     if (!user) {
@@ -89,7 +100,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.redirect(new URL('/login?verifyError=expired', req.url));
     }
 
-    const verifiedAt = await markUserEmailVerified({
+    const verifiedAt = await markUserEmailVerifiedAndOpenSession({
       id: user.id,
       email: user.email,
       username: user.username,
@@ -102,6 +113,7 @@ export async function GET(req: NextRequest) {
         ok: true,
         verified: true,
         email: user.email,
+        companyId: user.companyUsers[0]?.companyId ?? null,
         emailVerifiedAt: verifiedAt.toISOString(),
       });
     }
@@ -119,6 +131,47 @@ export async function POST(req: NextRequest) {
     const body = verifyActionSchema.parse(await req.json());
     const now = new Date();
 
+    if (body.action === 'CHECK_STATUS') {
+      const email = body.email.toLowerCase().trim();
+      const user = await prisma.user.findUnique({
+        where: { email },
+        include: { companyUsers: { orderBy: { isDefault: 'desc' }, take: 1 } },
+      });
+      if (!user) {
+        return NextResponse.json(
+          { ok: false, verified: false, error: 'Account not found for that email.' },
+          { status: 404 }
+        );
+      }
+      if (!user.emailVerifiedAt) {
+        return NextResponse.json(
+          {
+            ok: false,
+            verified: false,
+            error: `Email (${email}) is NOT verified yet. Open your inbox and click the verification link or enter the 6-digit code.`,
+          },
+          { status: 403 }
+        );
+      }
+      const companyId = user.companyUsers[0]?.companyId ?? null;
+      if (companyId) {
+        await setSessionCookie({
+          userId: user.id,
+          companyId,
+          email: user.email,
+          name: user.name,
+          username: user.username,
+        });
+      }
+      return NextResponse.json({
+        ok: true,
+        verified: true,
+        email: user.email,
+        companyId,
+        emailVerifiedAt: user.emailVerifiedAt.toISOString(),
+      });
+    }
+
     if (body.action === 'VERIFY_TOKEN') {
       const tokenPrefix = `${sha256Hex(body.token.trim())}:`;
       const user = await prisma.user.findFirst({
@@ -126,7 +179,7 @@ export async function POST(req: NextRequest) {
           emailVerifyTokenHash: { startsWith: tokenPrefix },
           emailVerifyExpiresAt: { gt: now },
         },
-        include: { companyUsers: { take: 1 } },
+        include: { companyUsers: { orderBy: { isDefault: 'desc' }, take: 1 } },
       });
       if (!user) {
         return NextResponse.json(
@@ -135,7 +188,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const verifiedAt = await markUserEmailVerified({
+      const verifiedAt = await markUserEmailVerifiedAndOpenSession({
         id: user.id,
         email: user.email,
         username: user.username,
@@ -147,6 +200,7 @@ export async function POST(req: NextRequest) {
         ok: true,
         verified: true,
         email: user.email,
+        companyId: user.companyUsers[0]?.companyId ?? null,
         emailVerifiedAt: verifiedAt.toISOString(),
       });
     }
@@ -155,16 +209,27 @@ export async function POST(req: NextRequest) {
       const email = body.email.toLowerCase().trim();
       const user = await prisma.user.findUnique({
         where: { email },
-        include: { companyUsers: { take: 1 } },
+        include: { companyUsers: { orderBy: { isDefault: 'desc' }, take: 1 } },
       });
       if (!user) {
         return NextResponse.json({ error: 'Account not found for that email address.' }, { status: 404 });
       }
+      const companyId = user.companyUsers[0]?.companyId ?? null;
       if (user.emailVerifiedAt) {
+        if (companyId) {
+          await setSessionCookie({
+            userId: user.id,
+            companyId,
+            email: user.email,
+            name: user.name,
+            username: user.username,
+          });
+        }
         return NextResponse.json({
           ok: true,
           verified: true,
           email: user.email,
+          companyId,
           emailVerifiedAt: user.emailVerifiedAt.toISOString(),
         });
       }
@@ -181,18 +246,19 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const verifiedAt = await markUserEmailVerified({
+      const verifiedAt = await markUserEmailVerifiedAndOpenSession({
         id: user.id,
         email: user.email,
         username: user.username,
         name: user.name,
-        companyId: user.companyUsers[0]?.companyId ?? null,
+        companyId,
       });
 
       return NextResponse.json({
         ok: true,
         verified: true,
         email: user.email,
+        companyId,
         emailVerifiedAt: verifiedAt.toISOString(),
       });
     }
@@ -251,7 +317,8 @@ export async function POST(req: NextRequest) {
       expiresAt: delivery.expiresAt,
       message: delivery.dispatched
         ? `Verification link & 6-digit code sent to ${user.email}.`
-        : `Generated a new verification code for ${user.email}, but external SMTP/Resend transport is not yet configured on the server.`,
+        : delivery.error ||
+          `Generated verification code for ${user.email}, but external email transport is not configured yet.`,
     });
   } catch (err) {
     return handleApiError(err);

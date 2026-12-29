@@ -237,6 +237,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (!isPlatAdmin && user.emailVerifyTokenHash && !user.emailVerifiedAt) {
+      return NextResponse.json(
+        {
+          error: `Verify your email address (${user.email}) before signing in. Click the verification link sent to your inbox or enter your 6-digit code.`,
+          needsEmailVerification: true,
+          email: user.email,
+          companyName: membership.company.tradingName || membership.company.name,
+        },
+        { status: 403 }
+      );
+    }
+
     await prisma.user.update({
       where: { id: user.id },
       data: {

@@ -205,6 +205,20 @@ export default function LoginPage() {
       }
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 403 && data.needsEmailVerification && data.email) {
+          setCreatedSummary({
+            email: data.email,
+            companyName: data.companyName || 'Your Shop',
+          });
+          setVerificationState({
+            dispatched: true,
+            verified: false,
+            error: data.error,
+          });
+          setVerifyCodeInput('');
+          setMode('register');
+          setRegStep(3);
+        }
         setError(data.error ?? 'Sign in failed');
         return;
       }
@@ -305,24 +319,7 @@ export default function LoginPage() {
         return;
       }
 
-      const dev = getOrCreateDeviceIdentitySync();
-      const meRes = await fetch('/api/auth/me', {
-        cache: 'no-store',
-        headers: { 'x-sb263-device-uid': dev.deviceUid },
-      });
-      if (meRes.ok) {
-        const meJson = (await meRes.json()) as Record<string, unknown>;
-        await saveOfflineUserCredentials({
-          companyId: data.companyId,
-          userId: data.user.id,
-          username: data.user.username || regForm.email.trim(),
-          email: regForm.email.trim(),
-          password: regForm.password,
-          sessionJson: meJson,
-        });
-        void pullOfflineSnapshot(data.companyId);
-      }
-      await refreshSession();
+      // Do NOT open workspace session until the user actually verifies their email
       setCreatedSummary({
         email: regForm.email.trim(),
         companyName: data.companyName,
@@ -341,8 +338,9 @@ export default function LoginPage() {
       setRegStep(3);
       notify(
         data.emailVerification?.dispatched
-          ? `Created "${data.companyName}" & sent verification email to ${regForm.email.trim()}!`
-          : `Created "${data.companyName}" with 30-day free Premium trial!`
+          ? `Verification email sent to ${regForm.email.trim()}. Enter the 6-digit code or click the link to open "${data.companyName}".`
+          : `Shop "${data.companyName}" created — verification required before login.`,
+        data.emailVerification?.dispatched ? 'success' : 'info'
       );
     } catch {
       setError('Unable to reach server.');
@@ -412,11 +410,69 @@ export default function LoginPage() {
         provider: prev?.provider,
         verified: true,
       }));
+      const dev = getOrCreateDeviceIdentitySync();
+      const meRes = await fetch('/api/auth/me', {
+        cache: 'no-store',
+        headers: { 'x-sb263-device-uid': dev.deviceUid },
+      });
+      if (meRes.ok) {
+        const meJson = (await meRes.json()) as Record<string, unknown>;
+        const u = meJson.user as { id?: string; username?: string | null } | undefined;
+        const c = meJson.company as { id?: string } | undefined;
+        if (c?.id && u?.id && regForm.password) {
+          await saveOfflineUserCredentials({
+            companyId: c.id,
+            userId: u.id,
+            username: u.username || email,
+            email,
+            password: regForm.password,
+            sessionJson: meJson,
+          });
+        }
+        if (c?.id) void pullOfflineSnapshot(c.id);
+      }
       await refreshSession();
       notify(`Email confirmed for ${email}! Opening your shop...`);
       router.push('/');
     } catch {
       setError('Unable to verify code right now.');
+    } finally {
+      setVerifyingCode(false);
+    }
+  };
+
+  const handleCheckVerifiedAndEnter = async () => {
+    const email = (createdSummary?.email || regForm.email).trim();
+    if (!email) {
+      setError('Missing shop account email address.');
+      return;
+    }
+    setVerifyingCode(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/auth/verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'CHECK_STATUS', email }),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.verified) {
+        setError(
+          d.error ??
+            `Your email (${email}) is NOT verified yet. Open the confirmation email and click the verification link or enter the 6-digit code.`
+        );
+        return;
+      }
+      setVerificationState((prev) => ({
+        dispatched: prev?.dispatched ?? true,
+        provider: prev?.provider,
+        verified: true,
+      }));
+      await refreshSession();
+      notify(`Email confirmed for ${email}! Opening your shop...`);
+      router.push('/');
+    } catch {
+      setError('Unable to check email verification status right now.');
     } finally {
       setVerifyingCode(false);
     }
@@ -1063,7 +1119,7 @@ export default function LoginPage() {
                         ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
                         : verificationState?.dispatched
                           ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300'
-                          : 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                          : 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
                     }`}
                   >
                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
@@ -1071,8 +1127,9 @@ export default function LoginPage() {
                       {verificationState?.verified
                         ? `Verified ${createdSummary?.email || regForm.email}`
                         : verificationState?.dispatched
-                          ? `Verification link & code emailed to ${createdSummary?.email || regForm.email} · ${regForm.startingPlan === 'FREE' ? 'Free Plan' : '30-Day Free Premium Trial'}`
-                          : `Verification code generated for ${createdSummary?.email || regForm.email} · Server mail key pending`}
+                          ? `Verification link & 6-digit code emailed to ${createdSummary?.email || regForm.email}`
+                          : verificationState?.error ||
+                            `Could not send external email to ${createdSummary?.email || regForm.email} — ask Admin to enable Gmail SMTP / Resend in Settings.`}
                     </span>
                   </div>
 
@@ -1111,12 +1168,15 @@ export default function LoginPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => router.push('/shop')}
+                      onClick={() => {
+                        setMode('signin');
+                        setError(null);
+                      }}
                       className="w-full px-3.5 py-2.5 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/60 font-semibold"
                     >
                       <span className="flex items-center gap-2.5">
                         <Store className="h-4 w-4 text-blue-600" />
-                        <span>Update shop details or email later</span>
+                        <span>Back to Sign In</span>
                       </span>
                       <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
                     </button>
@@ -1124,17 +1184,15 @@ export default function LoginPage() {
 
                   <button
                     type="button"
-                    onClick={() => router.push('/')}
-                    className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-md"
+                    disabled={verifyingCode}
+                    onClick={() => void handleCheckVerifiedAndEnter()}
+                    className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-bold shadow-md"
                   >
-                    {verificationState?.verified ? 'Open My Shop →' : "I've confirmed it — Open Shop"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => router.push('/')}
-                    className="text-xs font-bold text-slate-500 hover:text-blue-600"
-                  >
-                    Skip for now
+                    {verifyingCode
+                      ? 'Checking Verification...'
+                      : verificationState?.verified
+                        ? 'Open My Shop →'
+                        : "I've Clicked the Email Link — Open Shop"}
                   </button>
                 </div>
               )}

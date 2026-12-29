@@ -24,6 +24,7 @@ import {
   Bluetooth,
   Crown,
   Radio,
+  Mail,
 } from 'lucide-react';
 import {
   formatLicenseCode,
@@ -119,6 +120,18 @@ export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState<'USERS' | 'PRINTERS' | 'LICENSES' | 'BRANDING' | 'BRANCHES' | 'ADMIN_COMPANIES'>('USERS');
   const [showSalesmanSlotSection, setShowSalesmanSlotSection] = useState(false);
   const [showCreateUserSection, setShowCreateUserSection] = useState(false);
+  const [mailForm, setMailForm] = useState({
+    mode: 'GMAIL_SMTP' as 'GMAIL_SMTP' | 'CUSTOM_SMTP' | 'RESEND',
+    smtpUser: '263smartbooks@gmail.com',
+    smtpPass: '',
+    smtpHost: 'smtp.gmail.com',
+    smtpPort: '465',
+    fromEmail: '263 Smart Books <263smartbooks@gmail.com>',
+    resendApiKey: '',
+    testTo: '263smartbooks@gmail.com',
+  });
+  const [savingMail, setSavingMail] = useState(false);
+  const [testingMail, setTestingMail] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -246,6 +259,15 @@ export default function SettingsPage() {
   // Plan & 24-Digit Licence PIN state (Customer redeem + Percival Admin generator)
   const [shopPlanState, setShopPlanState] = useState<{
     isPlatformAdmin: boolean;
+    mailStatus?: {
+      configured: boolean;
+      source: string;
+      provider: string;
+      senderEmail: string | null;
+      mode: string;
+      smtpHost?: string;
+      smtpPort?: number;
+    };
     plan: { code: string; name: string };
     billingCycle: string;
     isOnTrial: boolean;
@@ -3078,9 +3100,179 @@ export default function SettingsPage() {
           </form>
         </div>
       )}
-      {/* SECTION 6: PLATFORM ADMIN — LOGGED-IN COMPANIES, PASSWORDS & CREATED USERS */}
+      {/* SECTION 6: PLATFORM ADMIN — LOGGED-IN COMPANIES, PASSWORDS, EMAIL SENDER & CREATED USERS */}
       {shopPlanState?.isPlatformAdmin && showSection('ADMIN_COMPANIES') && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs mb-6 text-xs">
+        <div className="space-y-5 mb-6 text-xs">
+          <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 p-4 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
+                <Mail className="h-4 w-4 text-blue-600" />
+                <span>Email Verification Sender (Platform Admin)</span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    shopPlanState.mailStatus?.configured
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                  }`}
+                >
+                  {shopPlanState.mailStatus?.configured
+                    ? `Active (${shopPlanState.mailStatus.provider}: ${shopPlanState.mailStatus.senderEmail || 'Configured'})`
+                    : 'Not Configured — Verification Emails Waiting'}
+                </span>
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Use a 16-char Google App Password for {mailForm.smtpUser} (Google Account → Security → App passwords) or Resend API key.
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-end">
+              <div>
+                <label className="block font-semibold mb-1">Provider Mode</label>
+                <select
+                  value={mailForm.mode}
+                  onChange={(e) =>
+                    setMailForm((p) => ({
+                      ...p,
+                      mode: e.target.value as 'GMAIL_SMTP' | 'CUSTOM_SMTP' | 'RESEND',
+                    }))
+                  }
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                >
+                  <option value="GMAIL_SMTP">Gmail SMTP (263smartbooks@gmail.com)</option>
+                  <option value="CUSTOM_SMTP">Custom SMTP Server</option>
+                  <option value="RESEND">Resend API Key</option>
+                </select>
+              </div>
+              {mailForm.mode !== 'RESEND' ? (
+                <>
+                  <div>
+                    <label className="block font-semibold mb-1">Sender Gmail / SMTP User</label>
+                    <input
+                      value={mailForm.smtpUser}
+                      onChange={(e) => setMailForm((p) => ({ ...p, smtpUser: e.target.value }))}
+                      placeholder="263smartbooks@gmail.com"
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Gmail App Password (16 chars)</label>
+                    <input
+                      type="password"
+                      value={mailForm.smtpPass}
+                      onChange={(e) => setMailForm((p) => ({ ...p, smtpPass: e.target.value }))}
+                      placeholder="xxxx xxxx xxxx xxxx"
+                      className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                    />
+                  </div>
+                  {mailForm.mode === 'CUSTOM_SMTP' && (
+                    <div>
+                      <label className="block font-semibold mb-1">SMTP Host : Port</label>
+                      <div className="flex gap-1.5">
+                        <input
+                          value={mailForm.smtpHost}
+                          onChange={(e) => setMailForm((p) => ({ ...p, smtpHost: e.target.value }))}
+                          placeholder="smtp.example.com"
+                          className="flex-1 px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                        />
+                        <input
+                          value={mailForm.smtpPort}
+                          onChange={(e) => setMailForm((p) => ({ ...p, smtpPort: e.target.value }))}
+                          placeholder="465"
+                          className="w-20 px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="sm:col-span-2">
+                  <label className="block font-semibold mb-1">Resend API Key (re_...)</label>
+                  <input
+                    type="password"
+                    value={mailForm.resendApiKey}
+                    onChange={(e) => setMailForm((p) => ({ ...p, resendApiKey: e.target.value }))}
+                    placeholder="re_xxxxxxxx..."
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={savingMail}
+                  onClick={async () => {
+                    setSavingMail(true);
+                    try {
+                      const res = await fetch('/api/shop', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          action: 'ADMIN_MAIL_CONFIG',
+                          mode: mailForm.mode,
+                          smtpUser: mailForm.smtpUser.trim(),
+                          smtpPass: mailForm.smtpPass.trim(),
+                          smtpHost: mailForm.smtpHost.trim(),
+                          smtpPort: Number(mailForm.smtpPort) || 465,
+                          fromEmail: mailForm.fromEmail.trim(),
+                          resendApiKey: mailForm.resendApiKey.trim(),
+                        }),
+                      });
+                      const d = await res.json();
+                      if (!res.ok) {
+                        notify(d.error ?? 'Failed to save mail configuration', 'error');
+                        return;
+                      }
+                      notify('Encrypted email transport saved! Now test delivery below.');
+                      await loadUsersAndSalesmen();
+                    } finally {
+                      setSavingMail(false);
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-50"
+                >
+                  {savingMail ? 'Saving...' : 'Save Mail Sender'}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <span className="font-semibold text-slate-600 dark:text-slate-300">Send Test Email To:</span>
+              <input
+                type="email"
+                value={mailForm.testTo}
+                onChange={(e) => setMailForm((p) => ({ ...p, testTo: e.target.value }))}
+                className="w-64 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              />
+              <button
+                type="button"
+                disabled={testingMail}
+                onClick={async () => {
+                  setTestingMail(true);
+                  try {
+                    const res = await fetch('/api/shop', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ action: 'ADMIN_TEST_MAIL', testTo: mailForm.testTo }),
+                    });
+                    const d = await res.json();
+                    if (!res.ok) {
+                      notify(d.error ?? 'Test email failed', 'error');
+                      return;
+                    }
+                    notify(d.message || 'Test email dispatched successfully!');
+                  } finally {
+                    setTestingMail(false);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold disabled:opacity-50"
+              >
+                {testingMail ? 'Sending Test...' : 'Send Test Email'}
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
           <div className="px-5 py-3 bg-[#0f172a] text-white flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-bold text-xs">
               <Building className="h-4 w-4 text-sky-400" />
@@ -3232,6 +3424,7 @@ export default function SettingsPage() {
                 ))}
               </tbody>
             </table>
+          </div>
           </div>
         </div>
       )}

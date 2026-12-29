@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { AccountType, SystemAccountRole, UserRole } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { hashPassword, setSessionCookie } from '@/lib/auth';
+import { hashPassword } from '@/lib/auth';
 import { validateStrongPassword } from '@/lib/security';
 import { getDefaultModuleMatrixForRole, getDefaultPermissionsForRole } from '@/lib/permissions';
 import { recordAudit } from '@/lib/audit';
@@ -146,14 +146,6 @@ export async function POST(req: NextRequest) {
         return u;
       });
 
-      await setSessionCookie({
-        userId: joinedUser.id,
-        companyId: targetShop.id,
-        email: joinedUser.email,
-        name: joinedUser.name,
-        username: joinedUser.username,
-      });
-
       const origin = resolvePublicOrigin(req);
       const joinVerification = await issueAndSendVerificationEmail({
         userId: joinedUser.id,
@@ -176,6 +168,7 @@ export async function POST(req: NextRequest) {
           companyId: targetShop.id,
           companyName: targetShop.tradingName || targetShop.name,
           role: UserRole.SALESPERSON,
+          requiresEmailVerification: true,
           confirmationEmailSentTo: joinedUser.email,
           emailVerification: {
             dispatched: joinVerification.dispatched,
@@ -433,13 +426,6 @@ export async function POST(req: NextRequest) {
       return { company, user };
     });
 
-    await setSessionCookie({
-      userId: result.user.id,
-      companyId: result.company.id,
-      email: result.user.email,
-      name: result.user.name,
-    });
-
     await recordAudit({
       companyId: result.company.id,
       userId: result.user.id,
@@ -497,6 +483,7 @@ export async function POST(req: NextRequest) {
         companyId: result.company.id,
         companyName: result.company.name,
         role: UserRole.BUSINESS_OWNER,
+        requiresEmailVerification: true,
         confirmationEmailSentTo: result.user.email,
         emailVerification: {
           dispatched: verificationDelivery.dispatched,

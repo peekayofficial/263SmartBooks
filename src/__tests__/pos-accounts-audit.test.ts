@@ -133,6 +133,12 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     if (body?.user?.id) createdUserIds.push(body.user.id);
     expect(res.status).toBe(201);
     companyId = body.companyId;
+    // Complete email verification for Audit Owner A before subsequent tests sign in
+    await prisma.user.update({
+      where: { id: body.user.id },
+      data: { emailVerifiedAt: new Date(), emailVerifyTokenHash: null, emailVerifyExpiresAt: null },
+    });
+    await loginAs(ownerUsername, ownerPassword, companyId);
 
     const [branch, wh, bank, period, accts] = await Promise.all([
       prisma.branch.findFirstOrThrow({ where: { companyId } }),
@@ -1874,7 +1880,13 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       );
       expect(reactivateRes.status).toBe(200);
 
-      // Confirm new shop logs in with its created email + password cleanly
+      // Confirm unverified shop cannot bypass login, and once verified logs in cleanly
+      const blockedQuick = await loginAs(quickEmail, quickPwd);
+      expect(blockedQuick.status).toBe(403);
+      await prisma.user.update({
+        where: { id: quickRegBody.user.id },
+        data: { emailVerifiedAt: new Date(), emailVerifyTokenHash: null, emailVerifyExpiresAt: null },
+      });
       const quickLogin = await loginAs(quickEmail, quickPwd);
       expect(quickLogin.status).toBe(200);
       expect(quickLogin.data.companyId).toBe(quickRegBody.companyId);
@@ -2118,13 +2130,15 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     }
   }, 45000);
 
-  it('First-time Shop Registration generates real Email Verification token/code & verifies via link or code', async () => {
+  it('First-time Shop Registration enforces Email Verification (no bypass) & verifies via link or code', async () => {
+    hoisted.cookieJar.clear();
     const uniq = Date.now().toString(36);
     const verifyEmail = `verify-${uniq}@example.com`;
+    const regPassword = 'VerifyShop@2026!';
     const regRes = await registerPost(
       makeReq('/api/auth/register', 'POST', {
         email: verifyEmail,
-        password: 'VerifyShop@2026!',
+        password: regPassword,
         companyName: `Verify Shop ${uniq}`,
         baseCurrencyCode: 'USD',
         startingPlan: 'TRIAL_30D',
@@ -2132,11 +2146,37 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     );
     expect(regRes.status).toBe(201);
     const regBody = await regRes.json();
+    expect(regBody.requiresEmailVerification).toBe(true);
     expect(regBody.confirmationEmailSentTo).toBe(verifyEmail);
     expect(regBody.emailVerification).toBeDefined();
     expect(regBody.emailVerification.expiresAt).toBeTruthy();
 
     try {
+      // 0. Loophole check: registration must NOT issue a session cookie before verification
+      expect(hoisted.cookieJar.get('sb263_session')).toBeUndefined();
+
+      // 0b. Loophole check: CHECK_STATUS rejects unverified user with 403
+      const unverifiedCheckRes = await verifyEmailPost(
+        makeReq('/api/auth/verify-email', 'POST', {
+          action: 'CHECK_STATUS',
+          email: verifyEmail,
+        })
+      );
+      expect(unverifiedCheckRes.status).toBe(403);
+      const unverifiedCheckBody = await unverifiedCheckRes.json();
+      expect(unverifiedCheckBody.verified).toBe(false);
+
+      // 0c. Loophole check: Login is BLOCKED (403) until email is verified
+      const blockedLoginRes = await loginPost(
+        makeReq('/api/auth/login', 'POST', {
+          identifier: verifyEmail,
+          password: regPassword,
+        })
+      );
+      expect(blockedLoginRes.status).toBe(403);
+      const blockedLoginBody = await blockedLoginRes.json();
+      expect(blockedLoginBody.needsEmailVerification).toBe(true);
+
       // 1. User row has verification hash & expiry populated, and is unverified initially
       const userBefore = await prisma.user.findUnique({ where: { id: regBody.user.id } });
       expect(userBefore?.emailVerifiedAt).toBeNull();
@@ -2184,12 +2224,30 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       const linkBody = await linkVerifyRes.json();
       expect(linkBody.verified).toBe(true);
       expect(linkBody.email).toBe(verifyEmail);
+      expect(hoisted.cookieJar.get('sb263_session')).toBeTruthy();
 
       const userVerified = await prisma.user.findUnique({ where: { id: regBody.user.id } });
       expect(userVerified?.emailVerifiedAt).not.toBeNull();
       expect(userVerified?.emailVerifyTokenHash).toBeNull();
 
+      // 4b. CHECK_STATUS and login both succeed once verified
+      const verifiedCheckRes = await verifyEmailPost(
+        makeReq('/api/auth/verify-email', 'POST', {
+          action: 'CHECK_STATUS',
+          email: verifyEmail,
+        })
+      );
+      expect(verifiedCheckRes.status).toBe(200);
+      const allowedLoginRes = await loginPost(
+        makeReq('/api/auth/login', 'POST', {
+          identifier: verifyEmail,
+          password: regPassword,
+        })
+      );
+      expect(allowedLoginRes.status).toBe(200);
+
       // 5. Verify 6-digit code flow directly too (on unverified state)
+      hoisted.cookieJar.clear();
       await prisma.user.update({
         where: { id: regBody.user.id },
         data: {
@@ -2208,6 +2266,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       expect(codeVerifyRes.status).toBe(200);
       const codeBody = await codeVerifyRes.json();
       expect(codeBody.verified).toBe(true);
+      expect(hoisted.cookieJar.get('sb263_session')).toBeTruthy();
     } finally {
       await prisma.companyUser.deleteMany({ where: { companyId: regBody.companyId } }).catch(() => {});
       await prisma.user.deleteMany({ where: { id: regBody.user.id } }).catch(() => {});
