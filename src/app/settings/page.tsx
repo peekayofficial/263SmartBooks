@@ -118,6 +118,7 @@ export default function SettingsPage() {
   const { session, notify, refreshSession } = useApp();
   const [activeTab, setActiveTab] = useState<'USERS' | 'PRINTERS' | 'LICENSES' | 'BRANDING' | 'BRANCHES' | 'ADMIN_COMPANIES'>('USERS');
   const [showSalesmanSlotSection, setShowSalesmanSlotSection] = useState(false);
+  const [showCreateUserSection, setShowCreateUserSection] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1020,6 +1021,7 @@ export default function SettingsPage() {
       });
       setManualUsername(false);
       setNewMatrix(buildEmptyMatrix('SALESPERSON'));
+      setShowCreateUserSection(false);
       await loadUsersAndSalesmen();
     } finally {
       setSavingUser(false);
@@ -1178,21 +1180,31 @@ export default function SettingsPage() {
       {/* SECTION 1: USERS, SALESMEN & RESTRICTED ACCESS */}
       {canManageUsers && showSection('USERS') && (
         <div className="space-y-5 mb-6 text-xs">
-          <form
-            onSubmit={handleCreateUser}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs"
-          >
-            <div className="px-5 py-3 bg-[#0f172a] text-white flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-bold text-xs tracking-wide">
-                <UserPlus className="h-4 w-4 text-emerald-400" />
-                Create User / Salesman Account (Password-Only Login + Assigned Access)
+          {showCreateUserSection && (
+            <form
+              onSubmit={handleCreateUser}
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs"
+            >
+              <div className="px-5 py-3 bg-[#0f172a] text-white flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold text-xs tracking-wide">
+                  <UserPlus className="h-4 w-4 text-emerald-400" />
+                  Create User / Salesman Account (Password-Only Login + Assigned Access)
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="text-[11px] text-slate-300 hidden sm:inline">
+                    Assign a unique password — staff log in on /login with password only and see only checked modules
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateUserSection(false)}
+                    className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-[11px] font-semibold"
+                  >
+                    Hide
+                  </button>
+                </div>
               </div>
-              <span className="text-[11px] text-slate-300">
-                Assign a unique password — staff log in on /login with password only and see only checked modules
-              </span>
-            </div>
 
-            <div className="p-5 space-y-4">
+              <div className="p-5 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
                   <label className="block font-semibold mb-1">Full Name *</label>
@@ -1439,18 +1451,26 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={savingUser}
-                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold shadow-xs disabled:opacity-60"
-                >
-                  <UserPlus className="h-3.5 w-3.5" />
-                  {savingUser ? 'Creating User...' : 'Create User / Salesman Account'}
-                </button>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateUserSection(false)}
+                    className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingUser}
+                    className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold shadow-xs disabled:opacity-60"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    {savingUser ? 'Creating User...' : 'Create User / Salesman Account'}
+                  </button>
+                </div>
               </div>
-            </div>
-          </form>
+            </form>
+          )}
 
           {/* Existing Staff & Salesman Accounts Table */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
@@ -1461,6 +1481,14 @@ export default function SettingsPage() {
                   Manage module restrictions, password-only login credentials, and salesman codes for every user.
                 </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowCreateUserSection((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                <span>{showCreateUserSection ? 'Hide Create User Bar' : '+ Create User / Salesman'}</span>
+              </button>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs">

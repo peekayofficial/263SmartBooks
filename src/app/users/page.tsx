@@ -35,6 +35,7 @@ export default function UsersAndAuditPage() {
   const [q, setQ] = useState('');
   const [editingUser, setEditingUser] = useState<(UserRow & { newPassword?: string }) | null>(null);
   const [showCreatePwd, setShowCreatePwd] = useState(false);
+  const [showCreateForm, setShowCreateForm] = useState(false);
   const [newUser, setNewUser] = useState({
     name: '',
     username: '',
@@ -84,6 +85,7 @@ export default function UsersAndAuditPage() {
       role: 'SALESPERSON',
       salesCode: '',
     });
+    setShowCreateForm(false);
     await loadData();
   };
 
@@ -134,123 +136,144 @@ export default function UsersAndAuditPage() {
             <option value="audit">Audit Log ({logs.length})</option>
           </select>
         </label>
+        {tab === 'users' && (
+          <button
+            type="button"
+            onClick={() => setShowCreateForm((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>{showCreateForm ? 'Hide Create User Form' : 'Create User Account'}</span>
+          </button>
+        )}
       </div>
 
       {tab === 'users' && (
         <div className="space-y-5">
-          {/* Create New User Account with Username & Password */}
-          <form
-            onSubmit={handleCreateUser}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm"
-          >
-            <div className="px-4 py-2.5 bg-[#0f172a] text-white text-xs font-bold uppercase tracking-wider flex items-center gap-2">
-              <Plus className="h-3.5 w-3.5 text-blue-400" /> Create User Account (Username &amp; Password)
-            </div>
-            <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 text-xs items-end">
-              <div>
-                <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Full Name
-                </label>
-                <input
-                  required
-                  placeholder="e.g. Tatenda Moyo"
-                  value={newUser.name}
-                  onChange={(e) => setNewUser({ ...newUser, name: e.target.value })}
-                  className="w-full px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                />
+          {/* Collapsible Create User Account Form (Hidden by default to keep screen clean) */}
+          {showCreateForm && (
+            <form
+              onSubmit={handleCreateUser}
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm"
+            >
+              <div className="px-4 py-2.5 bg-[#0f172a] text-white text-xs font-bold uppercase tracking-wider flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <Plus className="h-3.5 w-3.5 text-blue-400" /> Create User Account (Username &amp; Password)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateForm(false)}
+                  className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[11px] font-semibold normal-case"
+                >
+                  Hide
+                </button>
               </div>
-              <div>
-                <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Username
-                </label>
-                <input
-                  required
-                  placeholder="e.g. tatenda"
-                  value={newUser.username}
-                  onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
-                  className="w-full px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Work Email
-                </label>
-                <input
-                  required
-                  type="email"
-                  placeholder="user@company.co.zw"
-                  value={newUser.email}
-                  onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
-                  className="w-full px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Password (min 8 + A-Z, a-z, 0-9, !@#)
-                </label>
-                <div className="relative">
+              <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 text-xs items-end">
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Full Name
+                  </label>
                   <input
                     required
-                    minLength={6}
-                    type={showCreatePwd ? 'text' : 'password'}
-                    placeholder="Set password"
-                    value={newUser.password}
-                    onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
-                    className="w-full px-2.5 py-2 pr-8 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    placeholder="e.g. Tatenda Moyo"
+                    value={newUser.name}
+                    onChange={(e) => setNewUser({ ...newUser, name: e.target.value })}
+                    className="w-full px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowCreatePwd((v) => !v)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400"
-                    tabIndex={-1}
-                  >
-                    {showCreatePwd ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                  </button>
                 </div>
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Role Profile
-                </label>
-                <select
-                  value={newUser.role}
-                  onChange={(e) => setNewUser({ ...newUser, role: e.target.value as UserRole })}
-                  className="w-full px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Username
+                  </label>
+                  <input
+                    required
+                    placeholder="e.g. tatenda"
+                    value={newUser.username}
+                    onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
+                    className="w-full px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Work Email
+                  </label>
+                  <input
+                    required
+                    type="email"
+                    placeholder="user@company.co.zw"
+                    value={newUser.email}
+                    onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
+                    className="w-full px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Password (min 8 + A-Z, a-z, 0-9, !@#)
+                  </label>
+                  <div className="relative">
+                    <input
+                      required
+                      minLength={6}
+                      type={showCreatePwd ? 'text' : 'password'}
+                      placeholder="Set password"
+                      value={newUser.password}
+                      onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
+                      className="w-full px-2.5 py-2 pr-8 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCreatePwd((v) => !v)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400"
+                      tabIndex={-1}
+                    >
+                      {showCreatePwd ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Role Profile
+                  </label>
+                  <select
+                    value={newUser.role}
+                    onChange={(e) => setNewUser({ ...newUser, role: e.target.value as UserRole })}
+                    className="w-full px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  >
+                    {Object.entries(ROLE_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Sales Code (POS Slot)
+                  </label>
+                  <input
+                    list="sales-slot-codes"
+                    placeholder="SALES1..SALES20"
+                    value={newUser.salesCode}
+                    onChange={(e) => setNewUser({ ...newUser, salesCode: e.target.value })}
+                    className="w-full px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  />
+                  <datalist id="sales-slot-codes">
+                    {Array.from({ length: 20 }, (_, i) => (
+                      <option key={i} value={`SALES${i + 1}`}>
+                        Sales {i + 1}
+                      </option>
+                    ))}
+                  </datalist>
+                </div>
+                <button
+                  type="submit"
+                  className="inline-flex items-center justify-center gap-1 px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-semibold hover:from-blue-700 hover:to-indigo-700"
                 >
-                  {Object.entries(ROLE_LABELS).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
+                  <Plus className="h-3.5 w-3.5" /> Create User
+                </button>
               </div>
-              <div>
-                <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  Sales Code (POS Slot)
-                </label>
-                <input
-                  list="sales-slot-codes"
-                  placeholder="SALES1..SALES20"
-                  value={newUser.salesCode}
-                  onChange={(e) => setNewUser({ ...newUser, salesCode: e.target.value })}
-                  className="w-full px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
-                />
-                <datalist id="sales-slot-codes">
-                  {Array.from({ length: 20 }, (_, i) => (
-                    <option key={i} value={`SALES${i + 1}`}>
-                      Sales {i + 1}
-                    </option>
-                  ))}
-                </datalist>
-              </div>
-              <button
-                type="submit"
-                className="inline-flex items-center justify-center gap-1 px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-semibold hover:from-blue-700 hover:to-indigo-700"
-              >
-                <Plus className="h-3.5 w-3.5" /> Create User
-              </button>
-            </div>
-          </form>
+            </form>
+          )}
 
           {editingUser && (
             <div className="bg-white dark:bg-slate-900 border-2 border-blue-600/30 rounded-xl p-5 text-xs space-y-4">

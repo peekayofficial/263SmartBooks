@@ -700,6 +700,19 @@ export default function InventoryPage() {
         >
           <Search className="h-3.5 w-3.5" /> Search A–Z
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            setEditingId(null);
+            setShowQuickModal(true);
+          }}
+          title="Add New Product / Stock Item"
+          aria-label="Add New Product"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs"
+        >
+          <Plus className="h-4 w-4" />
+          <span>Add Product</span>
+        </button>
       </QueryPanel>
 
       {hasQueried && (
