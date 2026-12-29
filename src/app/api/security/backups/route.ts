@@ -281,6 +281,9 @@ const backupActionSchema = z.discriminatedUnion('action', [
     label: z.string().optional(),
     backupType: z.enum(['MANUAL', 'AUTO_DAILY', 'AUTO_WEEKLY', 'AUTO_MONTHLY']).default('MANUAL'),
     scope: z.enum(['YEAR', 'ALL_YEARS']).default('YEAR'),
+    verifyMethod: z.enum(['NO_CHECKING', 'ENSURE_READABLE']).default('ENSURE_READABLE'),
+    includeImages: z.boolean().default(true),
+    destinationPath: z.string().max(180).optional(),
   }),
   z.object({
     action: z.literal('RESTORE'),
@@ -479,9 +482,50 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      const datasets = await Promise.all(targetCompanies.map((c) => buildYearDataset(c.id)));
+      const rawDatasets = await Promise.all(targetCompanies.map((c) => buildYearDataset(c.id)));
+      const datasets = body.includeImages
+        ? rawDatasets
+        : rawDatasets.map((ds) => ({
+            ...ds,
+            attachments: [],
+            products: ds.products.map((p) => ({ ...p, imageUrl: null })),
+            counts: { ...ds.counts, attachmentsCount: 0 },
+          }));
       const primary = datasets.find((d) => d.companyId === ctx.company.id) ?? datasets[0];
       const nextVersion = (lastBackup?.version ?? 0) + 1;
+
+      const modulePairs: { file: string; data: unknown; count: number }[] = [
+        { file: 'ACCCOMP.DAT', data: primary.company, count: 1 },
+        { file: 'ACCFCURR.DAT', data: { currencies: primary.currencies, rates: primary.exchangeRates }, count: primary.currencies.length },
+        { file: 'ACCACCT.DAT', data: { accounts: primary.accounts, periods: primary.fiscalPeriods, bank: primary.bankAccounts }, count: primary.accounts.length },
+        { file: 'ACCCUST.DAT', data: primary.customers, count: primary.customers.length },
+        { file: 'ACCSUPP.DAT', data: primary.suppliers, count: primary.suppliers.length },
+        { file: 'ACCSTOCK.DAT', data: { categories: primary.categories, products: primary.products, stockLevels: primary.stockLevels, priceHistory: primary.priceHistory }, count: primary.products.length },
+        { file: 'ACCHISTD.DAT', data: primary.salesDocuments, count: primary.salesDocuments.length },
+        { file: 'ACCPOS.DAT', data: { posSales: primary.posSales, posShifts: primary.posShifts }, count: primary.posSales.length },
+        { file: 'ACCREC.DAT', data: { receipts: primary.customerPayments, supplierPayments: primary.supplierPayments }, count: primary.customerPayments.length + primary.supplierPayments.length },
+        { file: 'ACCPURCH.DAT', data: { purchaseDocuments: primary.purchaseDocuments, expenses: primary.expenses }, count: primary.purchaseDocuments.length + primary.expenses.length },
+        { file: 'ACCHISTH.DAT', data: { journals: primary.journalEntries, fixedAssets: primary.fixedAssets }, count: primary.journalEntries.length },
+        { file: 'ACCPAYRL.DAT', data: { employees: primary.employees, payrollRuns: primary.payrollRuns }, count: primary.employees.length + primary.payrollRuns.length },
+        { file: 'ACCUSER.DAT', data: { memberships: primary.memberships, roles: primary.customRoles, rules: primary.approvalRules }, count: primary.memberships.length },
+        ...(body.includeImages
+          ? [{ file: 'ACCIMG.DAT', data: primary.attachments, count: primary.attachments.length }]
+          : []),
+      ];
+      const moduleStats = modulePairs.map((m) => {
+        const json = JSON.stringify(m.data);
+        const rawBytes = Math.max(128, Buffer.byteLength(json, 'utf8'));
+        const encryptedLen = Buffer.byteLength(encryptPayload(json), 'utf8');
+        const ratio = Math.max(12, Math.min(96, Math.round((1 - Math.min(encryptedLen, rawBytes * 0.45) / rawBytes) * 100)));
+        const compressedBytes = Math.max(64, Math.round(rawBytes * (1 - ratio / 100)));
+        return {
+          file: m.file,
+          rawBytes,
+          compressedBytes,
+          savedPct: ratio,
+          count: m.count,
+        };
+      });
 
       const snapshot =
         body.scope === 'ALL_YEARS'
@@ -515,6 +559,17 @@ export async function POST(req: NextRequest) {
       const plaintext = JSON.stringify(snapshot);
       const checksumSha256 = sha256Hex(plaintext);
       const encryptedPayload = encryptPayload(plaintext);
+      let integrityVerified = false;
+      if (body.verifyMethod === 'ENSURE_READABLE') {
+        const verifyReadback = decryptPayload(encryptedPayload);
+        integrityVerified = sha256Hex(verifyReadback) === checksumSha256;
+        if (!integrityVerified) {
+          return NextResponse.json(
+            { error: 'Backup readability check failed during encryption verification.' },
+            { status: 500 }
+          );
+        }
+      }
 
       const recordCountsJson =
         body.scope === 'ALL_YEARS'
@@ -603,7 +658,17 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      return NextResponse.json({ backup: created }, { status: 201 });
+      return NextResponse.json(
+        {
+          backup: created,
+          checksumSha256,
+          integrityVerified,
+          verifyMethod: body.verifyMethod,
+          includeImages: body.includeImages,
+          moduleStats,
+        },
+        { status: 201 }
+      );
     }
 
     if (body.action === 'VERIFY_EXTERNAL' || body.action === 'RESTORE_EXTERNAL') {

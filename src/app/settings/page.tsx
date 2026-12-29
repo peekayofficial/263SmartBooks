@@ -302,6 +302,7 @@ export default function SettingsPage() {
       id: string;
       name: string;
       tradingName: string | null;
+      companyEmail?: string | null;
       ownerUserId?: string | null;
       ownerUsername?: string | null;
       ownerName: string;
@@ -323,7 +324,8 @@ export default function SettingsPage() {
       users?: {
         id: string;
         name: string;
-        username: string;
+        username: string | null;
+        email?: string;
         salesCode: string | null;
         role: string;
         issuedPassword: string | null;
@@ -342,6 +344,16 @@ export default function SettingsPage() {
   });
   const [generatingPin, setGeneratingPin] = useState(false);
   const [latestAdminVoucher, setLatestAdminVoucher] = useState<LicenseVoucherPayload | null>(null);
+  const [sending5PmSales, setSending5PmSales] = useState(false);
+  const [deleteCompanyModal, setDeleteCompanyModal] = useState<{
+    shopId: string;
+    shopName: string;
+    adminPassword: string;
+    approvalCode: string;
+    codeSentHint: string | null;
+    sendingCode: boolean;
+    submitting: boolean;
+  } | null>(null);
 
   const canManageUsers = Boolean(
     session?.role === 'SYSTEM_ADMIN' ||
@@ -3276,18 +3288,47 @@ export default function SettingsPage() {
           <div className="px-5 py-3 bg-[#0f172a] text-white flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-bold text-xs">
               <Building className="h-4 w-4 text-sky-400" />
-              Admin Master Control — Logged-In Companies, Online Activity, Passwords &amp; Created Users
+              Admin Master Control — Companies, Emails, Passwords, Created Users &amp; Delete
             </div>
-            <a href="/plan" className="text-[11px] font-bold text-sky-300 hover:underline">
-              Open Full Admin Console / Secured Delete →
-            </a>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={sending5PmSales}
+                onClick={async () => {
+                  setSending5PmSales(true);
+                  try {
+                    const res = await fetch('/api/cron/daily-sales', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ force: true }),
+                    });
+                    const d = await res.json();
+                    if (!res.ok) {
+                      notify(d.error ?? 'Failed to broadcast 5:00 PM sales messages', 'error');
+                      return;
+                    }
+                    notify(
+                      `Sent daily 5:00 PM sales update to ${d.processedCompanies} signed-in company(ies) (${d.emailsDispatched} email(s) sent).`
+                    );
+                  } finally {
+                    setSending5PmSales(false);
+                  }
+                }}
+                className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold disabled:opacity-50"
+              >
+                {sending5PmSales ? 'Sending 5PM Updates...' : 'Send 5:00 PM Sales Update Now'}
+              </button>
+              <a href="/plan" className="text-[11px] font-bold text-sky-300 hover:underline">
+                Full Console →
+              </a>
+            </div>
           </div>
           <div className="p-4 overflow-x-auto">
             <table className="w-full text-[11px]">
               <thead className="bg-slate-50 dark:bg-slate-800 text-left text-slate-500">
                 <tr>
-                  <th className="p-2.5">Company, Online Status, Date/Time &amp; Password</th>
-                  <th className="p-2.5">Created Users &amp; Passwords</th>
+                  <th className="p-2.5">Company, Email, Activity &amp; Password</th>
+                  <th className="p-2.5">Created Users (Email &amp; Password)</th>
                   <th className="p-2.5">Plan &amp; Usage</th>
                   <th className="p-2.5 text-right">Actions</th>
                 </tr>
@@ -3312,8 +3353,11 @@ export default function SettingsPage() {
                           </span>
                         )}
                       </div>
+                      <div className="text-[10px] text-slate-600 dark:text-slate-300 mt-0.5">
+                        Company Email: <strong>{sh.companyEmail || sh.ownerEmail || '—'}</strong>
+                      </div>
                       <div className="text-[10px] text-slate-500 mt-0.5">
-                        {sh.ownerName} • {sh.ownerEmail || sh.ownerUsername || '—'}
+                        Owner: <strong>{sh.ownerName}</strong> ({sh.ownerEmail || sh.ownerUsername || '—'})
                       </div>
                       <div className="text-[10px] font-mono-num text-slate-600 dark:text-slate-300 mt-1">
                         Logged in: <strong>{sh.lastLoginAt ? new Date(sh.lastLoginAt).toLocaleString() : 'Never'}</strong>
@@ -3354,11 +3398,14 @@ export default function SettingsPage() {
                             <div key={u.id} className="p-1.5 rounded bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
                               <div className="flex flex-wrap items-center justify-between gap-1">
                                 <span className="font-sans font-bold text-slate-900 dark:text-white">
-                                  {u.name} (@{u.username})
+                                  {u.name} (@{u.username || 'user'})
                                 </span>
                                 <span className="px-1 py-0.5 rounded bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 text-[9px]">
                                   {u.salesCode || u.role}
                                 </span>
+                              </div>
+                              <div className="text-slate-500 font-sans truncate">
+                                Email: <strong>{u.email || '—'}</strong>
                               </div>
                               <div className="mt-0.5 flex flex-wrap items-center gap-2">
                                 <span>
@@ -3372,7 +3419,7 @@ export default function SettingsPage() {
                                   onClick={() =>
                                     void handleSettingsEditUserOrCompanyPassword(
                                       u.id,
-                                      `${u.name} (@${u.username})`,
+                                      `${u.name} (@${u.username || u.email})`,
                                       u.issuedPassword
                                     )
                                   }
@@ -3403,22 +3450,43 @@ export default function SettingsPage() {
                       >
                         Open Shop
                       </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleSettingsControlShop(
-                            sh.id,
-                            sh.isSuspended ? 'ACTIVATE' : 'SUSPEND'
-                          )
-                        }
-                        className={`px-2 py-1 rounded font-semibold ${
-                          sh.isSuspended
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : 'bg-rose-100 text-rose-700'
-                        }`}
-                      >
-                        {sh.isSuspended ? 'Activate' : 'Suspend'}
-                      </button>
+                      {sh.id !== session?.company.id && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleSettingsControlShop(
+                                sh.id,
+                                sh.isSuspended ? 'ACTIVATE' : 'SUSPEND'
+                              )
+                            }
+                            className={`px-2 py-1 rounded font-semibold ${
+                              sh.isSuspended
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {sh.isSuspended ? 'Activate' : 'Suspend'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeleteCompanyModal({
+                                shopId: sh.id,
+                                shopName: sh.tradingName || sh.name,
+                                adminPassword: '',
+                                approvalCode: '',
+                                codeSentHint: null,
+                                sendingCode: false,
+                                submitting: false,
+                              })
+                            }
+                            className="px-2 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-semibold"
+                          >
+                            Delete
+                          </button>
+                        </>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -3426,6 +3494,143 @@ export default function SettingsPage() {
             </table>
           </div>
           </div>
+
+          {deleteCompanyModal && (
+            <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4">
+              <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-rose-300 dark:border-rose-800 shadow-2xl overflow-hidden text-xs">
+                <div className="px-4 py-3 bg-rose-700 text-white flex items-center justify-between font-bold">
+                  <span>Delete Company — {deleteCompanyModal.shopName}</span>
+                  <button type="button" onClick={() => setDeleteCompanyModal(null)}>
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setDeleteCompanyModal((m) => (m ? { ...m, submitting: true } : m));
+                    try {
+                      const res = await fetch('/api/shop', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          action: 'ADMIN_DELETE_COMPANY_SECURED',
+                          targetCompanyId: deleteCompanyModal.shopId,
+                          adminPassword: deleteCompanyModal.adminPassword,
+                          approvalCode: deleteCompanyModal.approvalCode,
+                        }),
+                      });
+                      const d = await res.json();
+                      if (!res.ok) {
+                        notify(d.error ?? 'Failed to delete company', 'error');
+                        return;
+                      }
+                      notify(`Deleted company "${deleteCompanyModal.shopName}".`);
+                      setDeleteCompanyModal(null);
+                      await loadUsersAndSalesmen();
+                    } finally {
+                      setDeleteCompanyModal((m) => (m ? { ...m, submitting: false } : m));
+                    }
+                  }}
+                  className="p-4 space-y-3"
+                >
+                  <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300">
+                    Permanently deletes this company and its data. Enter your Admin Password, request a 6-digit security approval code, then confirm.
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">1. Admin Password *</label>
+                    <input
+                      type="password"
+                      required
+                      value={deleteCompanyModal.adminPassword}
+                      onChange={(e) =>
+                        setDeleteCompanyModal((m) =>
+                          m ? { ...m, adminPassword: e.target.value } : m
+                        )
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold">2. Request Approval Code</span>
+                      <button
+                        type="button"
+                        disabled={deleteCompanyModal.sendingCode}
+                        onClick={async () => {
+                          if (!deleteCompanyModal.adminPassword.trim()) {
+                            notify('Enter your Admin Password first.', 'error');
+                            return;
+                          }
+                          setDeleteCompanyModal((m) => (m ? { ...m, sendingCode: true } : m));
+                          try {
+                            const res = await fetch('/api/shop', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                action: 'REQUEST_COMPANY_SECURITY_CODE',
+                                targetCompanyId: deleteCompanyModal.shopId,
+                                operation: 'DELETE_COMPANY',
+                                adminPassword: deleteCompanyModal.adminPassword,
+                              }),
+                            });
+                            const d = await res.json();
+                            if (!res.ok) {
+                              notify(d.error ?? 'Could not issue security code', 'error');
+                              return;
+                            }
+                            notify(d.devNotice ?? `Code sent to ${d.sentTo}`);
+                            setDeleteCompanyModal((m) =>
+                              m ? { ...m, codeSentHint: d.devNotice ?? `Sent to ${d.sentTo}` } : m
+                            );
+                          } finally {
+                            setDeleteCompanyModal((m) => (m ? { ...m, sendingCode: false } : m));
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded bg-blue-600 text-white font-bold"
+                      >
+                        {deleteCompanyModal.sendingCode ? 'Sending...' : 'Email 6-Digit Code'}
+                      </button>
+                    </div>
+                    {deleteCompanyModal.codeSentHint && (
+                      <div className="text-[11px] text-blue-700 dark:text-blue-300">
+                        {deleteCompanyModal.codeSentHint}
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">3. Enter 6-Digit Security Code *</label>
+                    <input
+                      required
+                      placeholder="123456"
+                      value={deleteCompanyModal.approvalCode}
+                      onChange={(e) =>
+                        setDeleteCompanyModal((m) =>
+                          m ? { ...m, approvalCode: e.target.value } : m
+                        )
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num font-bold"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setDeleteCompanyModal(null)}
+                      className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={deleteCompanyModal.submitting}
+                      className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold disabled:opacity-50"
+                    >
+                      {deleteCompanyModal.submitting ? 'Deleting...' : 'Confirm Delete Company'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </AppShell>

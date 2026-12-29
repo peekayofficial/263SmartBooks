@@ -185,7 +185,17 @@ export function AppShell({
           if (!window.sessionStorage.getItem(dismissedKey)) {
             setTodaySalesPopup(ts);
           }
-          if (lastAlertIdRef.current !== compKey) {
+          const localHour = new Date().getHours();
+          const fivePmPushKey = `sb263_5pm_sales_push_${session?.company.id || 'shop'}_${ts.today}`;
+          if (localHour >= 17 && !window.localStorage.getItem(fivePmPushKey)) {
+            window.localStorage.setItem(fivePmPushKey, '1');
+            lastAlertIdRef.current = compKey;
+            setTodaySalesPopup(ts);
+            void pushDailyNativeNotification(
+              `5:00 PM Sales Update (${ts.today}) — ${session?.company.tradingName || session?.company.name || '263 Smartbooks'}`,
+              ts.summaryText
+            );
+          } else if (lastAlertIdRef.current !== compKey) {
             lastAlertIdRef.current = compKey;
             void pushDailyNativeNotification(
               `Sales Today (${ts.today})`,

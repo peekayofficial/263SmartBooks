@@ -299,6 +299,7 @@ export async function GET() {
           id: sh.id,
           name: sh.name,
           tradingName: sh.tradingName,
+          companyEmail: sh.email,
           baseCurrencyCode: sh.baseCurrencyCode,
           planCode: eff.plan.code,
           planName: eff.plan.name,
@@ -1093,7 +1094,13 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      await prisma.company.delete({ where: { id: target.id } });
+      await prisma.$transaction(async (tx) => {
+        await tx.companySecurityApproval.deleteMany({ where: { targetCompanyId: target.id } });
+        await tx.registeredDevice.deleteMany({ where: { companyId: target.id } });
+        await tx.planPaymentRequest.deleteMany({ where: { companyId: target.id } });
+        await tx.planLicenseKey.deleteMany({ where: { redeemedCompanyId: target.id } });
+        await tx.company.delete({ where: { id: target.id } });
+      });
       await recordAudit({
         companyId: ctx.company.id,
         userId: ctx.user.id,

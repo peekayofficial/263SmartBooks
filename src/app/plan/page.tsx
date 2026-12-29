@@ -95,6 +95,7 @@ interface PlatformShopItem {
   id: string;
   name: string;
   tradingName: string | null;
+  companyEmail?: string | null;
   baseCurrencyCode: string;
   planCode: string;
   planName: string;
@@ -119,6 +120,7 @@ interface PlatformShopItem {
   users?: {
     id: string;
     username: string;
+    email?: string | null;
     name: string;
     salesCode: string | null;
     role: string;
@@ -1114,7 +1116,10 @@ export default function PlanPage() {
                                   )}
                                 </div>
                                 <div className="text-[10px] text-slate-500 mt-0.5">
-                                  {sh.ownerName} • {sh.ownerEmail || sh.ownerUsername || 'No email'}
+                                  {sh.ownerName} • {sh.ownerEmail || sh.companyEmail || sh.ownerUsername || 'No email'}
+                                  {sh.companyEmail && sh.ownerEmail && sh.companyEmail !== sh.ownerEmail
+                                    ? ` (Company: ${sh.companyEmail})`
+                                    : ''}
                                 </div>
                                 <div className="text-[10px] text-slate-600 dark:text-slate-300 mt-0.5 font-mono-num">
                                   Logged in: <strong>{sh.lastLoginAt ? new Date(sh.lastLoginAt).toLocaleString() : 'Never'}</strong>
@@ -1145,6 +1150,11 @@ export default function PlanPage() {
                                         <span>
                                           • <strong>{u.name}</strong> (@{u.username}, {u.salesCode || u.role})
                                         </span>
+                                        {u.email && (
+                                          <span className="text-slate-500">
+                                            • {u.email}
+                                          </span>
+                                        )}
                                         <span>
                                           • Pwd: <strong className="text-blue-700 dark:text-blue-300">{u.issuedPassword || 'Set New'}</strong>
                                         </span>

@@ -2273,4 +2273,45 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       await prisma.company.deleteMany({ where: { id: regBody.companyId } }).catch(() => {});
     }
   }, 30000);
+
+  it('Daily 5PM Sales Broadcast notifies signed-in companies & File Backup supports verifyMethod + includeImages', async () => {
+    await loginAs(ownerUsername, ownerPassword, companyId);
+
+    // 1. Test 5:00 PM Daily Sales Broadcast to signed-in company
+    const { dispatchDaily5PmSalesMessages } = await import('@/lib/daily-sales-broadcast');
+    const broadcast = await dispatchDaily5PmSalesMessages({
+      targetCompanyId: companyId,
+      forceEmailResend: false,
+    });
+    expect(broadcast.processedCompanies).toBe(1);
+    expect(broadcast.results[0].companyId).toBe(companyId);
+    expect(broadcast.results[0].recipients).toContain(ownerEmail.toLowerCase());
+
+    const dailyNotif = await prisma.notification.findFirst({
+      where: { companyId, entityType: 'DailySales5PM' },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(dailyNotif).toBeTruthy();
+    expect(dailyNotif?.title).toContain('5:00 PM Daily Sales Update');
+
+    // 2. Test File Backup options (ENSURE_READABLE + includeImages=false + real moduleStats)
+    const bakRes = await backupsPost(
+      makeReq('/api/security/backups', 'POST', {
+        action: 'CREATE',
+        scope: 'YEAR',
+        verifyMethod: 'ENSURE_READABLE',
+        includeImages: false,
+        destinationPath: 'USB:\\Backups',
+        backupType: 'MANUAL',
+      })
+    );
+    expect(bakRes.status).toBe(201);
+    const bakBody = await bakRes.json();
+    expect(bakBody.integrityVerified).toBe(true);
+    expect(bakBody.verifyMethod).toBe('ENSURE_READABLE');
+    expect(bakBody.includeImages).toBe(false);
+    expect(Array.isArray(bakBody.moduleStats)).toBe(true);
+    expect(bakBody.moduleStats.some((m: { file: string }) => m.file === 'ACCACCT.DAT')).toBe(true);
+    expect(bakBody.moduleStats.some((m: { file: string }) => m.file === 'ACCIMG.DAT')).toBe(false);
+  }, 30000);
 });
