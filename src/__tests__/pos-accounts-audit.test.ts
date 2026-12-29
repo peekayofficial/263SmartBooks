@@ -26,6 +26,7 @@ vi.mock('next/headers', () => ({
 }));
 
 import { POST as registerPost } from '@/app/api/auth/register/route';
+import { GET as verifyEmailGet, POST as verifyEmailPost } from '@/app/api/auth/verify-email/route';
 import { POST as loginPost } from '@/app/api/auth/login/route';
 import { GET as lookupGet } from '@/app/api/auth/lookup/route';
 import { POST as accountsPost, PATCH as accountsPatch, DELETE as accountsDelete } from '@/app/api/accounting/accounts/route';
@@ -2116,4 +2117,101 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       }
     }
   }, 45000);
+
+  it('First-time Shop Registration generates real Email Verification token/code & verifies via link or code', async () => {
+    const uniq = Date.now().toString(36);
+    const verifyEmail = `verify-${uniq}@example.com`;
+    const regRes = await registerPost(
+      makeReq('/api/auth/register', 'POST', {
+        email: verifyEmail,
+        password: 'VerifyShop@2026!',
+        companyName: `Verify Shop ${uniq}`,
+        baseCurrencyCode: 'USD',
+        startingPlan: 'TRIAL_30D',
+      })
+    );
+    expect(regRes.status).toBe(201);
+    const regBody = await regRes.json();
+    expect(regBody.confirmationEmailSentTo).toBe(verifyEmail);
+    expect(regBody.emailVerification).toBeDefined();
+    expect(regBody.emailVerification.expiresAt).toBeTruthy();
+
+    try {
+      // 1. User row has verification hash & expiry populated, and is unverified initially
+      const userBefore = await prisma.user.findUnique({ where: { id: regBody.user.id } });
+      expect(userBefore?.emailVerifiedAt).toBeNull();
+      expect(userBefore?.emailVerifyTokenHash).toContain(':');
+      expect(userBefore?.emailVerifyExpiresAt).not.toBeNull();
+
+      // 2. Resend verification rotates token cleanly
+      const resendRes = await verifyEmailPost(
+        makeReq('/api/auth/verify-email', 'POST', {
+          action: 'RESEND',
+          email: verifyEmail,
+        })
+      );
+      expect(resendRes.status).toBe(200);
+      const userAfterResend = await prisma.user.findUnique({ where: { id: regBody.user.id } });
+      expect(userAfterResend?.emailVerifyTokenHash).toBeTruthy();
+      expect(userAfterResend?.emailVerifyTokenHash).not.toBe(userBefore?.emailVerifyTokenHash);
+
+      // 3. Invalid 6-digit code is rejected with 400
+      const badCodeRes = await verifyEmailPost(
+        makeReq('/api/auth/verify-email', 'POST', {
+          action: 'VERIFY_CODE',
+          email: verifyEmail,
+          code: '000000',
+        })
+      );
+      expect(badCodeRes.status).toBe(400);
+
+      // 4. Verify via token link (GET /api/auth/verify-email?token=...&format=json)
+      const { sha256Hex } = await import('@/lib/crypto');
+      const testToken = `tok_${uniq}_1234567890abcdef`;
+      const testCode = '492817';
+      await prisma.user.update({
+        where: { id: regBody.user.id },
+        data: {
+          emailVerifyTokenHash: `${sha256Hex(testToken)}:${sha256Hex(`${verifyEmail}:${testCode}`)}`,
+          emailVerifyExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        },
+      });
+
+      const linkVerifyRes = await verifyEmailGet(
+        makeReq(`/api/auth/verify-email?token=${encodeURIComponent(testToken)}&format=json`, 'GET')
+      );
+      expect(linkVerifyRes.status).toBe(200);
+      const linkBody = await linkVerifyRes.json();
+      expect(linkBody.verified).toBe(true);
+      expect(linkBody.email).toBe(verifyEmail);
+
+      const userVerified = await prisma.user.findUnique({ where: { id: regBody.user.id } });
+      expect(userVerified?.emailVerifiedAt).not.toBeNull();
+      expect(userVerified?.emailVerifyTokenHash).toBeNull();
+
+      // 5. Verify 6-digit code flow directly too (on unverified state)
+      await prisma.user.update({
+        where: { id: regBody.user.id },
+        data: {
+          emailVerifiedAt: null,
+          emailVerifyTokenHash: `${sha256Hex(testToken)}:${sha256Hex(`${verifyEmail}:${testCode}`)}`,
+          emailVerifyExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        },
+      });
+      const codeVerifyRes = await verifyEmailPost(
+        makeReq('/api/auth/verify-email', 'POST', {
+          action: 'VERIFY_CODE',
+          email: verifyEmail,
+          code: testCode,
+        })
+      );
+      expect(codeVerifyRes.status).toBe(200);
+      const codeBody = await codeVerifyRes.json();
+      expect(codeBody.verified).toBe(true);
+    } finally {
+      await prisma.companyUser.deleteMany({ where: { companyId: regBody.companyId } }).catch(() => {});
+      await prisma.user.deleteMany({ where: { id: regBody.user.id } }).catch(() => {});
+      await prisma.company.deleteMany({ where: { id: regBody.companyId } }).catch(() => {});
+    }
+  }, 30000);
 });

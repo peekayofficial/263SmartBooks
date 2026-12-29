@@ -42,6 +42,7 @@ export interface AuthContext {
     name: string;
     salesCode: string | null;
     mustChangePassword: boolean;
+    emailVerifiedAt: string | null;
   };
   company: {
     id: string;
@@ -365,6 +366,7 @@ export async function getAuthContext(): Promise<AuthContext | null> {
       name: membership.user.name,
       salesCode: membership.user.salesCode,
       mustChangePassword: membership.user.mustChangePassword,
+      emailVerifiedAt: membership.user.emailVerifiedAt?.toISOString() ?? null,
     },
     company: {
       id: membership.company.id,

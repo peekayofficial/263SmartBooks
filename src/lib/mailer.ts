@@ -1,3 +1,4 @@
+import nodemailer from 'nodemailer';
 import { recordAudit } from '@/lib/audit';
 
 export interface SendAppEmailParams {
@@ -15,18 +16,43 @@ export interface SendAppEmailParams {
 
 export interface SendAppEmailResult {
   dispatched: boolean;
-  provider: 'RESEND' | 'WEBHOOK' | 'LOG_ONLY';
+  provider: 'RESEND' | 'SMTP' | 'WEBHOOK' | 'LOG_ONLY';
   error?: string;
 }
 
+function getSmtpConfig() {
+  const user =
+    process.env.SMTP_USER?.trim() ||
+    process.env.GMAIL_USER?.trim() ||
+    (process.env.SMTP_PASS?.trim() || process.env.GMAIL_APP_PASSWORD?.trim()
+      ? '263smartbooks@gmail.com'
+      : undefined);
+  const pass =
+    process.env.SMTP_PASS?.trim() || process.env.GMAIL_APP_PASSWORD?.trim();
+  const host = process.env.SMTP_HOST?.trim() || (user ? 'smtp.gmail.com' : undefined);
+  const port = Number(process.env.SMTP_PORT || '465');
+  const secure =
+    process.env.SMTP_SECURE !== undefined
+      ? process.env.SMTP_SECURE === 'true'
+      : port === 465;
+  const from =
+    process.env.SMTP_FROM?.trim() ||
+    (user ? `263 Smart Books <${user}>` : '263 Smart Books <263smartbooks@gmail.com>');
+
+  if (!host || !user || !pass) return null;
+  return { host, port, secure, user, pass, from };
+}
+
 /**
- * Dispatches transactional/security emails via Resend (`RESEND_API_KEY`) or webhook (`WEBHOOK_ALERT_URL`),
- * with graceful audit-logged fallback when external mail keys are not configured.
+ * Dispatches transactional/verification emails via Resend (`RESEND_API_KEY`),
+ * SMTP (`SMTP_USER` + `SMTP_PASS`, including Gmail App Passwords), or Webhook
+ * (`WEBHOOK_ALERT_URL`), with audit-logged fallback when mail credentials are not set.
  */
 export async function sendAppEmail(params: SendAppEmailParams): Promise<SendAppEmailResult> {
   const fromEmail =
     process.env.RESEND_FROM_EMAIL || '263 Smart Books <no-reply@263smartbooks.co.zw>';
   const resendKey = process.env.RESEND_API_KEY?.trim();
+  const smtp = getSmtpConfig();
   const webhookUrl = process.env.WEBHOOK_ALERT_URL?.trim();
 
   let dispatched = false;
@@ -70,7 +96,50 @@ export async function sendAppEmail(params: SendAppEmailParams): Promise<SendAppE
     } catch (err) {
       errorMsg = err instanceof Error ? err.message : 'Resend dispatch failed';
     }
-  } else if (webhookUrl) {
+  }
+
+  if (!dispatched && smtp) {
+    try {
+      const transporter = nodemailer.createTransport({
+        host: smtp.host,
+        port: smtp.port,
+        secure: smtp.secure,
+        auth: {
+          user: smtp.user,
+          pass: smtp.pass,
+        },
+      });
+      const attachments =
+        params.attachmentBase64 && params.attachmentFilename
+          ? [
+              {
+                filename: params.attachmentFilename,
+                content: Buffer.from(
+                  params.attachmentBase64.includes(',')
+                    ? params.attachmentBase64.split(',').pop() || ''
+                    : params.attachmentBase64,
+                  'base64'
+                ),
+              },
+            ]
+          : undefined;
+      await transporter.sendMail({
+        from: smtp.from,
+        to: params.to,
+        subject: params.subject,
+        text: params.text,
+        html: params.html ?? `<pre style="font-family:sans-serif;white-space:pre-wrap">${params.text}</pre>`,
+        attachments,
+      });
+      dispatched = true;
+      provider = 'SMTP';
+      errorMsg = undefined;
+    } catch (err) {
+      errorMsg = err instanceof Error ? err.message : 'SMTP dispatch failed';
+    }
+  }
+
+  if (!dispatched && webhookUrl) {
     try {
       const res = await fetch(webhookUrl, {
         method: 'POST',
@@ -85,10 +154,15 @@ export async function sendAppEmail(params: SendAppEmailParams): Promise<SendAppE
       if (res.ok) {
         dispatched = true;
         provider = 'WEBHOOK';
+        errorMsg = undefined;
       }
     } catch (err) {
       errorMsg = err instanceof Error ? err.message : 'Webhook dispatch failed';
     }
+  }
+
+  if (!dispatched && !errorMsg) {
+    errorMsg = 'External email transport not configured (set SMTP_USER/SMTP_PASS or RESEND_API_KEY in server env).';
   }
 
   if (params.companyId) {

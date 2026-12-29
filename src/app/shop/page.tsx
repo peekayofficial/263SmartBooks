@@ -102,7 +102,8 @@ type ActiveModal =
   | 'HELP'
   | 'PROBLEM'
   | 'CHECKUP'
-  | 'RATE';
+  | 'RATE'
+  | 'VERIFY_EMAIL';
 
 export default function ShopHubPage() {
   const router = useRouter();
@@ -156,6 +157,7 @@ export default function ShopHubPage() {
     status: 'PENDING',
   });
   const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [emailVerifyCode, setEmailVerifyCode] = useState('');
   const [feedbackForm, setFeedbackForm] = useState({
     subject: '',
     message: '',
@@ -731,6 +733,35 @@ export default function ShopHubPage() {
 
             <button
               type="button"
+              onClick={() => setModal('VERIFY_EMAIL')}
+              className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
+            >
+              <div className="flex items-center gap-3">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
+                  <Mail className="h-4.5 w-4.5" />
+                </div>
+                <div>
+                  <div className="text-xs sm:text-sm font-bold">Email Verification</div>
+                  <div className="text-[11px] text-slate-500">
+                    {session?.user.emailVerifiedAt
+                      ? `Confirmed (${session.user.email})`
+                      : `Pending confirmation for ${session?.user.email || 'your email'}`}
+                  </div>
+                </div>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                  session?.user.emailVerifiedAt
+                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                }`}
+              >
+                {session?.user.emailVerifiedAt ? 'Verified' : 'Verify'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setModal('JOIN_CODE')}
               className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
             >
@@ -963,6 +994,7 @@ export default function ShopHubPage() {
                 {modal === 'PROBLEM' && 'Report a Problem'}
                 {modal === 'CHECKUP' && 'Business Health Checkup'}
                 {modal === 'RATE' && 'Rate 263 Smart Books'}
+                {modal === 'VERIFY_EMAIL' && 'Verify Shop Email Address'}
               </span>
               <button type="button" onClick={() => setModal(null)}>
                 <X className="h-4 w-4" />
@@ -1328,6 +1360,95 @@ export default function ShopHubPage() {
                   </button>
                 </div>
               </form>
+            )}
+
+            {modal === 'VERIFY_EMAIL' && (
+              <div className="p-4 space-y-3 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                  <div className="font-bold text-slate-800 dark:text-slate-100">
+                    Account Email: {session?.user.email}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-1">
+                    {session?.user.emailVerifiedAt
+                      ? `Verified on ${new Date(session.user.emailVerifiedAt).toLocaleString()}`
+                      : 'Pending verification — send a verification link & 6-digit code to your inbox.'}
+                  </div>
+                </div>
+                {!session?.user.emailVerifiedAt && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const res = await fetch('/api/auth/verify-email', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ action: 'RESEND', email: session?.user.email }),
+                          });
+                          const d = await res.json();
+                          notify(
+                            d.message || (res.ok ? 'Verification email sent.' : d.error || 'Failed to send'),
+                            res.ok ? (d.dispatched ? 'success' : 'info') : 'error'
+                          );
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="w-full py-2 rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-200 font-bold"
+                    >
+                      {busy ? 'Sending...' : 'Send Verification Email Again'}
+                    </button>
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        setBusy(true);
+                        try {
+                          const res = await fetch('/api/auth/verify-email', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              action: 'VERIFY_CODE',
+                              email: session?.user.email,
+                              code: emailVerifyCode.trim(),
+                            }),
+                          });
+                          const d = await res.json();
+                          if (!res.ok) {
+                            notify(d.error ?? 'Verification failed', 'error');
+                            return;
+                          }
+                          await refreshSession();
+                          setEmailVerifyCode('');
+                          setModal(null);
+                          notify('Email address verified!');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="flex items-center gap-2"
+                    >
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        placeholder="6-digit code"
+                        value={emailVerifyCode}
+                        onChange={(e) => setEmailVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num text-center tracking-widest font-bold"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busy || emailVerifyCode.length < 4}
+                        className="px-4 py-2 rounded-lg bg-blue-600 text-white font-bold disabled:opacity-50"
+                      >
+                        Verify
+                      </button>
+                    </form>
+                  </>
+                )}
+              </div>
             )}
 
             {modal === 'APPEARANCE' && (

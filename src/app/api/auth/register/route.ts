@@ -10,6 +10,10 @@ import { handleApiError } from '@/lib/api-utils';
 import { FIRST_TIME_TRIAL_DAYS, getPlanDefinition, SUPPORT_CONTACT } from '@/lib/plans';
 import { encryptPayload } from '@/lib/crypto';
 import { sendAppEmail } from '@/lib/mailer';
+import {
+  issueAndSendVerificationEmail,
+  resolvePublicOrigin,
+} from '@/lib/email-verification';
 import { defaultPrefixForCompanyDoc } from '@/lib/sequence';
 
 const registerSchema = z
@@ -150,6 +154,17 @@ export async function POST(req: NextRequest) {
         username: joinedUser.username,
       });
 
+      const origin = resolvePublicOrigin(req);
+      const joinVerification = await issueAndSendVerificationEmail({
+        userId: joinedUser.id,
+        companyId: targetShop.id,
+        companyName: targetShop.tradingName || targetShop.name,
+        email: joinedUser.email,
+        userName: joinedUser.name,
+        origin,
+        joinCode: targetShop.shopJoinCode,
+      });
+
       return NextResponse.json(
         {
           user: {
@@ -161,6 +176,13 @@ export async function POST(req: NextRequest) {
           companyId: targetShop.id,
           companyName: targetShop.tradingName || targetShop.name,
           role: UserRole.SALESPERSON,
+          confirmationEmailSentTo: joinedUser.email,
+          emailVerification: {
+            dispatched: joinVerification.dispatched,
+            provider: joinVerification.provider,
+            error: joinVerification.error,
+            expiresAt: joinVerification.expiresAt,
+          },
         },
         { status: 201 }
       );
@@ -433,32 +455,27 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    // Send confirmation welcome email to the newly registered customer email & alert Admin
+    // Send verification email with link + 6-digit code to customer & alert Admin
     const selectedPlanNote =
       body.startingPlan === 'FREE'
         ? 'Free Plan'
         : body.startingPlan === 'TRIAL_30D'
           ? '30-Day Free Premium Trial'
           : `30-Day Free Premium Trial (requested ${body.startingPlan} plan after trial / via 18-digit PIN)`;
-    await Promise.all([
-      sendAppEmail({
-        to: result.user.email,
-        subject: `Welcome to 263 Smart Books — Confirm your shop "${result.company.tradingName || result.company.name}"`,
-        text: [
-          `Hello ${result.user.name},`,
-          '',
-          `Your shop "${result.company.tradingName || result.company.name}" is now registered on 263 Smart Books.`,
-          `Join Code for Staff: ${generatedShopCode}`,
-          `Document Prefix: ${defaultPrefixForCompanyDoc(compName, 'QUOTATION')} / ${defaultPrefixForCompanyDoc(compName, 'TAX_INVOICE')} / ${defaultPrefixForCompanyDoc(compName, 'CREDIT_NOTE')}`,
-          `Active Plan: ${selectedPlanNote}`,
-          '',
-          `For 18-digit licence PINs or help, contact Admin on ${SUPPORT_CONTACT.helplineDisplay} (${SUPPORT_CONTACT.email}).`,
-          `WhatsApp Community: ${SUPPORT_CONTACT.whatsappGroupUrl}`,
-        ].join('\n'),
-        companyId: result.company.id,
+    const origin = resolvePublicOrigin(req);
+    const docPrefixes = `${defaultPrefixForCompanyDoc(compName, 'QUOTATION')} / ${defaultPrefixForCompanyDoc(compName, 'TAX_INVOICE')} / ${defaultPrefixForCompanyDoc(compName, 'CREDIT_NOTE')}`;
+
+    const [verificationDelivery] = await Promise.all([
+      issueAndSendVerificationEmail({
         userId: result.user.id,
+        companyId: result.company.id,
+        companyName: result.company.tradingName || result.company.name,
+        email: result.user.email,
         userName: result.user.name,
-        action: 'CONFIRMATION_EMAIL_NEW_COMPANY',
+        origin,
+        joinCode: generatedShopCode,
+        docPrefixes,
+        planNote: selectedPlanNote,
       }),
       sendAppEmail({
         to: SUPPORT_CONTACT.email,
@@ -481,6 +498,12 @@ export async function POST(req: NextRequest) {
         companyName: result.company.name,
         role: UserRole.BUSINESS_OWNER,
         confirmationEmailSentTo: result.user.email,
+        emailVerification: {
+          dispatched: verificationDelivery.dispatched,
+          provider: verificationDelivery.provider,
+          error: verificationDelivery.error,
+          expiresAt: verificationDelivery.expiresAt,
+        },
       },
       { status: 201 }
     );

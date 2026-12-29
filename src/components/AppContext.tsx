@@ -56,6 +56,7 @@ export interface AppSessionData {
     name: string;
     salesCode: string | null;
     mustChangePassword?: boolean;
+    emailVerifiedAt?: string | null;
   };
   company: {
     id: string;

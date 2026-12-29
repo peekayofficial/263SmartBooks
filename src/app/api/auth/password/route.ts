@@ -5,6 +5,7 @@ import { getAuthContext, hashPassword, verifyPassword } from '@/lib/auth';
 import { validateStrongPassword } from '@/lib/security';
 import { generateSecureToken, sha256Hex } from '@/lib/crypto';
 import { recordAudit } from '@/lib/audit';
+import { sendAppEmail } from '@/lib/mailer';
 import { handleApiError } from '@/lib/api-utils';
 
 const passwordActionSchema = z.discriminatedUnion('action', [
@@ -93,6 +94,25 @@ export async function POST(req: NextRequest) {
           expiresAt: new Date(Date.now() + 1000 * 60 * 30),
         },
       });
+
+      if (user.email) {
+        await sendAppEmail({
+          to: user.email,
+          subject: '263 Smart Books — Password Reset Token',
+          text: [
+            `Hello ${user.name},`,
+            '',
+            'A password reset was requested for your 263 Smart Books account.',
+            `Your Reset Token (valid for 30 minutes): ${rawToken}`,
+            '',
+            'If you did not request this, you can safely ignore this message.',
+          ].join('\n'),
+          companyId: user.companyUsers[0]?.companyId,
+          userId: user.id,
+          userName: user.name,
+          action: 'PASSWORD_RESET_EMAIL',
+        });
+      }
 
       if (user.companyUsers[0]) {
         await recordAudit({

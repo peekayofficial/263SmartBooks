@@ -93,11 +93,61 @@ export default function LoginPage() {
     companyName: string;
     startingPlan?: string;
   } | null>(null);
+  const [verificationState, setVerificationState] = useState<{
+    dispatched: boolean;
+    provider?: string;
+    error?: string;
+    verified?: boolean;
+  } | null>(null);
+  const [verifyCodeInput, setVerifyCodeInput] = useState('');
+  const [verifyingCode, setVerifyingCode] = useState(false);
+  const [resendingEmail, setResendingEmail] = useState(false);
 
   useEffect(() => {
     // Keep lightweight online check silent so DB infrastructure names are never exposed on login UI
     fetch('/api/health', { cache: 'no-store' }).catch(() => undefined);
-  }, []);
+
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const verifyToken = sp.get('verifyToken');
+    const verified = sp.get('verified');
+    const verifyError = sp.get('verifyError');
+    const verifiedEmail = sp.get('email');
+
+    if (verifyToken) {
+      void (async () => {
+        try {
+          const res = await fetch('/api/auth/verify-email', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'VERIFY_TOKEN', token: verifyToken }),
+          });
+          const d = await res.json();
+          if (res.ok && d.verified) {
+            setVerificationState({ dispatched: true, verified: true });
+            notify(`Email verified for ${d.email}! You can now sign in or open your shop.`);
+          } else {
+            setError(d.error ?? 'Email verification link is invalid or expired.');
+          }
+        } catch {
+          setError('Unable to verify email token right now.');
+        }
+      })();
+    } else if (verified === '1') {
+      void Promise.resolve().then(() => {
+        setVerificationState({ dispatched: true, verified: true });
+        notify(
+          verifiedEmail
+            ? `Email confirmed for ${verifiedEmail}! Sign in to open your shop.`
+            : 'Email address confirmed!'
+        );
+      });
+    } else if (verifyError) {
+      void Promise.resolve().then(() => {
+        setError('Verification link is invalid or expired. Sign in or request a new confirmation email.');
+      });
+    }
+  }, [notify]);
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -277,12 +327,98 @@ export default function LoginPage() {
         email: regForm.email.trim(),
         companyName: data.companyName,
       });
+      setVerificationState(
+        data.emailVerification
+          ? {
+              dispatched: Boolean(data.emailVerification.dispatched),
+              provider: data.emailVerification.provider,
+              error: data.emailVerification.error,
+              verified: false,
+            }
+          : { dispatched: false, verified: false }
+      );
+      setVerifyCodeInput('');
       setRegStep(3);
-      notify(`Created "${data.companyName}" with 30-day free Premium trial!`);
+      notify(
+        data.emailVerification?.dispatched
+          ? `Created "${data.companyName}" & sent verification email to ${regForm.email.trim()}!`
+          : `Created "${data.companyName}" with 30-day free Premium trial!`
+      );
     } catch {
       setError('Unable to reach server.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    const email = (createdSummary?.email || regForm.email).trim();
+    if (!email) return;
+    setResendingEmail(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/auth/verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'RESEND', email }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setError(d.error ?? 'Could not resend verification email.');
+        return;
+      }
+      setVerificationState({
+        dispatched: Boolean(d.dispatched),
+        provider: d.provider,
+        error: d.error,
+        verified: Boolean(d.alreadyVerified),
+      });
+      notify(
+        d.dispatched
+          ? d.message || `Verification link & 6-digit code sent to ${email}.`
+          : d.message || 'Verification code regenerated on server.',
+        d.dispatched ? 'success' : 'info'
+      );
+    } catch {
+      setError('Unable to reach server to resend verification email.');
+    } finally {
+      setResendingEmail(false);
+    }
+  };
+
+  const handleVerifyCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const email = (createdSummary?.email || regForm.email).trim();
+    const code = verifyCodeInput.trim();
+    if (!email || code.length < 4) {
+      setError('Enter the 6-digit verification code from your email.');
+      return;
+    }
+    setVerifyingCode(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/auth/verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'VERIFY_CODE', email, code }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setError(d.error ?? 'Invalid or expired verification code.');
+        return;
+      }
+      setVerificationState((prev) => ({
+        dispatched: prev?.dispatched ?? true,
+        provider: prev?.provider,
+        verified: true,
+      }));
+      await refreshSession();
+      notify(`Email confirmed for ${email}! Opening your shop...`);
+      router.push('/');
+    } catch {
+      setError('Unable to verify code right now.');
+    } finally {
+      setVerifyingCode(false);
     }
   };
 
@@ -397,41 +533,62 @@ export default function LoginPage() {
             </div>
           )}
 
-          {/* Prominent Blue Highlighted Mode Switcher Tabs: Sign In | Create your shop */}
-          {mode !== 'forgot' && !(mode === 'register' && regStep === 3) && (
-            <div className="grid grid-cols-2 p-1.5 gap-1.5 bg-slate-100 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('signin');
-                  setError(null);
-                }}
-                className={`py-2.5 px-3 rounded-xl text-xs font-bold transition-all ${
-                  mode === 'signin'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm ring-1 ring-slate-300 dark:ring-slate-700'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('register');
-                  setRegStep(1);
-                  setError(null);
-                }}
-                className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 ${
-                  mode === 'register'
-                    ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md ring-2 ring-blue-400/50'
-                    : 'bg-blue-600/12 hover:bg-blue-600/20 text-blue-700 dark:bg-blue-500/20 dark:hover:bg-blue-500/30 dark:text-blue-200 border border-blue-400/60 shadow-xs'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                <span>Create your shop</span>
-              </button>
+          {/* Decor Gradient Header Bar + Segmented Sign In / Create your shop Bar */}
+          <div className="bg-gradient-to-r from-[#0b1736] via-[#122b66] to-[#1d4ed8] px-4 pt-3.5 pb-3 text-white border-b border-blue-900/50">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="h-9 w-9 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0 shadow-xs">
+                  <BrandLogo compact className="!h-7 !w-7 rounded-lg" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-extrabold tracking-tight text-white truncate">
+                    263 Smartbooks
+                  </div>
+                  <div className="text-[11px] text-blue-100/85 truncate">
+                    263 Accounts &amp; POS Suite
+                  </div>
+                </div>
+              </div>
+              <span className="shrink-0 px-2.5 py-0.5 rounded-full bg-white/12 border border-white/20 text-[10px] font-bold text-blue-100">
+                {mode === 'register' ? `New Shop · Step ${regStep}/3` : mode === 'forgot' ? 'Reset Access' : 'Workspace Access'}
+              </span>
             </div>
-          )}
+
+            {mode !== 'forgot' && !(mode === 'register' && regStep === 3) && (
+              <div className="mt-3 grid grid-cols-2 p-1 gap-1.5 rounded-2xl bg-white/95 dark:bg-slate-900/95 border border-blue-200/70 dark:border-slate-700 shadow-sm">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('signin');
+                    setError(null);
+                  }}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold transition-all ${
+                    mode === 'signin'
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs ring-1 ring-slate-200 dark:ring-slate-600'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('register');
+                    setRegStep(1);
+                    setError(null);
+                  }}
+                  className={`py-2 px-3 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 ${
+                    mode === 'register'
+                      ? 'bg-gradient-to-r from-[#1e40af] to-[#2563eb] text-white shadow-sm ring-1 ring-blue-300/60'
+                      : 'bg-[#e3ecff] hover:bg-[#d5e3ff] text-[#1d4ed8] dark:bg-blue-950/60 dark:hover:bg-blue-900/60 dark:text-blue-200 border border-blue-300/80 dark:border-blue-700'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  <span>Create your shop</span>
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* SIGN IN (Clean Password-Only Entry — Company/FY/Databases hidden) */}
           {mode === 'signin' && (
@@ -889,31 +1046,68 @@ export default function LoginPage() {
                   </div>
                   <div>
                     <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">
-                      Confirm your email
+                      {verificationState?.verified ? 'Email verified!' : 'Confirm your email'}
                     </h1>
                     <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
                       Shop <strong>{createdSummary?.companyName}</strong> is ready under{' '}
                       <strong>{createdSummary?.email || regForm.email}</strong>.
                     </p>
                     <p className="text-[11px] text-slate-500 mt-1">
-                      Keeping your email confirmed lets you recover your shop if you forget your password.
+                      Confirming your email keeps your shop recoverable if you forget your password.
                     </p>
                   </div>
 
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-[11px] font-bold">
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Confirmation sent to {createdSummary?.email || regForm.email} · Plan: {regForm.startingPlan === 'FREE' ? 'Free Plan' : '30-Day Free Premium Trial'}
+                  <div
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-bold ${
+                      verificationState?.verified
+                        ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                        : verificationState?.dispatched
+                          ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300'
+                          : 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      {verificationState?.verified
+                        ? `Verified ${createdSummary?.email || regForm.email}`
+                        : verificationState?.dispatched
+                          ? `Verification link & code emailed to ${createdSummary?.email || regForm.email} · ${regForm.startingPlan === 'FREE' ? 'Free Plan' : '30-Day Free Premium Trial'}`
+                          : `Verification code generated for ${createdSummary?.email || regForm.email} · Server mail key pending`}
+                    </span>
                   </div>
+
+                  {!verificationState?.verified && (
+                    <form onSubmit={handleVerifyCode} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        placeholder="Enter 6-digit code"
+                        value={verifyCodeInput}
+                        onChange={(e) => setVerifyCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        className="flex-1 px-3 py-2 text-center tracking-[0.25em] font-mono-num font-bold text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                      <button
+                        type="submit"
+                        disabled={verifyingCode || verifyCodeInput.length < 4}
+                        className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold shrink-0"
+                      >
+                        {verifyingCode ? 'Checking...' : 'Verify Code'}
+                      </button>
+                    </form>
+                  )}
 
                   <div className="rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 text-left text-xs overflow-hidden">
                     <button
                       type="button"
-                      onClick={() =>
-                        notify(`Confirmation reminder noted for ${createdSummary?.email || regForm.email}.`, 'info')
-                      }
-                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 font-semibold"
+                      disabled={resendingEmail || Boolean(verificationState?.verified)}
+                      onClick={() => void handleResendVerification()}
+                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 font-semibold disabled:opacity-50"
                     >
                       <Send className="h-4 w-4 text-blue-600" />
-                      <span>Send confirmation summary again</span>
+                      <span>
+                        {resendingEmail ? 'Sending verification email...' : 'Send confirmation email again'}
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -933,7 +1127,7 @@ export default function LoginPage() {
                     onClick={() => router.push('/')}
                     className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-md"
                   >
-                    I&apos;ve confirmed it — Open Shop
+                    {verificationState?.verified ? 'Open My Shop →' : "I've confirmed it — Open Shop"}
                   </button>
                   <button
                     type="button"
