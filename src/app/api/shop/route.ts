@@ -276,6 +276,7 @@ export async function GET() {
           salesCount: sh._count.salesDocuments + sh._count.posSales,
           createdAt: sh.createdAt.toISOString(),
           users: sh.companyUsers.map((cu) => ({
+            id: cu.user.id,
             userId: cu.user.id,
             name: cu.user.name,
             username: cu.user.username,
@@ -295,6 +296,12 @@ export async function GET() {
             username: u.username,
             email: u.email,
             salesCode: u.salesCode,
+            role: u.companyUsers[0]?.role ?? 'USER',
+            isPlatformAdmin: (u.username ?? '').toLowerCase() === 'admin',
+            companyId: u.companyUsers[0]?.company.id ?? '',
+            companyName:
+              u.companyUsers.map((cu) => cu.company.tradingName || cu.company.name).join(', ') ||
+              'Unassigned',
             isActive: u.isActive,
             lastLoginAt: u.lastLoginAt?.toISOString() ?? null,
             issuedPassword: safeDecrypt(u.credentialVaultEncrypted),

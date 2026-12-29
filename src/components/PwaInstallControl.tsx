@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Download, Monitor, Smartphone, Share2, PlusSquare, CheckCircle2, X } from 'lucide-react';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -223,15 +224,17 @@ export function PwaInstallControl({
         </button>
       )}
 
-      {showGuide && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4 no-print"
-          onClick={() => setShowGuide(false)}
-        >
+      {showGuide &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="w-full max-w-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-xl border border-slate-300 dark:border-slate-700 shadow-2xl overflow-hidden text-xs"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[9999] bg-slate-950/75 flex items-center justify-center p-4 no-print"
+            onClick={() => setShowGuide(false)}
           >
+            <div
+              className="w-full max-w-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-xl border border-slate-300 dark:border-slate-700 shadow-2xl overflow-hidden text-xs max-h-[90vh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
             <div className="px-4 py-3 bg-[#0f172a] text-white flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold">
                 <Download className="h-4 w-4 text-blue-400" />
@@ -339,8 +342,9 @@ export function PwaInstallControl({
               </div>
             </div>
           </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </>
   );
 }
