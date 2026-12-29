@@ -23,9 +23,18 @@ import {
   Wifi,
   Bluetooth,
   Crown,
-  Copy,
   Radio,
 } from 'lucide-react';
+import {
+  formatLicenseCode,
+} from '@/lib/plans';
+import { LicenseVoucherCard } from '@/components/LicenseVoucherCard';
+import {
+  downloadLicenseVoucherPdf,
+  downloadLicenseVoucherPng,
+  copyLicenseVoucherText,
+  type LicenseVoucherPayload,
+} from '@/lib/license-voucher';
 import type { UserRole } from '@prisma/client';
 import { AppShell } from '@/components/AppShell';
 import { useApp, type PrinterProfile } from '@/components/AppContext';
@@ -107,7 +116,24 @@ function makePrinterId(): string {
 
 export default function SettingsPage() {
   const { session, notify, refreshSession } = useApp();
-  const [activeTab, setActiveTab] = useState<'ALL' | 'USERS' | 'PRINTERS' | 'LICENSES' | 'BRANDING' | 'BRANCHES'>('ALL');
+  const [activeTab, setActiveTab] = useState<'USERS' | 'PRINTERS' | 'LICENSES' | 'BRANDING' | 'BRANCHES'>('USERS');
+  const [showSalesmanSlotSection, setShowSalesmanSlotSection] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const applyHash = () => {
+      const h = window.location.hash.replace('#', '').toUpperCase();
+      if (h === 'PRINTERS' || h === 'LICENSES' || h === 'BRANDING' || h === 'BRANCHES' || h === 'USERS') {
+        setActiveTab(h as 'USERS' | 'PRINTERS' | 'LICENSES' | 'BRANDING' | 'BRANCHES');
+      }
+    };
+    const timer = window.setTimeout(applyHash, 0);
+    window.addEventListener('hashchange', applyHash);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('hashchange', applyHash);
+    };
+  }, []);
 
   const [company, setCompany] = useState({
     name: '',
@@ -273,13 +299,15 @@ export default function SettingsPage() {
     issuedForLabel: '',
   });
   const [generatingPin, setGeneratingPin] = useState(false);
-  const [latestAdminPin, setLatestAdminPin] = useState<string | null>(null);
+  const [latestAdminVoucher, setLatestAdminVoucher] = useState<LicenseVoucherPayload | null>(null);
 
   const canManageUsers = Boolean(
     session?.role === 'SYSTEM_ADMIN' ||
       session?.role === 'BUSINESS_OWNER' ||
       session?.permissions?.canManageUsers
   );
+
+  const effectiveTab = !canManageUsers && activeTab === 'USERS' ? 'PRINTERS' : activeTab;
 
   const loadSettings = useCallback(async () => {
     const res = await fetch('/api/settings', { cache: 'no-store' });
@@ -383,17 +411,14 @@ export default function SettingsPage() {
     };
   }, [loadPlanState]);
 
-  const formatPin24 = (raw: string) =>
-    raw
-      .replace(/\D/g, '')
-      .slice(0, 24)
-      .replace(/(\d{4})(?=\d)/g, '$1-');
+  const formatPin18 = (raw: string) =>
+    formatLicenseCode(raw.replace(/\D/g, '').slice(0, 24));
 
   const handleRedeemPinFromSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     const digits = pinEntry.replace(/\D/g, '');
-    if (digits.length !== 24) {
-      notify(`Please enter all 24 digits of your licence PIN (${digits.length}/24).`, 'error');
+    if (digits.length !== 18 && digits.length !== 24) {
+      notify(`Please enter all 18 digits of your licence PIN (${digits.length}/18).`, 'error');
       return;
     }
     setRedeemingPin(true);
@@ -405,7 +430,7 @@ export default function SettingsPage() {
       });
       const d = await res.json();
       if (!res.ok) {
-        notify(d.error ?? 'Failed to activate 24-digit licence PIN', 'error');
+        notify(d.error ?? 'Failed to activate 18-digit licence PIN', 'error');
         return;
       }
       notify(`Activated ${d.plan.name} (${d.billingCycle}) cleanly!`);
@@ -439,11 +464,19 @@ export default function SettingsPage() {
       });
       const d = await res.json();
       if (!res.ok) {
-        notify(d.error ?? 'Failed to generate 24-digit PIN', 'error');
+        notify(d.error ?? 'Failed to generate 18-digit PIN', 'error');
         return;
       }
-      setLatestAdminPin(d.licenseKey.formattedCode);
-      notify(`24-Digit PIN Ready: ${d.licenseKey.formattedCode}`);
+      setLatestAdminVoucher({
+        code: d.licenseKey.code,
+        formattedCode: d.licenseKey.formattedCode,
+        planCode: d.licenseKey.planCode,
+        billingCycle: d.licenseKey.billingCycle,
+        durationDays: d.licenseKey.durationDays,
+        issuedForLabel: d.licenseKey.issuedForLabel,
+        createdAt: d.licenseKey.createdAt,
+      });
+      notify(`18-Digit PIN Ready: ${d.licenseKey.formattedCode}`);
       if (!override) setAdminPinForm((prev) => ({ ...prev, issuedForLabel: '' }));
       await loadPlanState();
     } finally {
@@ -1063,23 +1096,22 @@ export default function SettingsPage() {
       .slice(0, 40);
   }, [products, productSearch]);
 
-  const showSection = (section: typeof activeTab) => activeTab === 'ALL' || activeTab === section;
+  const showSection = (section: typeof activeTab) => effectiveTab === section;
 
   return (
     <AppShell
-      title="Company Settings, User Access & Printers"
-      subtitle="Create user & salesman accounts with password-only login and restricted access, configure multiple printers, and customize A4 templates"
+      title="Settings"
+      subtitle="Manage users, printers, 18-digit licence PINs, company branding, and branches"
     >
-      {/* Clean Section Filter Pills */}
-      <div className="mb-5 flex flex-wrap items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2 shadow-xs text-xs">
+      {/* Clean Focused Section Tabs (shows 1 section at a time so Settings stays uncluttered) */}
+      <div className="mb-5 flex flex-wrap items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-1.5 shadow-xs text-xs">
         {(
           [
-            { id: 'ALL', label: 'All Settings' },
-            ...(canManageUsers ? [{ id: 'USERS', label: 'Users & Salesmen Access' }] : []),
-            { id: 'PRINTERS', label: 'Printers & Wireless Scan' },
-            { id: 'LICENSES', label: 'Plans & 24-Digit PINs' },
-            { id: 'BRANDING', label: 'Company & A4 Branding' },
-            { id: 'BRANCHES', label: 'Sequences, Branches & Warehouses' },
+            ...(canManageUsers ? [{ id: 'USERS', label: 'Users & Access' }] : []),
+            { id: 'PRINTERS', label: 'Printers & Scan' },
+            { id: 'LICENSES', label: 'Plans & 18-Digit PINs' },
+            { id: 'BRANDING', label: 'Company & A4 Template' },
+            { id: 'BRANCHES', label: 'Branches & Sequences' },
           ] as { id: typeof activeTab; label: string }[]
         ).map((t) => (
           <button
@@ -1087,7 +1119,7 @@ export default function SettingsPage() {
             type="button"
             onClick={() => setActiveTab(t.id)}
             className={`px-3 py-1.5 rounded-lg font-semibold transition-colors ${
-              activeTab === t.id
+              effectiveTab === t.id
                 ? 'bg-[#0f172a] text-white dark:bg-blue-600'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
@@ -1466,9 +1498,9 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          {/* Salesman Item-Level Restrictions (Sales 1..Sales 20) */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3 shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Salesman Item-Level Restrictions (Sales 1..Sales 20) — Collapsible for clean view */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
+            <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm font-bold flex items-center gap-2">
                   <PackageX className="h-4 w-4 text-rose-600" />
@@ -1478,16 +1510,30 @@ export default function SettingsPage() {
                   Block selected inventory items from being sold by a specific salesman slot in 263 POS.
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={savingRestrictions}
-                onClick={() => void handleSaveSalesmanRestrictions()}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 text-white font-bold disabled:opacity-60"
-              >
-                <Save className="h-3.5 w-3.5" />
-                {savingRestrictions ? 'Saving...' : `Save Restrictions for ${salesmanSlot}`}
-              </button>
+              <div className="flex items-center gap-2">
+                {showSalesmanSlotSection && (
+                  <button
+                    type="button"
+                    disabled={savingRestrictions}
+                    onClick={() => void handleSaveSalesmanRestrictions()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 text-white font-bold disabled:opacity-60"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    {savingRestrictions ? 'Saving...' : `Save ${salesmanSlot}`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowSalesmanSlotSection((v) => !v)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  {showSalesmanSlotSection ? 'Hide' : 'Configure Slots'}
+                </button>
+              </div>
             </div>
+
+            {showSalesmanSlotSection && (
+            <div className="px-5 pb-5 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
@@ -1575,6 +1621,8 @@ export default function SettingsPage() {
                 );
               })}
             </div>
+            </div>
+            )}
           </div>
         </div>
       )}
@@ -2225,13 +2273,13 @@ export default function SettingsPage() {
         )}
       </form>
 
-      {/* SECTION 4: PLANS, 24-DIGIT LICENCE PIN & ADMIN GENERATOR */}
+      {/* SECTION 4: PLANS, 18-DIGIT LICENCE PIN & ADMIN GENERATOR */}
       {showSection('LICENSES') && (
         <div id="licenses" className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs mb-6 text-xs">
           <div className="px-5 py-3 bg-[#0f172a] text-white flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-bold text-xs">
               <Crown className="h-4 w-4 text-amber-400" />
-              Subscription Plan &amp; 24-Digit Licence PIN
+              Subscription Plan &amp; 18-Digit Licence PIN
             </div>
             <span className="px-2.5 py-0.5 rounded-full bg-blue-600 text-[11px] font-bold">
               {shopPlanState?.plan?.name ?? 'Premium'} •{' '}
@@ -2242,7 +2290,7 @@ export default function SettingsPage() {
           </div>
 
           <div className="p-5 space-y-5">
-            {/* Enter 24-Digit Licence PIN (All Businesses) */}
+            {/* Enter 18-Digit Licence PIN (All Businesses) */}
             <form
               onSubmit={handleRedeemPinFromSettings}
               className="p-4 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 space-y-3"
@@ -2250,10 +2298,10 @@ export default function SettingsPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    <KeyRound className="h-3.5 w-3.5 text-blue-600" /> Activate Paid Plan with 24-Digit Licence PIN
+                    <KeyRound className="h-3.5 w-3.5 text-blue-600" /> Activate Paid Plan with 18-Digit Licence PIN
                   </div>
                   <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                    Enter your 24-digit PIN issued by Admin after Proof of Payment (POP). Need a code?{' '}
+                    Enter your 18-digit PIN issued by Admin after Proof of Payment (POP). Need a PIN?{' '}
                     <strong className="font-mono-num">0717761048</strong>
                   </div>
                 </div>
@@ -2267,13 +2315,17 @@ export default function SettingsPage() {
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   value={pinEntry}
-                  onChange={(e) => setPinEntry(formatPin24(e.target.value))}
-                  placeholder="0000-0000-0000-0000-0000-0000 (24 digits)"
+                  onChange={(e) => setPinEntry(formatPin18(e.target.value))}
+                  placeholder="000000-000000-000000 (18 digits)"
                   className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-num font-bold tracking-wider"
                 />
                 <button
                   type="submit"
-                  disabled={redeemingPin || pinEntry.replace(/\D/g, '').length !== 24}
+                  disabled={
+                    redeemingPin ||
+                    (pinEntry.replace(/\D/g, '').length !== 18 &&
+                      pinEntry.replace(/\D/g, '').length !== 24)
+                  }
                   className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-50"
                 >
                   {redeemingPin ? 'Activating...' : 'Activate Licence PIN'}
@@ -2281,16 +2333,16 @@ export default function SettingsPage() {
               </div>
             </form>
 
-            {/* PERCIVAL ADMIN ONLY: 24-Digit Licence PIN Generator for Paid Customers */}
+            {/* PERCIVAL ADMIN ONLY: 18-Digit Licence PIN Generator + Branded Voucher (PDF/Image/Copy) */}
             {shopPlanState?.isPlatformAdmin && (
               <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-blue-300 dark:border-blue-800 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                     <Sparkles className="h-4 w-4 text-blue-600" />
-                    Platform Admin Only: Generate 24-Digit PIN Licence for Paid Customer
+                    Platform Admin Only: Generate 18-Digit PIN Voucher for Paid Customer
                   </div>
                   <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300 text-[10px] font-bold">
-                    Visible on Your Admin Account Only
+                    PDF · PNG Image · Copy Ready
                   </span>
                 </div>
 
@@ -2345,30 +2397,95 @@ export default function SettingsPage() {
                     onClick={() => void handleAdminGeneratePin()}
                     className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-60"
                   >
-                    {generatingPin ? 'Generating...' : 'Generate 24-Digit PIN'}
+                    {generatingPin ? 'Generating...' : 'Generate 18-Digit PIN'}
                   </button>
                 </div>
 
-                {latestAdminPin && (
-                  <div className="p-3 rounded-lg bg-blue-600 text-white flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="text-[10px] uppercase tracking-wider text-blue-100 font-bold">
-                        Generated 24-Digit Licence PIN
-                      </div>
-                      <div className="font-mono-num text-sm font-extrabold tracking-wider">
-                        {latestAdminPin}
-                      </div>
+                {latestAdminVoucher && (
+                  <LicenseVoucherCard voucher={latestAdminVoucher} onNotify={notify} />
+                )}
+
+                {(shopPlanState.licenseKeys?.length ?? 0) > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="font-bold text-slate-800 dark:text-slate-100">
+                      Recent 18-Digit Licence PINs ({shopPlanState.licenseKeys.length})
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(latestAdminPin);
-                        notify('Copied 24-digit licence PIN!');
-                      }}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white text-blue-900 font-bold"
-                    >
-                      <Copy className="h-3.5 w-3.5" /> Copy PIN
-                    </button>
+                    <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900">
+                      <table className="w-full text-[11px]">
+                        <thead className="bg-slate-50 dark:bg-slate-800 text-left text-slate-500">
+                          <tr>
+                            <th className="p-2">18-Digit PIN</th>
+                            <th className="p-2">Plan</th>
+                            <th className="p-2">For</th>
+                            <th className="p-2">Status</th>
+                            <th className="p-2 text-right">PDF / Image / Copy</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {shopPlanState.licenseKeys.slice(0, 8).map((k) => {
+                            const vp: LicenseVoucherPayload = {
+                              code: k.code,
+                              formattedCode: k.formattedCode,
+                              planCode: k.planCode,
+                              billingCycle: k.billingCycle,
+                              durationDays: k.durationDays,
+                              issuedForLabel: k.redeemedCompanyName || k.issuedForLabel,
+                              createdAt: k.createdAt,
+                            };
+                            return (
+                              <tr key={k.id}>
+                                <td className="p-2 font-mono-num font-bold whitespace-nowrap">
+                                  {k.formattedCode}
+                                </td>
+                                <td className="p-2">{k.planCode} ({k.billingCycle})</td>
+                                <td className="p-2 text-slate-500 truncate max-w-[130px]">
+                                  {k.redeemedCompanyName || k.issuedForLabel || 'Open'}
+                                </td>
+                                <td className="p-2">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded font-bold ${
+                                      k.status === 'AVAILABLE'
+                                        ? 'bg-blue-100 text-blue-800'
+                                        : k.status === 'REDEEMED'
+                                          ? 'bg-emerald-100 text-emerald-700'
+                                          : 'bg-rose-100 text-rose-700'
+                                    }`}
+                                  >
+                                    {k.status}
+                                  </span>
+                                </td>
+                                <td className="p-2 text-right whitespace-nowrap space-x-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => void downloadLicenseVoucherPdf(vp)}
+                                    className="px-2 py-0.5 rounded bg-blue-600 text-white font-semibold"
+                                  >
+                                    PDF
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void downloadLicenseVoucherPng(vp)}
+                                    className="px-2 py-0.5 rounded bg-sky-100 text-sky-900 font-semibold"
+                                  >
+                                    Image
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void copyLicenseVoucherText(vp);
+                                      notify('Copied 18-digit PIN & instructions!');
+                                    }}
+                                    className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold"
+                                  >
+                                    Copy
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
 

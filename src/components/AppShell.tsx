@@ -31,7 +31,6 @@ import {
   X,
   FileSpreadsheet,
   ChevronDown,
-  EyeOff,
   Bell,
   KeyRound,
   Link2,
@@ -47,8 +46,7 @@ import {
 import { useApp } from './AppContext';
 import { BrandLoadingScreen, BrandLogo } from './BrandLogo';
 import { PwaInstallControl } from './PwaInstallControl';
-import { ROLE_LABELS, type ModuleKey } from '@/lib/permissions';
-import type { UserRole } from '@prisma/client';
+import { type ModuleKey } from '@/lib/permissions';
 
 interface MenuGroup {
   id: string;
@@ -339,8 +337,8 @@ export function AppShell({
     { label: '263 POS', href: '/pos', icon: ShoppingCart, show: perms.canAccessPos && canViewMod('POS', perms.canAccessPos), primary: true, tone: blueTone, activeTone: blueActive },
     { label: '263 Accounts', href: '/sales', icon: FilePlus2, show: canViewMod('TAX_INVOICES') || canViewMod('QUOTATIONS'), primary: true, tone: blueTone, activeTone: blueActive },
     { label: 'Inventory', href: '/inventory', icon: Package, show: canViewMod('INVENTORY'), primary: true, tone: blueTone, activeTone: blueActive },
-    { label: 'Shop Hub', href: '/shop', icon: Store, show: true, primary: true, tone: blueTone, activeTone: blueActive },
-    { label: 'Plans', href: '/plan', icon: Crown, show: true, primary: true, tone: 'text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-300', activeTone: 'bg-amber-500 text-slate-950 border-amber-500' },
+    { label: 'Shop & Plans', href: '/shop', icon: Store, show: true, primary: false, tone: blueTone, activeTone: blueActive },
+    { label: 'Plans & PINs', href: '/plan', icon: Crown, show: true, primary: false, tone: 'text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/50 dark:border-amber-800 dark:text-amber-300', activeTone: 'bg-amber-500 text-slate-950 border-amber-500' },
     // Secondary modules placed cleanly inside "More Modules" dropdown
     { label: 'Receipts', href: '/sales/receipts', icon: Receipt, show: canViewMod('RECEIPTS'), primary: false, tone: blueTone, activeTone: blueActive },
     { label: 'Customers', href: '/customers', icon: Users, show: canViewMod('CUSTOMER_ACCOUNTS'), primary: false, tone: blueTone, activeTone: blueActive },
@@ -507,11 +505,6 @@ export function AppShell({
               </button>
             )}
 
-            <span className="hidden 2xl:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[11px] whitespace-nowrap">
-              <EyeOff className="h-3 w-3 text-blue-400" />
-              Query-Only Privacy
-            </span>
-
             {session.companies.length > 1 ? (
               <select
                 value={session.company.id}
@@ -539,8 +532,8 @@ export function AppShell({
               </Link>
             )}
 
-            <span className="hidden 2xl:inline text-[11px] text-slate-300 font-medium truncate max-w-[160px]">
-              {session.user.name} ({ROLE_LABELS[session.role as UserRole] ?? session.role})
+            <span className="hidden 2xl:inline text-[11px] text-slate-300 font-medium truncate max-w-[150px]">
+              {session.user.name}
             </span>
 
             {/* Notification Centre Bell */}

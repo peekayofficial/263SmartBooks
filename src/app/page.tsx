@@ -461,8 +461,8 @@ export default function WorkspacePage() {
 
   return (
     <AppShell
-      title="Executive Business Dashboard"
-      subtitle="Live sales performance, transaction counts, channel mix, and double-entry accounting command center"
+      title="Home"
+      subtitle="Quick workspace & live sales summary"
       actions={
         <div className="flex items-center gap-1.5">
           <button
@@ -484,211 +484,195 @@ export default function WorkspacePage() {
         </div>
       }
     >
-      {/* Clean Blue Header Strip + Global Quick Search */}
-      <div className="mb-3 rounded-xl bg-gradient-to-r from-[#0f172a] via-[#172554] to-[#1e40af] text-white px-4 py-2.5 shadow-sm border border-blue-900/50">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold text-blue-100">
-              <Building2 className="h-3 w-3 text-sky-300" />
-              {session?.company.tradingName || session?.company.name}
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowSystemStatus((v) => !v)}
-              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] font-semibold text-blue-100"
-            >
-              <span>System Status</span>
-              <ChevronDown className={`h-3 w-3 transition-transform ${showSystemStatus ? 'rotate-180' : ''}`} />
-            </button>
+      {/* Unified Filter & Quick Search Bar (Decluttered single bar) */}
+      <div className="mb-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 shadow-xs space-y-2.5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+          {/* Quick Period Selector */}
+          <div className="flex flex-wrap items-center gap-1">
+            {PERIOD_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handlePeriodSelect(opt.id)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+                  period === opt.id
+                    ? 'bg-[#0f172a] text-white dark:bg-blue-600 shadow-xs'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+
+            {(data?.branches?.length ?? 0) > 1 && (
+              <select
+                aria-label="Filter by Branch"
+                value={branchId}
+                onChange={(e) => handleBranchChange(e.target.value)}
+                className="ml-1 px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                <option value="">All Branches</option>
+                {data?.branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.code} — {b.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
-          {/* Global Command Search */}
-          <div className="relative w-full md:w-80 shrink-0">
-            <div className="flex items-center bg-white/10 hover:bg-white/15 focus-within:bg-white focus-within:text-slate-900 rounded-lg border border-white/20 px-2.5 py-1.5 transition-colors">
-              <Search className="h-3.5 w-3.5 shrink-0 opacity-70 mr-2" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onFocus={() => {
-                  if (searchResults.length > 0) setSearchOpen(true);
-                }}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search invoices, receipts, customers, items..."
-                className="w-full bg-transparent text-xs outline-none placeholder:text-slate-300 focus:placeholder:text-slate-400"
-              />
-              {searchQuery ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setSearchResults([]);
-                    setSearchOpen(false);
+          {/* Search + Compact System Status Toggle */}
+          <div className="flex items-center gap-2 w-full md:w-auto">
+            <div className="relative flex-1 md:w-72">
+              <div className="flex items-center bg-slate-50 dark:bg-slate-800 focus-within:bg-white dark:focus-within:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700 focus-within:border-blue-500 px-2.5 py-1.5 transition-colors">
+                <Search className="h-3.5 w-3.5 shrink-0 text-slate-400 mr-2" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onFocus={() => {
+                    if (searchResults.length > 0) setSearchOpen(true);
                   }}
-                  aria-label="Clear search"
-                  className="p-0.5 rounded hover:bg-slate-200/30"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              ) : (
-                <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono-num rounded bg-white/15 border border-white/20 text-slate-200">
-                  /
-                </kbd>
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search invoices, customers, items..."
+                  className="w-full bg-transparent text-xs outline-none placeholder:text-slate-400"
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSearchResults([]);
+                      setSearchOpen(false);
+                    }}
+                    aria-label="Clear search"
+                    className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                ) : (
+                  <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono-num rounded bg-slate-200/70 dark:bg-slate-700 text-slate-500 dark:text-slate-300">
+                    /
+                  </kbd>
+                )}
+              </div>
+
+              {searchOpen && searchQuery.trim().length >= 2 && (
+                <div className="absolute right-0 left-0 top-full mt-1.5 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xl z-40 overflow-hidden">
+                  <div className="px-3 py-1.5 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between text-[11px] font-semibold text-slate-500">
+                    <span>{searching ? 'Searching records...' : `${searchResults.length} matching record(s)`}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSearchOpen(false)}
+                      className="text-slate-400 hover:text-slate-700"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                    {searchResults.length === 0 && !searching ? (
+                      <div className="p-4 text-center text-xs text-slate-400">
+                        No matching customers, documents, POS sales, or items found.
+                      </div>
+                    ) : (
+                      searchResults.map((hit) => (
+                        <Link
+                          key={`${hit.kind}-${hit.id}`}
+                          href={hit.href}
+                          onClick={() => setSearchOpen(false)}
+                          className="flex items-center justify-between gap-3 px-3.5 py-2 hover:bg-blue-50/70 dark:hover:bg-slate-800/70 transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300">
+                                {hit.badge}
+                              </span>
+                              <span className="text-xs font-bold truncate">{hit.title}</span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate mt-0.5">{hit.subtitle}</div>
+                          </div>
+                          {hit.amountBase !== undefined && (
+                            <span className="text-xs font-mono-num font-bold shrink-0 text-slate-700 dark:text-slate-200">
+                              {masked(formatMoney(hit.amountBase, baseCurr))}
+                            </span>
+                          )}
+                        </Link>
+                      ))
+                    )}
+                  </div>
+                </div>
               )}
             </div>
 
-            {searchOpen && searchQuery.trim().length >= 2 && (
-              <div className="absolute right-0 left-0 top-full mt-1.5 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xl z-40 overflow-hidden">
-                <div className="px-3 py-1.5 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between text-[11px] font-semibold text-slate-500">
-                  <span>{searching ? 'Searching records...' : `${searchResults.length} matching record(s)`}</span>
-                  <button
-                    type="button"
-                    onClick={() => setSearchOpen(false)}
-                    className="text-slate-400 hover:text-slate-700"
-                  >
-                    Close
-                  </button>
-                </div>
-                <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-                  {searchResults.length === 0 && !searching ? (
-                    <div className="p-4 text-center text-xs text-slate-400">
-                      No matching customers, documents, POS sales, or items found.
-                    </div>
-                  ) : (
-                    searchResults.map((hit) => (
-                      <Link
-                        key={`${hit.kind}-${hit.id}`}
-                        href={hit.href}
-                        onClick={() => setSearchOpen(false)}
-                        className="flex items-center justify-between gap-3 px-3.5 py-2 hover:bg-blue-50/70 dark:hover:bg-slate-800/70 transition-colors"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300">
-                              {hit.badge}
-                            </span>
-                            <span className="text-xs font-bold truncate">{hit.title}</span>
-                          </div>
-                          <div className="text-[11px] text-slate-500 truncate mt-0.5">{hit.subtitle}</div>
-                        </div>
-                        {hit.amountBase !== undefined && (
-                          <span className="text-xs font-mono-num font-bold shrink-0 text-slate-700 dark:text-slate-200">
-                            {masked(formatMoney(hit.amountBase, baseCurr))}
-                          </span>
-                        )}
-                      </Link>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => setShowSystemStatus((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 shrink-0"
+              title="View System Health & Backup Status"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-blue-600" />
+              <span className="hidden sm:inline">Status</span>
+              <ChevronDown className={`h-3 w-3 transition-transform ${showSystemStatus ? 'rotate-180' : ''}`} />
+            </button>
           </div>
         </div>
 
-        {/* Hidden System Health Details (Revealed via System Status Dropdown) */}
+        {period === 'custom' && (
+          <div className="flex flex-wrap items-center gap-1.5 text-xs pt-2 border-t border-slate-100 dark:border-slate-800">
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+            />
+            <span className="text-slate-400">to</span>
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+            />
+            <button
+              type="button"
+              onClick={() => void fetchDashboard('custom', branchId, fromDate, toDate, showDetailedPanel)}
+              className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+            >
+              Apply Dates
+            </button>
+          </div>
+        )}
+
         {showSystemStatus && (
-          <div className="mt-2.5 pt-2.5 border-t border-white/15 flex flex-wrap items-center gap-2 text-[11px]">
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2 text-[11px]">
             {pulse?.currentFiscalPeriod && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 text-blue-100">
-                <Calendar className="h-3 w-3 text-sky-300" />
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                <Calendar className="h-3 w-3 text-blue-600" />
                 {pulse.currentFiscalPeriod.name} ({pulse.currentFiscalPeriod.status})
               </span>
             )}
             {dbHealthy && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 font-mono-num text-blue-100">
-                <Database className="h-3 w-3 text-sky-300" />
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 font-mono-num text-slate-700 dark:text-slate-200">
+                <Database className="h-3 w-3 text-blue-600" />
                 {dbHealthy.ok ? `DB Online (${dbHealthy.latencyMs ?? 0}ms)` : 'Offline / Local DB'}
               </span>
             )}
             {pulse && (
               <Link
                 href="/integrations"
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 hover:bg-white/20 text-blue-100"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-blue-50 text-slate-700 dark:text-slate-200"
               >
-                <Link2 className="h-3 w-3 text-sky-300" />
+                <Link2 className="h-3 w-3 text-blue-600" />
                 {syncIssueCount === 0 ? 'POS Sync OK' : `POS Sync: ${pulse.failedSyncCount} Issue`}
               </Link>
             )}
             {pulse?.latestBackupAt && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 text-blue-100">
-                <ShieldCheck className="h-3 w-3 text-sky-300" />
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                <ShieldCheck className="h-3 w-3 text-blue-600" />
                 Backup {new Date(pulse.latestBackupAt).toLocaleDateString()}
               </span>
             )}
           </div>
         )}
-      </div>
-
-      {/* Period & Branch Filter Bar */}
-      <div className="mb-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5 shadow-xs">
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 dark:text-slate-300 mr-1">
-            <Calendar className="h-3.5 w-3.5 text-blue-600" /> Period:
-          </span>
-          {PERIOD_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => handlePeriodSelect(opt.id)}
-              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
-                period === opt.id
-                  ? 'bg-[#0f172a] text-white dark:bg-blue-600 shadow-xs'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {(data?.branches?.length ?? 0) > 0 && (
-            <select
-              aria-label="Filter by Branch"
-              value={branchId}
-              onChange={(e) => handleBranchChange(e.target.value)}
-              className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200"
-            >
-              <option value="">All Branches</option>
-              {data?.branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.code} — {b.name}
-                </option>
-              ))}
-            </select>
-          )}
-
-          {period === 'custom' ? (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <input
-                type="date"
-                value={fromDate}
-                onChange={(e) => setFromDate(e.target.value)}
-                className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
-              />
-              <span className="text-slate-400">to</span>
-              <input
-                type="date"
-                value={toDate}
-                onChange={(e) => setToDate(e.target.value)}
-                className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
-              />
-              <button
-                type="button"
-                onClick={() => void fetchDashboard('custom', branchId, fromDate, toDate, showDetailedPanel)}
-                className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
-              >
-                Apply
-              </button>
-            </div>
-          ) : (
-            <div className="text-[11px] text-slate-500 font-mono-num">
-              {data
-                ? `${new Date(data.range.start).toLocaleDateString()} – ${new Date(data.range.end).toLocaleDateString()} • ${baseCurr}`
-                : `Loading ${baseCurr}...`}
-            </div>
-          )}
-        </div>
       </div>
 
       {/* Clean Blue 4-Column Sales Summary Cards */}

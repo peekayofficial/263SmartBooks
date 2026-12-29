@@ -226,37 +226,59 @@ export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {
 };
 
 export const FIRST_TIME_TRIAL_DAYS = 30;
+export const DEFAULT_LICENSE_PIN_LENGTH = 18;
 
-export function generate24DigitLicenseCode(): string {
-  // Cryptographically strong 24-digit numeric license code
+export function generateLicensePinCode(digits: number = DEFAULT_LICENSE_PIN_LENGTH): string {
+  // Cryptographically strong 18-digit numeric license PIN (or requested digit length)
   const cryptoMod =
     typeof globalThis !== 'undefined' && globalThis.crypto ? globalThis.crypto : null;
   let out = '';
   if (cryptoMod && typeof cryptoMod.getRandomValues === 'function') {
-    const bytes = new Uint8Array(24);
+    const bytes = new Uint8Array(digits);
     cryptoMod.getRandomValues(bytes);
-    for (let i = 0; i < 24; i += 1) {
+    for (let i = 0; i < digits; i += 1) {
       out += String(bytes[i] % 10);
     }
     return out;
   }
-  for (let i = 0; i < 24; i += 1) {
+  for (let i = 0; i < digits; i += 1) {
     out += String(Math.floor(Math.random() * 10));
   }
   return out;
 }
 
-export function normalize24DigitCode(raw: string): string {
+export function generate24DigitLicenseCode(): string {
+  return generateLicensePinCode(DEFAULT_LICENSE_PIN_LENGTH);
+}
+
+export function normalizeLicenseCode(raw: string): string {
   return raw.replace(/[\s-]+/g, '').trim();
 }
 
+export function normalize24DigitCode(raw: string): string {
+  return normalizeLicenseCode(raw);
+}
+
+export function isValidLicenseCode(raw: string): boolean {
+  const clean = normalizeLicenseCode(raw);
+  // Accept new 18-digit PINs as well as legacy 24-digit PINs
+  return /^\d{18}$/.test(clean) || /^\d{24}$/.test(clean);
+}
+
 export function isValid24DigitCode(raw: string): boolean {
-  return /^\d{24}$/.test(normalize24DigitCode(raw));
+  return isValidLicenseCode(raw);
+}
+
+export function formatLicenseCode(raw: string): string {
+  const clean = normalizeLicenseCode(raw);
+  if (clean.length <= 18) {
+    return clean.replace(/(\d{6})(?=\d)/g, '$1-');
+  }
+  return clean.replace(/(\d{4})(?=\d)/g, '$1-');
 }
 
 export function format24DigitCode(raw: string): string {
-  const clean = normalize24DigitCode(raw);
-  return clean.replace(/(\d{4})(?=\d)/g, '$1-');
+  return formatLicenseCode(raw);
 }
 
 export interface EffectivePlanState {

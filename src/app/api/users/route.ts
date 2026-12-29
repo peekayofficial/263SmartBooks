@@ -107,7 +107,7 @@ export async function POST(req: NextRequest) {
     if (plan.limits.people !== null && currentTeamCount >= plan.limits.people) {
       return NextResponse.json(
         {
-          error: `Your ${plan.name} plan allows up to ${plan.limits.people} team member(s). Upgrade with a 24-digit licence code to Business ($4.50/mo) or Premium ($9.50/mo).`,
+          error: `Your ${plan.name} plan allows up to ${plan.limits.people} team member(s). Upgrade with an 18-digit licence PIN to Business ($4.50/mo) or Premium ($9.50/mo).`,
         },
         { status: 403 }
       );

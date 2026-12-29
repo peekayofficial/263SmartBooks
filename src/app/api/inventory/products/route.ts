@@ -160,7 +160,7 @@ export async function POST(req: NextRequest) {
       if (currentCount >= plan.limits.products) {
         return NextResponse.json(
           {
-            error: `Your ${plan.name} plan allows up to ${plan.limits.products} products. Upgrade with a 24-digit licence code in Plans.`,
+            error: `Your ${plan.name} plan allows up to ${plan.limits.products} products. Upgrade with an 18-digit licence PIN in Plans.`,
           },
           { status: 403 }
         );

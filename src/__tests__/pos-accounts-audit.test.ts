@@ -1785,16 +1785,17 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       );
       expect(genRes.status).toBe(201);
       const genBody = await genRes.json();
-      const rawCode24 = genBody.licenseKey.code as string;
-      const formattedCode24 = genBody.licenseKey.formattedCode as string;
-      expect(rawCode24).toMatch(/^\d{24}$/);
+      const rawCode18 = genBody.licenseKey.code as string;
+      const formattedCode18 = genBody.licenseKey.formattedCode as string;
+      expect(rawCode18).toMatch(/^\d{18}$/);
+      expect(formattedCode18).toMatch(/^\d{6}-\d{6}-\d{6}$/);
 
-      // 8. Shop owner enters the formatted 24-digit code to activate PREMIUM YEARLY; reusing code is blocked (409)
+      // 8. Shop owner enters the formatted 18-digit PIN to activate PREMIUM YEARLY; reusing PIN is blocked (409)
       await loginAs(ownerUsername, ownerPassword, companyId);
       const redeemRes = await shopPost(
         makeReq('/api/shop', 'POST', {
           action: 'REDEEM_LICENSE_KEY',
-          licenseCode: formattedCode24,
+          licenseCode: formattedCode18,
           expectedPlanCode: 'PREMIUM',
         })
       );
@@ -1803,7 +1804,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       const reuseRes = await shopPost(
         makeReq('/api/shop', 'POST', {
           action: 'REDEEM_LICENSE_KEY',
-          licenseCode: rawCode24,
+          licenseCode: rawCode18,
           expectedPlanCode: 'PREMIUM',
         })
       );

@@ -8,7 +8,6 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  Copy,
   Crown,
   HardDriveDownload,
   KeyRound,
@@ -27,7 +26,19 @@ import {
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
-import type { BillingCycle, PlanCode, PlanDefinition } from '@/lib/plans';
+import {
+  formatLicenseCode,
+  type BillingCycle,
+  type PlanCode,
+  type PlanDefinition,
+} from '@/lib/plans';
+import { LicenseVoucherCard } from '@/components/LicenseVoucherCard';
+import {
+  downloadLicenseVoucherPdf,
+  downloadLicenseVoucherPng,
+  copyLicenseVoucherText,
+  type LicenseVoucherPayload,
+} from '@/lib/license-voucher';
 
 interface LicenseKeyItem {
   id: string;
@@ -118,8 +129,7 @@ interface PlanApiResponse {
 }
 
 function formatCodeInput(val: string): string {
-  const digits = val.replace(/\D/g, '').slice(0, 24);
-  return digits.replace(/(\d{4})(?=\d)/g, '$1-');
+  return formatLicenseCode(val.replace(/\D/g, '').slice(0, 24));
 }
 
 const PLAN_CARD_THEME: Record<
@@ -169,6 +179,7 @@ export default function PlanPage() {
   });
   const [showAllIncludes, setShowAllIncludes] = useState(false);
   const [showAdminDrawer, setShowAdminDrawer] = useState(false);
+  const [adminDrawerTab, setAdminDrawerTab] = useState<'GENERATE' | 'POP' | 'KEYS' | 'SHOPS'>('GENERATE');
   const [savingCode, setSavingCode] = useState<PlanCode | null>(null);
 
   // 24-Digit License Activation Modal
@@ -196,7 +207,7 @@ export default function PlanPage() {
   });
   const [submittingPop, setSubmittingPop] = useState(false);
 
-  // Admin 24-Digit Generator State
+  // Admin 18-Digit Generator State
   const [genForm, setGenForm] = useState<{
     planCode: Exclude<PlanCode, 'FREE'>;
     billingCycle: BillingCycle;
@@ -207,7 +218,7 @@ export default function PlanPage() {
     issuedForLabel: '',
   });
   const [generatingKey, setGeneratingKey] = useState(false);
-  const [lastGeneratedCode, setLastGeneratedCode] = useState<string | null>(null);
+  const [lastGeneratedVoucher, setLastGeneratedVoucher] = useState<LicenseVoucherPayload | null>(null);
 
   const loadPlan = useCallback(async () => {
     const res = await fetch('/api/shop', { cache: 'no-store' });
@@ -259,8 +270,8 @@ export default function PlanPage() {
   const handleRedeemLicense = async (e: React.FormEvent) => {
     e.preventDefault();
     const digits = licenseCodeInput.replace(/\D/g, '');
-    if (digits.length !== 24) {
-      notify(`Enter all 24 digits of your licence code (currently ${digits.length}/24).`, 'error');
+    if (digits.length !== 18 && digits.length !== 24) {
+      notify(`Enter all 18 digits of your licence PIN (currently ${digits.length}/18).`, 'error');
       return;
     }
     setRedeeming(true);
@@ -280,7 +291,7 @@ export default function PlanPage() {
         return;
       }
       notify(
-        `Activated ${json.plan.name} (${json.billingCycle}) cleanly with 24-digit licence code!`
+        `Activated ${json.plan.name} (${json.billingCycle}) cleanly with 18-digit licence PIN!`
       );
       setLicenseModalOpen(false);
       setLicenseCodeInput('');
@@ -330,7 +341,7 @@ export default function PlanPage() {
         return;
       }
       notify(
-        `POP submitted to Admin! Contact 0717761048 on WhatsApp or await your 24-digit code.`
+        `POP submitted to Admin! Contact 0717761048 on WhatsApp or await your 18-digit PIN.`
       );
       setPopModalOpen(false);
       setPopForm((p) => ({ ...p, reference: '', popNotes: '', popAttachmentUrl: '' }));
@@ -362,11 +373,20 @@ export default function PlanPage() {
       });
       const json = await res.json();
       if (!res.ok) {
-        notify(json.error ?? 'Failed to generate 24-digit licence', 'error');
+        notify(json.error ?? 'Failed to generate 18-digit licence PIN', 'error');
         return;
       }
-      setLastGeneratedCode(json.licenseKey.formattedCode);
-      notify(`Generated 24-digit code: ${json.licenseKey.formattedCode}`);
+      setLastGeneratedVoucher({
+        code: json.licenseKey.code,
+        formattedCode: json.licenseKey.formattedCode,
+        planCode: json.licenseKey.planCode,
+        billingCycle: json.licenseKey.billingCycle,
+        durationDays: json.licenseKey.durationDays,
+        issuedForLabel: json.licenseKey.issuedForLabel,
+        createdAt: json.licenseKey.createdAt,
+      });
+      setAdminDrawerTab('GENERATE');
+      notify(`Generated 18-digit PIN: ${json.licenseKey.formattedCode}`);
       if (!override) setGenForm((p) => ({ ...p, issuedForLabel: '' }));
       await loadPlan();
     } finally {
@@ -410,15 +430,6 @@ export default function PlanPage() {
     await loadPlan();
   };
 
-  const copyText = async (txt: string, msg = 'Copied 24-digit licence code!') => {
-    try {
-      await navigator.clipboard.writeText(txt);
-      notify(msg);
-    } catch {
-      notify('Copy not supported here — select and copy manually.', 'info');
-    }
-  };
-
   const orderedPlans = [...(data?.catalog ?? [])].sort((a, b) => {
     const rank: Record<PlanCode, number> = { PREMIUM: 1, BUSINESS: 2, BASIC: 3, FREE: 4 };
     return (rank[a.code] ?? 9) - (rank[b.code] ?? 9);
@@ -454,8 +465,8 @@ export default function PlanPage() {
 
   return (
     <AppShell
-      title="Plans & 24-Digit Licence Activation"
-      subtitle="30-day free Premium trial for first-time businesses · Enter a 24-digit code to activate paid plans"
+      title="Plans & 18-Digit Licence PIN"
+      subtitle="30-day free Premium trial for first-time businesses · Enter an 18-digit PIN to activate paid plans"
       actions={
         <Link
           href="/shop"
@@ -488,7 +499,7 @@ export default function PlanPage() {
               </h2>
               <p className="text-xs text-blue-100 mt-1 max-w-xl">
                 {data?.isOnTrial && data.trialEndsAt
-                  ? `First-time business trial active until ${new Date(data.trialEndsAt).toLocaleDateString()}. Enter a 24-digit licence code before expiry to stay on Premium.`
+                  ? `First-time business trial active until ${new Date(data.trialEndsAt).toLocaleDateString()}. Enter an 18-digit licence PIN before expiry to stay on Premium.`
                   : activePlan?.tagline}
               </p>
             </div>
@@ -513,11 +524,11 @@ export default function PlanPage() {
           <div className="text-xs">
             <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
               <KeyRound className="h-4 w-4 text-blue-600 shrink-0" />
-              Need a 24-digit licence code? Contact Admin with POP
+              Need an 18-digit licence PIN? Contact Admin with POP
             </div>
             <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
               Pay via EcoCash, ZIPIT, Bank Transfer or Cash USD → send POP to{' '}
-              <strong className="font-mono-num">0717761048</strong> ({SUPPORT_MAIL_DISPLAY}) and enter your 24-digit code.
+              <strong className="font-mono-num">0717761048</strong> ({SUPPORT_MAIL_DISPLAY}) and enter your 18-digit PIN.
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -537,12 +548,12 @@ export default function PlanPage() {
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-blue-300 dark:border-blue-700 text-blue-700 dark:text-blue-300 text-xs font-bold hover:bg-blue-100/50"
             >
-              <KeyRound className="h-3.5 w-3.5" /> Enter 24-Digit Code
+              <KeyRound className="h-3.5 w-3.5" /> Enter 18-Digit PIN
             </button>
           </div>
         </div>
 
-        {/* Platform Admin Only: Collapsible 24-Digit Licence Generator & POP Inbox */}
+        {/* Platform Admin Only: Collapsible 18-Digit Licence Generator, Vouchers & Master Control */}
         {data?.isPlatformAdmin && (
           <div className="rounded-2xl bg-white dark:bg-slate-900 border border-blue-300 dark:border-blue-800 shadow-xs overflow-hidden">
             <button
@@ -552,7 +563,7 @@ export default function PlanPage() {
             >
               <span className="flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 text-sky-400" />
-                Admin 24-Digit Licence Generator &amp; POP Inbox
+                Admin 18-Digit PIN Generator &amp; Master Control
                 {pendingPopsCount > 0 && (
                   <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold">
                     {pendingPopsCount} New POP
@@ -565,96 +576,108 @@ export default function PlanPage() {
             </button>
 
             {showAdminDrawer && (
-              <div className="p-4 space-y-5 text-xs">
-                {/* Generator Form */}
-                <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
-                  <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    <Sparkles className="h-4 w-4 text-blue-600" />
-                    Generate New 24-Digit Licence Code
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
-                    <div>
-                      <label className="block font-semibold mb-1">Plan Tier</label>
-                      <select
-                        value={genForm.planCode}
-                        onChange={(e) =>
-                          setGenForm((p) => ({
-                            ...p,
-                            planCode: e.target.value as Exclude<PlanCode, 'FREE'>,
-                          }))
-                        }
-                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
-                      >
-                        <option value="BASIC">Basic ($1.50/mo · $18/yr)</option>
-                        <option value="BUSINESS">Business ($4.50/mo · $45/yr)</option>
-                        <option value="PREMIUM">Premium ($9.50/mo · $95/yr)</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-semibold mb-1">Duration</label>
-                      <select
-                        value={genForm.billingCycle}
-                        onChange={(e) =>
-                          setGenForm((p) => ({
-                            ...p,
-                            billingCycle: e.target.value as BillingCycle,
-                          }))
-                        }
-                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
-                      >
-                        <option value="MONTHLY">Monthly (30 days)</option>
-                        <option value="YEARLY">Yearly (365 days)</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-semibold mb-1">Shop / Customer Note</label>
-                      <input
-                        placeholder="e.g. Harare Hardware"
-                        value={genForm.issuedForLabel}
-                        onChange={(e) =>
-                          setGenForm((p) => ({ ...p, issuedForLabel: e.target.value }))
-                        }
-                        className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-                      />
-                    </div>
+              <div className="p-4 space-y-4 text-xs">
+                {/* Clean Sub-Tabs inside Admin Drawer to keep view uncluttered */}
+                <div className="flex flex-wrap gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-2.5">
+                  {(
+                    [
+                      { id: 'GENERATE', label: 'Generate 18-Digit PIN' },
+                      { id: 'KEYS', label: `Issued PINs (${data.licenseKeys?.length ?? 0})` },
+                      { id: 'POP', label: `POP Inbox (${pendingPopsCount})` },
+                      { id: 'SHOPS', label: `All Shops (${data.allShops?.length ?? 0})` },
+                    ] as const
+                  ).map((tab) => (
                     <button
+                      key={tab.id}
                       type="button"
-                      disabled={generatingKey}
-                      onClick={() => void handleGenerateKey()}
-                      className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-60"
+                      onClick={() => setAdminDrawerTab(tab.id)}
+                      className={`px-3 py-1.5 rounded-lg font-bold transition-colors ${
+                        adminDrawerTab === tab.id
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      }`}
                     >
-                      {generatingKey ? 'Generating...' : 'Generate 24-Digit Code'}
+                      {tab.label}
                     </button>
-                  </div>
-
-                  {lastGeneratedCode && (
-                    <div className="p-3 rounded-lg bg-blue-600 text-white flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="text-[10px] uppercase tracking-wider text-blue-100 font-bold">
-                          Newly Generated 24-Digit Licence Key
-                        </div>
-                        <div className="font-mono-num text-sm sm:text-base font-extrabold tracking-wider mt-0.5">
-                          {lastGeneratedCode}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void copyText(lastGeneratedCode)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-blue-900 font-bold"
-                      >
-                        <Copy className="h-3.5 w-3.5" /> Copy Code
-                      </button>
-                    </div>
-                  )}
+                  ))}
                 </div>
 
-                {/* POP Requests Inbox */}
-                {(data.popRequests?.length ?? 0) > 0 && (
-                  <div className="space-y-2">
-                    <div className="font-bold text-slate-900 dark:text-white">
-                      Submitted Proof of Payments (POP)
+                {/* Generator Form + Branded PDF/Image/Copy Voucher */}
+                {adminDrawerTab === 'GENERATE' && (
+                  <div className="space-y-4">
+                    <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
+                      <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <Sparkles className="h-4 w-4 text-blue-600" />
+                        Generate New 18-Digit Licence PIN
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+                        <div>
+                          <label className="block font-semibold mb-1">Plan Tier</label>
+                          <select
+                            value={genForm.planCode}
+                            onChange={(e) =>
+                              setGenForm((p) => ({
+                                ...p,
+                                planCode: e.target.value as Exclude<PlanCode, 'FREE'>,
+                              }))
+                            }
+                            className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                          >
+                            <option value="BASIC">Basic ($1.50/mo · $18/yr)</option>
+                            <option value="BUSINESS">Business ($4.50/mo · $45/yr)</option>
+                            <option value="PREMIUM">Premium ($9.50/mo · $95/yr)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold mb-1">Duration</label>
+                          <select
+                            value={genForm.billingCycle}
+                            onChange={(e) =>
+                              setGenForm((p) => ({
+                                ...p,
+                                billingCycle: e.target.value as BillingCycle,
+                              }))
+                            }
+                            className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                          >
+                            <option value="MONTHLY">Monthly (30 days)</option>
+                            <option value="YEARLY">Yearly (365 days)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold mb-1">Shop / Customer Name</label>
+                          <input
+                            placeholder="e.g. Harare Hardware"
+                            value={genForm.issuedForLabel}
+                            onChange={(e) =>
+                              setGenForm((p) => ({ ...p, issuedForLabel: e.target.value }))
+                            }
+                            className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={generatingKey}
+                          onClick={() => void handleGenerateKey()}
+                          className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-60"
+                        >
+                          {generatingKey ? 'Generating...' : 'Generate 18-Digit PIN'}
+                        </button>
+                      </div>
                     </div>
-                    <div className="space-y-2 max-h-60 overflow-y-auto">
+
+                    {lastGeneratedVoucher && (
+                      <LicenseVoucherCard voucher={lastGeneratedVoucher} onNotify={notify} />
+                    )}
+                  </div>
+                )}
+
+                {/* POP Requests Inbox */}
+                {adminDrawerTab === 'POP' && (
+                  (data.popRequests?.length ?? 0) === 0 ? (
+                    <div className="p-4 text-center text-slate-500">No POP submissions yet.</div>
+                  ) : (
+                    <div className="space-y-2 max-h-72 overflow-y-auto">
                       {data.popRequests.map((pop) => (
                         <div
                           key={pop.id}
@@ -707,91 +730,127 @@ export default function PlanPage() {
                                 }
                                 className="px-3 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-bold"
                               >
-                                Approve &amp; Issue 24-Digit Key
+                                Approve &amp; Issue 18-Digit PIN
                               </button>
                             )}
                           </div>
                         </div>
                       ))}
                     </div>
-                  </div>
+                  )
                 )}
 
-                {/* Issued Keys Ledger */}
-                {(data.licenseKeys?.length ?? 0) > 0 && (
-                  <div className="space-y-2">
-                    <div className="font-bold text-slate-900 dark:text-white">
-                      Issued 24-Digit Licence Keys
-                    </div>
+                {/* Issued Keys Ledger with PDF / Image / Copy Voucher Actions */}
+                {adminDrawerTab === 'KEYS' && (
+                  (data.licenseKeys?.length ?? 0) === 0 ? (
+                    <div className="p-4 text-center text-slate-500">No 18-digit licence PINs issued yet.</div>
+                  ) : (
                     <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
                       <table className="w-full text-[11px]">
                         <thead className="bg-slate-50 dark:bg-slate-800 text-left text-slate-500">
                           <tr>
-                            <th className="p-2">24-Digit Code</th>
+                            <th className="p-2">18-Digit PIN</th>
                             <th className="p-2">Plan</th>
                             <th className="p-2">For</th>
                             <th className="p-2">Status</th>
-                            <th className="p-2 text-right">Actions</th>
+                            <th className="p-2 text-right">PDF / Image / Copy</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                          {data.licenseKeys.slice(0, 15).map((k) => (
-                            <tr key={k.id}>
-                              <td className="p-2 font-mono-num font-bold whitespace-nowrap">
-                                {k.formattedCode}
-                              </td>
-                              <td className="p-2">
-                                {k.planCode} ({k.billingCycle})
-                              </td>
-                              <td className="p-2 text-slate-500 truncate max-w-[140px]">
-                                {k.redeemedCompanyName || k.issuedForLabel || 'Open'}
-                              </td>
-                              <td className="p-2">
-                                <span
-                                  className={`px-1.5 py-0.5 rounded font-bold ${
-                                    k.status === 'AVAILABLE'
-                                      ? 'bg-blue-100 text-blue-800'
-                                      : k.status === 'REDEEMED'
-                                        ? 'bg-emerald-100 text-emerald-700'
-                                        : 'bg-rose-100 text-rose-700'
-                                  }`}
-                                >
-                                  {k.status}
-                                </span>
-                              </td>
-                              <td className="p-2 text-right whitespace-nowrap">
-                                <button
-                                  type="button"
-                                  onClick={() => void copyText(k.formattedCode)}
-                                  className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold mr-1"
-                                >
-                                  Copy
-                                </button>
-                                {k.status === 'AVAILABLE' && (
+                          {data.licenseKeys.slice(0, 20).map((k) => {
+                            const vPayload: LicenseVoucherPayload = {
+                              code: k.code,
+                              formattedCode: k.formattedCode,
+                              planCode: k.planCode,
+                              billingCycle: k.billingCycle,
+                              durationDays: k.durationDays,
+                              issuedForLabel: k.redeemedCompanyName || k.issuedForLabel,
+                              createdAt: k.createdAt,
+                            };
+                            return (
+                              <tr key={k.id}>
+                                <td className="p-2 font-mono-num font-bold whitespace-nowrap">
+                                  {k.formattedCode}
+                                </td>
+                                <td className="p-2">
+                                  {k.planCode} ({k.billingCycle})
+                                </td>
+                                <td className="p-2 text-slate-500 truncate max-w-[140px]">
+                                  {k.redeemedCompanyName || k.issuedForLabel || 'Open'}
+                                </td>
+                                <td className="p-2">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded font-bold ${
+                                      k.status === 'AVAILABLE'
+                                        ? 'bg-blue-100 text-blue-800'
+                                        : k.status === 'REDEEMED'
+                                          ? 'bg-emerald-100 text-emerald-700'
+                                          : 'bg-rose-100 text-rose-700'
+                                    }`}
+                                  >
+                                    {k.status}
+                                  </span>
+                                </td>
+                                <td className="p-2 text-right whitespace-nowrap space-x-1">
                                   <button
                                     type="button"
-                                    onClick={() => void handleRevokeKey(k.id)}
-                                    className="px-2 py-0.5 rounded text-rose-600 hover:bg-rose-50 font-semibold"
-                                    title="Revoke unused key"
+                                    onClick={() => void downloadLicenseVoucherPdf(vPayload)}
+                                    className="px-2 py-0.5 rounded bg-blue-600 text-white font-semibold"
                                   >
-                                    <Trash2 className="h-3 w-3 inline" />
+                                    PDF
                                   </button>
-                                )}
-                              </td>
-                            </tr>
-                          ))}
+                                  <button
+                                    type="button"
+                                    onClick={() => void downloadLicenseVoucherPng(vPayload)}
+                                    className="px-2 py-0.5 rounded bg-sky-100 text-sky-900 font-semibold"
+                                  >
+                                    Image
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void copyLicenseVoucherText(vPayload);
+                                      notify('Copied 18-digit PIN & activation message!');
+                                    }}
+                                    className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold"
+                                  >
+                                    Copy
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setLastGeneratedVoucher(vPayload);
+                                      setAdminDrawerTab('GENERATE');
+                                    }}
+                                    className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold"
+                                  >
+                                    Voucher
+                                  </button>
+                                  {k.status === 'AVAILABLE' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleRevokeKey(k.id)}
+                                      className="px-1.5 py-0.5 rounded text-rose-600 hover:bg-rose-50 font-semibold"
+                                      title="Revoke unused PIN"
+                                    >
+                                      <Trash2 className="h-3 w-3 inline" />
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
-                  </div>
+                  )
                 )}
 
                 {/* Master Control: All Registered Shops on the Platform */}
-                {(data.allShops?.length ?? 0) > 0 && (
-                  <div className="space-y-2">
-                    <div className="font-bold text-slate-900 dark:text-white">
-                      All Registered Shops — Platform Master Control ({data.allShops?.length})
-                    </div>
+                {adminDrawerTab === 'SHOPS' && (
+                  (data.allShops?.length ?? 0) === 0 ? (
+                    <div className="p-4 text-center text-slate-500">No shops registered yet.</div>
+                  ) : (
                     <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
                       <table className="w-full text-[11px]">
                         <thead className="bg-slate-50 dark:bg-slate-800 text-left text-slate-500">
@@ -849,15 +908,16 @@ export default function PlanPage() {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() =>
+                                  onClick={() => {
                                     setGenForm((p) => ({
                                       ...p,
                                       issuedForLabel: sh.tradingName || sh.name,
-                                    }))
-                                  }
+                                    }));
+                                    setAdminDrawerTab('GENERATE');
+                                  }}
                                   className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold"
                                 >
-                                  Pre-fill PIN
+                                  Issue PIN
                                 </button>
                                 {sh.id !== data.company.id && (
                                   <button
@@ -883,7 +943,7 @@ export default function PlanPage() {
                         </tbody>
                       </table>
                     </div>
-                  </div>
+                  )
                 )}
               </div>
             )}
@@ -1034,8 +1094,8 @@ export default function PlanPage() {
                             ? 'Active Plan (Free)'
                             : 'Choose Free (No Code Needed)'
                           : data?.activatedByLicense && isCurrent
-                            ? `Active (${p.name}) — Renew / Enter Code`
-                            : `Activate ${p.name} with 24-Digit Code`}
+                            ? `Active (${p.name}) — Renew / Enter PIN`
+                            : `Activate ${p.name} with 18-Digit PIN`}
                     </button>
                   </div>
 
@@ -1088,7 +1148,7 @@ export default function PlanPage() {
         {/* Clean Blue Footer */}
         <div className="rounded-2xl bg-[#0f172a] text-white p-5 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
           <div>
-            <div className="font-bold text-sm">Contact Admin for a 24-Digit Licence or POP Help</div>
+            <div className="font-bold text-sm">Contact Admin for an 18-Digit Licence PIN or POP Help</div>
             <div className="text-slate-300 mt-1 flex flex-wrap items-center gap-4">
               <span className="inline-flex items-center gap-1.5">
                 <Phone className="h-3.5 w-3.5 text-sky-400" /> Helpline: <strong>0717761048</strong>
@@ -1116,7 +1176,7 @@ export default function PlanPage() {
         </div>
       </div>
 
-      {/* Modal 1: Enter 24-Digit Licence Code */}
+      {/* Modal 1: Enter 18-Digit Licence PIN */}
       {licenseModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden text-xs">
@@ -1124,8 +1184,8 @@ export default function PlanPage() {
               <span className="flex items-center gap-2">
                 <KeyRound className="h-4 w-4 text-sky-400" />
                 {targetPaidPlan
-                  ? `Activate ${targetPaidPlan} Plan (24-Digit Licence)`
-                  : 'Enter 24-Digit Licence Code'}
+                  ? `Activate ${targetPaidPlan} Plan (18-Digit PIN)`
+                  : 'Enter 18-Digit Licence PIN'}
               </span>
               <button type="button" onClick={() => setLicenseModalOpen(false)}>
                 <X className="h-4 w-4" />
@@ -1133,28 +1193,28 @@ export default function PlanPage() {
             </div>
             <form onSubmit={handleRedeemLicense} className="p-4 space-y-3">
               <p className="text-slate-600 dark:text-slate-300">
-                All paid plans require a <strong>24-digit licence code</strong> issued by Admin
-                after Proof of Payment (POP). Free Plan requires no code.
+                All paid plans require an <strong>18-digit licence PIN</strong> issued by Admin
+                after Proof of Payment (POP). Free Plan requires no PIN.
               </p>
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="font-bold">24-Digit Licence Code</label>
+                  <label className="font-bold">18-Digit Licence PIN</label>
                   <span className="font-mono-num text-[11px] font-bold text-blue-600">
-                    {digitsEntered} / 24 digits
+                    {digitsEntered} / {digitsEntered > 18 ? 24 : 18} digits
                   </span>
                 </div>
                 <input
                   required
                   value={licenseCodeInput}
                   onChange={(e) => setLicenseCodeInput(formatCodeInput(e.target.value))}
-                  placeholder="0000-0000-0000-0000-0000-0000"
+                  placeholder="000000-000000-000000"
                   className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono-num text-sm tracking-wider text-center font-bold"
                 />
               </div>
 
               <div className="rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 p-3 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] text-slate-700 dark:text-slate-300">
-                  Don&apos;t have a code? Send POP to Admin ({data?.support.helplineDisplay ?? '0717761048'}).
+                  Don&apos;t have a PIN? Send POP to Admin ({data?.support.helplineDisplay ?? '0717761048'}).
                 </span>
                 <button
                   type="button"
@@ -1178,7 +1238,7 @@ export default function PlanPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={redeeming || digitsEntered !== 24}
+                  disabled={redeeming || (digitsEntered !== 18 && digitsEntered !== 24)}
                   className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-50"
                 >
                   {redeeming ? 'Activating...' : 'Activate Plan'}

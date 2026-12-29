@@ -264,7 +264,7 @@ const shopActionSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('REDEEM_LICENSE_KEY'),
-    licenseCode: z.string().min(20).max(40),
+    licenseCode: z.string().min(18).max(40),
     expectedPlanCode: z.enum(['BASIC', 'BUSINESS', 'PREMIUM']).optional(),
   }),
   z.object({
@@ -596,7 +596,7 @@ export async function POST(req: NextRequest) {
         category: 'SYSTEM_ERROR',
         severity: 'INFO',
         title: `POP Submitted for ${targetPlan.name} (${body.billingCycle})`,
-        message: `Ref: ${body.reference.trim()} ($${amountUsd.toFixed(2)} via ${body.paymentMethod}). Contact Admin on ${SUPPORT_CONTACT.helplineDisplay} to receive your 24-digit licence code.`,
+        message: `Ref: ${body.reference.trim()} ($${amountUsd.toFixed(2)} via ${body.paymentMethod}). Contact Admin on ${SUPPORT_CONTACT.helplineDisplay} to receive your 18-digit licence PIN.`,
       });
 
       return NextResponse.json(
@@ -717,7 +717,7 @@ export async function POST(req: NextRequest) {
       if (!ctx) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
       if (!ctx.isPlatformAdmin) {
         return NextResponse.json(
-          { error: 'Only the Platform Administrator (Percival Kufamusarira) can generate or revoke 24-digit licence keys.' },
+          { error: 'Only the Platform Administrator (Percival Kufamusarira) can generate or revoke 18-digit licence PINs.' },
           { status: 403 }
         );
       }
@@ -740,7 +740,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: true, licenseKey: revoked });
       }
 
-      // GENERATE_LICENSE_KEY (24 numeric digits guaranteed unique)
+      // GENERATE_LICENSE_KEY (18 numeric digits guaranteed unique)
       let code = generate24DigitLicenseCode();
       for (let i = 0; i < 5; i += 1) {
         const clash = await prisma.planLicenseKey.findUnique({ where: { code } });
@@ -782,8 +782,8 @@ export async function POST(req: NextRequest) {
                 companyId: popReq.companyId,
                 category: 'SYSTEM_ERROR',
                 severity: 'INFO',
-                title: `24-Digit Licence Ready (${body.planCode} ${body.billingCycle})`,
-                message: `Your POP (${popReq.reference}) was approved. Enter 24-digit code ${format24DigitCode(code)} under Plans to activate.`,
+                title: `18-Digit Licence PIN Ready (${body.planCode} ${body.billingCycle})`,
+                message: `Your POP (${popReq.reference}) was approved. Enter 18-digit PIN ${format24DigitCode(code)} under Plans to activate.`,
               },
             });
           }
@@ -799,7 +799,7 @@ export async function POST(req: NextRequest) {
         sessionId: ctx.sessionId,
         ipAddress: ctx.ipAddress,
         module: 'COMPANY_MANAGEMENT',
-        action: 'GENERATE_24_DIGIT_LICENSE',
+        action: 'GENERATE_18_DIGIT_LICENSE',
         entityType: 'PlanLicenseKey',
         entityId: createdKey.id,
         reference: `${body.planCode} (${body.billingCycle}) -> ${createdKey.issuedForLabel || 'Open Issue'}`,
@@ -826,7 +826,7 @@ export async function POST(req: NextRequest) {
       if (!isValid24DigitCode(normalized)) {
         return NextResponse.json(
           {
-            error: `A valid 24-digit licence code is required for paid plans. Contact Admin on ${SUPPORT_CONTACT.helplineDisplay} with your Proof of Payment (POP) to receive your code.`,
+            error: `A valid 18-digit licence PIN is required for paid plans. Contact Admin on ${SUPPORT_CONTACT.helplineDisplay} with your Proof of Payment (POP) to receive your PIN.`,
           },
           { status: 403 }
         );
@@ -835,13 +835,13 @@ export async function POST(req: NextRequest) {
       const key = await prisma.planLicenseKey.findUnique({ where: { code: normalized } });
       if (!key) {
         return NextResponse.json(
-          { error: 'Invalid 24-digit licence code. Please check the digits or contact Admin (0717761048).' },
+          { error: 'Invalid 18-digit licence PIN. Please check the digits or contact Admin (0717761048).' },
           { status: 404 }
         );
       }
       if (key.status !== 'AVAILABLE') {
         return NextResponse.json(
-          { error: `This 24-digit licence code is already ${key.status.toLowerCase()}.` },
+          { error: `This licence PIN is already ${key.status.toLowerCase()}.` },
           { status: 409 }
         );
       }
@@ -851,7 +851,7 @@ export async function POST(req: NextRequest) {
       if (expectedCode && key.planCode !== expectedCode) {
         return NextResponse.json(
           {
-            error: `This 24-digit licence code is issued for the ${key.planCode} plan (${key.billingCycle}), not ${expectedCode}.`,
+            error: `This licence PIN is issued for the ${key.planCode} plan (${key.billingCycle}), not ${expectedCode}.`,
           },
           { status: 400 }
         );
@@ -896,7 +896,7 @@ export async function POST(req: NextRequest) {
         sessionId: ctx.sessionId,
         ipAddress: ctx.ipAddress,
         module: 'COMPANY_MANAGEMENT',
-        action: 'ACTIVATE_24_DIGIT_LICENSE',
+        action: 'ACTIVATE_18_DIGIT_LICENSE',
         entityType: 'Company',
         entityId: ctx.company.id,
         reference: `${targetPlan.name} (${key.billingCycle})`,
