@@ -168,29 +168,24 @@ export default function FinancialStatementsPage() {
         </div>
 
         <div className="p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                { id: 'tb', label: 'Trial Balance' },
-                { id: 'pnl', label: 'Income Statement (P&L)' },
-                { id: 'bs', label: 'Balance Sheet' },
-                { id: 'cf', label: 'Cash Flow Statement' },
-                { id: 'vat', label: 'VAT Report & Tax Summary' },
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold ${
-                  tab === t.id
-                    ? 'bg-[#0f172a] text-white dark:bg-blue-600'
-                    : 'bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
-                }`}
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+              <span>Statement:</span>
+              <select
+                value={tab}
+                onChange={(e) =>
+                  setTab(e.target.value as 'tb' | 'pnl' | 'bs' | 'cf' | 'vat')
+                }
+                aria-label="Financial Report Type"
+                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
-                {t.label}
-              </button>
-            ))}
+                <option value="tb">Trial Balance</option>
+                <option value="pnl">Income Statement (P&amp;L)</option>
+                <option value="bs">Balance Sheet</option>
+                <option value="cf">Cash Flow Statement</option>
+                <option value="vat">VAT Report &amp; Tax Summary</option>
+              </select>
+            </label>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">

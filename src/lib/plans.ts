@@ -50,14 +50,14 @@ export const SUPPORT_CONTACT = {
     'https://wa.me/263717761048?text=Hello%20263%20Smart%20Books%20Support%2C%20I%20would%20like%20assistance.',
   whatsappGroupUrl:
     'https://chat.whatsapp.com/IvdFi3ioiNpKbwvyDDeEck?s=cl&p=a&iam=2',
-  email: 'percivalkufamusarira1@gmail.com',
+  email: '263smartbooks@gmail.com',
 };
 
 export const EVERY_PLAN_INCLUDES = [
   'Working offline (PWA + local IndexedDB)',
   'Barcodes & quick item search',
   'Backup & restore (.sb263bak.json)',
-  'Help from us (0717761048 · percivalkufamusarira1@gmail.com)',
+  'Help from us (0717761048 · 263smartbooks@gmail.com)',
 ];
 
 export const PLAN_CATALOG: Record<PlanCode, PlanDefinition> = {

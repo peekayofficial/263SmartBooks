@@ -1151,33 +1151,28 @@ export default function SettingsPage() {
       title="Settings"
       subtitle="Manage users, printers, 18-digit licence PINs, company branding, and branches"
     >
-      {/* Clean Focused Section Tabs (shows 1 section at a time so Settings stays uncluttered) */}
-      <div className="mb-5 flex flex-wrap items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-1.5 shadow-xs text-xs">
-        {(
-          [
-            ...(canManageUsers ? [{ id: 'USERS', label: 'Users & Access' }] : []),
-            { id: 'PRINTERS', label: 'Printers & Scan' },
-            { id: 'LICENSES', label: 'Plans & 18-Digit PINs' },
-            { id: 'BRANDING', label: 'Company & A4 Template' },
-            { id: 'BRANCHES', label: 'Branches & Sequences' },
-            ...(shopPlanState?.isPlatformAdmin
-              ? [{ id: 'ADMIN_COMPANIES', label: `Companies & Passwords (${shopPlanState.allShops?.length ?? 0})` }]
-              : []),
-          ] as { id: typeof activeTab; label: string }[]
-        ).map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setActiveTab(t.id)}
-            className={`px-3 py-1.5 rounded-lg font-semibold transition-colors ${
-              effectiveTab === t.id
-                ? 'bg-[#0f172a] text-white dark:bg-blue-600'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
+      {/* Clean Focused Section Dropdown (shows 1 section at a time so Settings stays uncluttered) */}
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5 shadow-xs text-xs">
+        <label className="flex items-center gap-2 font-bold text-slate-700 dark:text-slate-200">
+          <span>Settings Section:</span>
+          <select
+            value={effectiveTab}
+            onChange={(e) => setActiveTab(e.target.value as typeof activeTab)}
+            aria-label="Settings Section"
+            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
-            {t.label}
-          </button>
-        ))}
+            {canManageUsers && <option value="USERS">Users &amp; Access</option>}
+            <option value="PRINTERS">Printers &amp; Scan</option>
+            <option value="LICENSES">Plans &amp; 18-Digit PINs</option>
+            <option value="BRANDING">Company &amp; A4 Template</option>
+            <option value="BRANCHES">Branches &amp; Sequences</option>
+            {shopPlanState?.isPlatformAdmin && (
+              <option value="ADMIN_COMPANIES">
+                Companies &amp; Passwords ({shopPlanState.allShops?.length ?? 0})
+              </option>
+            )}
+          </select>
+        </label>
       </div>
 
       {/* SECTION 1: USERS, SALESMEN & RESTRICTED ACCESS */}

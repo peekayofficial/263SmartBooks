@@ -21,8 +21,18 @@ async function main() {
     where: { slug: 'zambezi-hardware' },
   });
   if (existingCompany) {
-    // Ensure demo usernames are populated and admin password is synchronized
+    // Update primary seeded company branding to 263 Smartbooks while preserving Print Circuit A4 templates & saved quotations
+    await prisma.company.update({
+      where: { id: existingCompany.id },
+      data: {
+        name: '263 Smartbooks',
+        tradingName: '263 Smartbooks',
+        email: '263smartbooks@gmail.com',
+      },
+    });
+    // Ensure demo usernames are populated and admin credentials/profile are synchronized
     const demoUsernames: [string, string][] = [
+      ['263smartbooks@gmail.com', 'admin'],
       ['admin@263smartbooks.co.zw', 'admin'],
       ['accountant@263smartbooks.co.zw', 'accountant'],
       ['sales@263smartbooks.co.zw', 'sales'],
@@ -36,19 +46,34 @@ async function main() {
         data: { username },
       });
     }
-    await prisma.user.updateMany({
+    const existingAdminUser = await prisma.user.findFirst({
       where: {
-        OR: [{ username: 'admin' }, { email: 'admin@263smartbooks.co.zw' }],
-      },
-      data: {
-        username: 'admin',
-        name: 'Percival Kufamusarira',
-        passwordHash: adminPasswordHash,
-        failedLoginAttempts: 0,
-        lockedUntil: null,
-        isActive: true,
+        OR: [
+          { username: 'admin' },
+          { email: '263smartbooks@gmail.com' },
+          { email: 'admin@263smartbooks.co.zw' },
+        ],
       },
     });
+    const emailConflict = await prisma.user.findUnique({
+      where: { email: '263smartbooks@gmail.com' },
+    });
+    if (existingAdminUser) {
+      await prisma.user.update({
+        where: { id: existingAdminUser.id },
+        data: {
+          username: 'admin',
+          name: '263 Smartbooks Admin',
+          ...(!emailConflict || emailConflict.id === existingAdminUser.id
+            ? { email: '263smartbooks@gmail.com' }
+            : {}),
+          passwordHash: adminPasswordHash,
+          failedLoginAttempts: 0,
+          lockedUntil: null,
+          isActive: true,
+        },
+      });
+    }
     await prisma.employee.updateMany({
       where: {
         companyId: existingCompany.id,
@@ -57,27 +82,27 @@ async function main() {
         lastName: 'Moyo',
       },
       data: {
-        firstName: 'Percival',
-        lastName: 'Kufamusarira',
+        firstName: '263 Smartbooks',
+        lastName: 'Admin',
       },
     });
-    console.log('Seed data already exists for zambezi-hardware. Synced admin credentials & profile.');
+    console.log('Seed data already exists for zambezi-hardware. Synced 263 Smartbooks admin credentials & company profile.');
     return;
   }
 
   // 1. Company
   const company = await prisma.company.create({
     data: {
-      name: 'Print Circuit (Pvt) Ltd',
+      name: '263 Smartbooks',
       slug: 'zambezi-hardware',
-      tradingName: 'Print Circuit',
+      tradingName: '263 Smartbooks',
       logoUrl: '/printcircuit-logo.png',
       address1: '61 Mendel Avondale',
       address2: '',
       city: 'Harare',
       country: 'Zimbabwe',
       phone: '+263 717 761 048',
-      email: 'printcircuitsales@gmail.com',
+      email: '263smartbooks@gmail.com',
       website: 'www.printcircuit.co.zw',
       taxNumber: '2000481920',
       vatNumber: '10049281',
@@ -150,7 +175,7 @@ async function main() {
 
   // 3. Users & Roles
   const seedUsers: { username: string; email: string; name: string; role: UserRole; salesCode?: string }[] = [
-    { username: 'admin', email: 'admin@263smartbooks.co.zw', name: 'Percival Kufamusarira', role: 'SYSTEM_ADMIN', salesCode: 'TM01' },
+    { username: 'admin', email: '263smartbooks@gmail.com', name: '263 Smartbooks Admin', role: 'SYSTEM_ADMIN', salesCode: 'TM01' },
     { username: 'accountant', email: 'accountant@263smartbooks.co.zw', name: 'Rudo Chikwanda', role: 'ACCOUNTANT' },
     { username: 'sales', email: 'sales@263smartbooks.co.zw', name: 'Tatenda Ndlovu', role: 'SALES_MANAGER', salesCode: 'TN02' },
     { username: 'cashier', email: 'cashier@263smartbooks.co.zw', name: 'Chipo Mutasa', role: 'CASHIER', salesCode: 'POS1' },

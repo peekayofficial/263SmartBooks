@@ -807,29 +807,26 @@ export default function PlanPage() {
             {showAdminDrawer && (
               <div className="p-4 space-y-4 text-xs">
                 {/* Clean Sub-Tabs inside Admin Drawer to keep view uncluttered */}
-                <div className="flex flex-wrap gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-2.5">
-                  {(
-                    [
-                      { id: 'GENERATE', label: 'Generate 18-Digit PIN' },
-                      { id: 'KEYS', label: `Issued PINs (${data.licenseKeys?.length ?? 0})` },
-                      { id: 'POP', label: `POP Inbox (${pendingPopsCount})` },
-                      { id: 'SHOPS', label: `Companies (${data.allShops?.length ?? 0})` },
-                      { id: 'USERS', label: `Users & Passwords (${data.platformUsers?.length ?? 0})` },
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setAdminDrawerTab(tab.id)}
-                      className={`px-3 py-1.5 rounded-lg font-bold transition-colors ${
-                        adminDrawerTab === tab.id
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                      }`}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5">
+                  <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                    <span>Admin View:</span>
+                    <select
+                      value={adminDrawerTab}
+                      onChange={(e) =>
+                        setAdminDrawerTab(
+                          e.target.value as 'GENERATE' | 'KEYS' | 'POP' | 'SHOPS' | 'USERS'
+                        )
+                      }
+                      aria-label="Platform Admin Drawer View"
+                      className="px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-slate-800 text-xs font-bold text-blue-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
-                      {tab.label}
-                    </button>
-                  ))}
+                      <option value="GENERATE">Generate 18-Digit PIN</option>
+                      <option value="KEYS">Issued PINs ({data.licenseKeys?.length ?? 0})</option>
+                      <option value="POP">POP Inbox ({pendingPopsCount})</option>
+                      <option value="SHOPS">Companies ({data.allShops?.length ?? 0})</option>
+                      <option value="USERS">Users &amp; Passwords ({data.platformUsers?.length ?? 0})</option>
+                    </select>
+                  </label>
                 </div>
 
                 {/* Generator Form + Branded PDF/Image/Copy Voucher */}
@@ -2006,4 +2003,4 @@ export default function PlanPage() {
   );
 }
 
-const SUPPORT_MAIL_DISPLAY = 'percivalkufamusarira1@gmail.com';
+const SUPPORT_MAIL_DISPLAY = '263smartbooks@gmail.com';

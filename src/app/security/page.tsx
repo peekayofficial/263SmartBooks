@@ -2,17 +2,12 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ShieldCheck,
-  Users,
   Lock,
   Unlock,
-  KeyRound,
   CheckCircle2,
   XCircle,
   HardDriveDownload,
   RotateCcw,
-  FileSearch,
-  Bell,
   Save,
   Plus,
 } from 'lucide-react';
@@ -428,35 +423,35 @@ export default function SecurityCenterPage() {
       title="Enterprise Security, Approvals & Backup Control"
       subtitle="Role-based access matrix, segregation of duties, active sessions, immutable audit log, notifications & encrypted backups"
     >
-      <div className="flex flex-wrap gap-1.5 mb-5">
-        {(
-          [
-            { id: 'overview', label: 'Security Dashboard', icon: ShieldCheck },
-            { id: 'users', label: 'Users & Sessions', icon: Users },
-            { id: 'roles', label: '26×11 Roles Matrix', icon: KeyRound },
-            { id: 'approvals', label: `Approvals (${metrics?.pendingApprovals ?? 0})`, icon: CheckCircle2 },
-            { id: 'audit', label: 'Immutable Audit Trail', icon: FileSearch },
-            { id: 'backups', label: 'Encrypted Backups & Health', icon: HardDriveDownload },
-            { id: 'notifications', label: 'Notification Rules', icon: Bell },
-          ] as const
-        ).map((t) => {
-          const Icon = t.icon;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold ${
-                tab === t.id
-                  ? 'bg-[#0f172a] text-white dark:bg-blue-600'
-                  : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {t.label}
-            </button>
-          );
-        })}
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5 shadow-sm">
+        <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+          <span>Security Section:</span>
+          <select
+            value={tab}
+            onChange={(e) =>
+              setTab(
+                e.target.value as
+                  | 'overview'
+                  | 'users'
+                  | 'roles'
+                  | 'approvals'
+                  | 'audit'
+                  | 'backups'
+                  | 'notifications'
+              )
+            }
+            aria-label="Security Section"
+            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="overview">Security Dashboard</option>
+            <option value="users">Users &amp; Sessions</option>
+            <option value="roles">26×11 Roles Matrix</option>
+            <option value="approvals">Approvals ({metrics?.pendingApprovals ?? 0})</option>
+            <option value="audit">Immutable Audit Trail</option>
+            <option value="backups">Encrypted Backups &amp; Health</option>
+            <option value="notifications">Notification Rules</option>
+          </select>
+        </label>
       </div>
 
       {tab === 'overview' && metrics && policy && (

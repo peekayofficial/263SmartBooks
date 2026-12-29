@@ -162,24 +162,25 @@ export default function SalesReportsPage() {
         </div>
 
         <div className="p-4 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-            {SALES_REPORTS.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => {
-                  setReport(r.id);
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+              <span>Report Type:</span>
+              <select
+                value={report}
+                onChange={(e) => {
+                  setReport(e.target.value as typeof report);
                   setData(null);
                 }}
-                className={`text-left px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
-                  report === r.id
-                    ? 'bg-[#0f172a] text-white dark:bg-blue-600'
-                    : 'bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-                }`}
+                aria-label="Sales Report Type"
+                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
-                {r.label}
-              </button>
-            ))}
+                {SALES_REPORTS.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-xs pt-2 border-t border-slate-100 dark:border-slate-800">

@@ -286,27 +286,20 @@ export default function AccountingPage() {
         </div>
       }
     >
-      <div className="flex gap-2 mb-4">
-        {(
-          [
-            { id: 'coa', label: 'Chart of Accounts' },
-            { id: 'journals', label: 'General Ledger & Journals' },
-            { id: 'periods', label: 'Fiscal Periods' },
-          ] as const
-        ).map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`px-3 py-1.5 rounded-md text-xs font-semibold ${
-              tab === t.id
-                ? 'bg-slate-900 text-white dark:bg-blue-600'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800'
-            }`}
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5 shadow-sm">
+        <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+          <span>Accounting View:</span>
+          <select
+            value={tab}
+            onChange={(e) => setTab(e.target.value as 'coa' | 'journals' | 'periods')}
+            aria-label="Accounting Section"
+            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
-            {t.label}
-          </button>
-        ))}
+            <option value="coa">Chart of Accounts</option>
+            <option value="journals">General Ledger &amp; Journals</option>
+            <option value="periods">Fiscal Periods</option>
+          </select>
+        </label>
       </div>
 
       {showAccForm && (

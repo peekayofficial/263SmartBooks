@@ -276,29 +276,24 @@ export default function PayrollPage() {
 
       {hasQueried && (
         <>
-          <div className="flex flex-wrap gap-2 mb-5">
-        {(
-          [
-            { id: 'runs', label: 'Payroll Runs & Payslips' },
-            { id: 'employees', label: 'Employees' },
-            { id: 'loans-leave', label: 'Loans & Leave' },
-            { id: 'statutory', label: 'Zimbabwe PAYE & NSSA Settings' },
-          ] as const
-        ).map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`px-3 py-1.5 rounded-md text-xs font-semibold ${
-              tab === t.id
-                ? 'bg-slate-900 text-white dark:bg-blue-600'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5 shadow-sm">
+            <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+              <span>Payroll Section:</span>
+              <select
+                value={tab}
+                onChange={(e) =>
+                  setTab(e.target.value as 'runs' | 'employees' | 'loans-leave' | 'statutory')
+                }
+                aria-label="Payroll Section"
+                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="runs">Payroll Runs &amp; Payslips</option>
+                <option value="employees">Employees</option>
+                <option value="loans-leave">Loans &amp; Leave</option>
+                <option value="statutory">Zimbabwe PAYE &amp; NSSA Settings</option>
+              </select>
+            </label>
+          </div>
 
       {tab === 'runs' && (
         <div className="space-y-6">

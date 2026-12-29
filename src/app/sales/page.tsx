@@ -1805,21 +1805,22 @@ export default function SalesPage() {
           }}
           className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 space-y-3"
         >
-          <div className="flex flex-wrap items-center gap-1.5">
-            {DOC_TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
-                  tab === t.id
-                    ? 'bg-[#0f172a] text-white dark:bg-blue-600'
-                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                }`}
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+              <span>Document Type:</span>
+              <select
+                value={tab}
+                onChange={(e) => setTab(e.target.value as typeof tab)}
+                aria-label="Filter Document Type"
+                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
-                {t.label}
-              </button>
-            ))}
+                {DOC_TABS.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs items-end">

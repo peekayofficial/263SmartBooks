@@ -1113,7 +1113,7 @@ export async function POST(req: NextRequest) {
       if (!ctx) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
       if (!ctx.isPlatformAdmin) {
         return NextResponse.json(
-          { error: 'Only the Platform Administrator (Percival Kufamusarira) can generate or revoke 18-digit licence PINs.' },
+          { error: 'Only the Platform Administrator (263 Smartbooks Admin · 263smartbooks@gmail.com) can generate or revoke 18-digit licence PINs.' },
           { status: 403 }
         );
       }

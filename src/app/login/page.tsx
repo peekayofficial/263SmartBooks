@@ -175,7 +175,14 @@ export default function LoginPage() {
         void pullOfflineSnapshot(data.companyId);
       }
       await refreshSession();
-      notify(`Welcome back, ${data.user.name}`);
+      const isPlatformAdminUser =
+        data.user?.username?.toLowerCase() === 'admin' ||
+        data.user?.email?.toLowerCase() === '263smartbooks@gmail.com';
+      notify(
+        isPlatformAdminUser
+          ? 'Welcome, 263 Smartbooks Admin'
+          : `Welcome back, ${data.user.name}`
+      );
       router.push('/');
     } catch {
       const offlineUser = await verifyOfflineLogin({ password });

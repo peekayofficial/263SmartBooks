@@ -100,8 +100,8 @@ export function checkIsPlatformAdmin(params: {
   const e = (params.email || '').toLowerCase().trim();
   return (
     u === 'admin' ||
-    e === 'admin@263smartbooks.co.zw' ||
-    e === 'percivalkufamusarira1@gmail.com'
+    e === '263smartbooks@gmail.com' ||
+    e === 'admin@263smartbooks.co.zw'
   );
 }
 

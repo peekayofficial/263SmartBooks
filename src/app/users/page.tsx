@@ -121,29 +121,19 @@ export default function UsersAndAuditPage() {
       title="Users, Usernames, Passwords & Audit Trail"
       subtitle="Create operator user accounts with usernames & passwords, manage 9 role profiles, and review security logs"
     >
-      <div className="flex gap-2 mb-5">
-        <button
-          type="button"
-          onClick={() => setTab('users')}
-          className={`px-3 py-1.5 rounded-md text-xs font-semibold ${
-            tab === 'users'
-              ? 'bg-slate-900 text-white dark:bg-blue-600'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800'
-          }`}
-        >
-          User Accounts &amp; Passwords
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('audit')}
-          className={`px-3 py-1.5 rounded-md text-xs font-semibold ${
-            tab === 'audit'
-              ? 'bg-slate-900 text-white dark:bg-blue-600'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800'
-          }`}
-        >
-          Audit Log ({logs.length})
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5 shadow-sm">
+        <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+          <span>View:</span>
+          <select
+            value={tab}
+            onChange={(e) => setTab(e.target.value as 'users' | 'audit')}
+            aria-label="Users Section View"
+            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="users">User Accounts &amp; Passwords</option>
+            <option value="audit">Audit Log ({logs.length})</option>
+          </select>
+        </label>
       </div>
 
       {tab === 'users' && (

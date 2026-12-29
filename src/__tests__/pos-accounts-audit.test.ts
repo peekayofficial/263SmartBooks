@@ -1621,7 +1621,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     expect(getRes.status).toBe(200);
     const getBody = await getRes.json();
     expect(getBody.support.helplineDisplay).toBe('0717761048');
-    expect(getBody.support.email).toBe('percivalkufamusarira1@gmail.com');
+    expect(getBody.support.email).toBe('263smartbooks@gmail.com');
     expect(getBody.company.shopJoinCode).toBeTruthy();
     expect(getBody.isOnTrial).toBe(true);
     expect(getBody.trialDaysLeft).toBeGreaterThanOrEqual(29);
@@ -1753,8 +1753,8 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
         const u = await prisma.user.create({
           data: {
             username: 'admin',
-            email: 'admin@263smartbooks.co.zw',
-            name: 'Percival Kufamusarira',
+            email: '263smartbooks@gmail.com',
+            name: '263 Smartbooks Admin',
             passwordHash: tempAdminHash,
           },
         });
@@ -2057,8 +2057,8 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
           const u = await prisma.user.create({
             data: {
               username: 'admin',
-              email: 'admin@263smartbooks.co.zw',
-              name: 'Percival Kufamusarira',
+              email: '263smartbooks@gmail.com',
+              name: '263 Smartbooks Admin',
               passwordHash: admHash,
             },
           });

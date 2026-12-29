@@ -2689,30 +2689,25 @@ export default function PosPage() {
           {/* Top Chrome Band */}
           <div className={`p-3 space-y-2.5 relative ${tillTheme.chromeBand}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1">
-                {(
-                  [
-                    { id: 'QUOTATION', label: 'Quotation' },
-                    { id: 'SALES', label: 'Sales' },
-                    { id: 'RETURNS', label: 'Returns / Credit Note' },
-                    { id: 'SHIFTS', label: 'Shift Reports' },
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => {
-                      setMode(m.id);
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-2 text-xs font-bold">
+                  <span className="opacity-80">Mode:</span>
+                  <select
+                    value={mode}
+                    onChange={(e) => {
+                      setMode(e.target.value as 'QUOTATION' | 'SALES' | 'RETURNS' | 'SHIFTS');
                       setShowRecallReceipts(false);
                       setShowRecallQuotes(false);
                     }}
-                    className={`px-4 py-1.5 rounded border text-xs font-bold transition-colors ${
-                      mode === m.id ? tillTheme.tabActive : tillTheme.tabIdle
-                    }`}
+                    aria-label="POS Transaction Mode"
+                    className={`px-3 py-1.5 rounded border text-xs font-bold focus:outline-none focus:ring-2 focus:ring-blue-500 ${tillTheme.tabActive}`}
                   >
-                    {m.label}
-                  </button>
-                ))}
+                    <option value="QUOTATION">Quotation</option>
+                    <option value="SALES">Sales</option>
+                    <option value="RETURNS">Returns / Credit Note</option>
+                    <option value="SHIFTS">Shift Reports</option>
+                  </select>
+                </label>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
@@ -3788,28 +3783,23 @@ export default function PosPage() {
       ) : (
         /* Shift Reports View (Query-First Privacy) */
         <div className="space-y-4">
-          <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                { id: 'QUOTATION', label: 'Quotation' },
-                { id: 'SALES', label: 'Sales' },
-                { id: 'RETURNS', label: 'Returns / Credit Note' },
-                { id: 'SHIFTS', label: 'Shift Reports' },
-              ] as const
-            ).map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setMode(m.id)}
-                className={`px-4 py-1.5 rounded-md text-xs font-bold ${
-                  mode === m.id
-                    ? 'bg-[#0f172a] text-white dark:bg-blue-600'
-                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
-                }`}
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+              <span>Mode:</span>
+              <select
+                value={mode}
+                onChange={(e) =>
+                  setMode(e.target.value as 'QUOTATION' | 'SALES' | 'RETURNS' | 'SHIFTS')
+                }
+                aria-label="POS Mode"
+                className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
-                {m.label}
-              </button>
-            ))}
+                <option value="QUOTATION">Quotation</option>
+                <option value="SALES">Sales</option>
+                <option value="RETURNS">Returns / Credit Note</option>
+                <option value="SHIFTS">Shift Reports</option>
+              </select>
+            </label>
           </div>
 
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4">
