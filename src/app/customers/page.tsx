@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useState } from 'react';
-import { Plus, FileText, Upload, Download } from 'lucide-react';
+import { Plus, FileText, Upload, Download, Pencil, Trash2 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { QueryPanel } from '@/components/QueryPanel';
 import { useApp } from '@/components/AppContext';
@@ -55,6 +55,7 @@ export default function CustomersPage() {
   const [queryLoading, setQueryLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
   const [statement, setStatement] = useState<StatementData | null>(null);
   const [form, setForm] = useState({
     code: '',
@@ -111,6 +112,24 @@ export default function CustomersPage() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      if (editingCustomerId) {
+        const res = await fetch('/api/sales/customers', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: editingCustomerId, ...form }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          notify(data.error ?? 'Failed to update customer', 'error');
+          return;
+        }
+        notify(`Customer ${data.customer.code} updated.`);
+        setShowForm(false);
+        setEditingCustomerId(null);
+        setForm({ ...form, code: '', name: '', email: '', phone: '', taxNumber: '', vatNumber: '', contactName: '', billingAddress: '' });
+        await loadCustomers();
+        return;
+      }
       const outcome = await offlineSubmit<{ customer: Customer }>({
         companyId: session?.company.id ?? '',
         entityType: 'CUSTOMER',
@@ -131,8 +150,45 @@ export default function CustomersPage() {
       setForm({ ...form, code: '', name: '', email: '', phone: '' });
       await loadCustomers();
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to add customer', 'error');
+      notify(err instanceof Error ? err.message : 'Failed to save customer', 'error');
     }
+  };
+
+  const handleEditCustomer = (c: Customer) => {
+    setEditingCustomerId(c.id);
+    setForm({
+      code: c.code,
+      name: c.name,
+      contactName: c.contactName ?? '',
+      email: c.email ?? '',
+      phone: c.phone ?? '',
+      billingAddress: c.billingAddress ?? '',
+      taxNumber: c.taxNumber ?? '',
+      vatNumber: c.vatNumber ?? '',
+      currencyCode: c.currencyCode || 'USD',
+      creditLimit: Number(c.creditLimit || 0),
+      paymentTermsDays: Number(c.paymentTermsDays || 30),
+      priceLevel: 'RETAIL',
+    });
+    setShowForm(true);
+  };
+
+  const handleDeleteCustomer = async (c: Customer) => {
+    if (!window.confirm(`Delete or deactivate customer ${c.code} (${c.name})?`)) return;
+    const res = await fetch(`/api/sales/customers?id=${encodeURIComponent(c.id)}`, {
+      method: 'DELETE',
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      notify(d.error ?? 'Failed to remove customer', 'error');
+      return;
+    }
+    notify(
+      d.deactivated
+        ? `Customer ${c.code} has transaction history and was deactivated.`
+        : `Customer ${c.code} deleted cleanly.`
+    );
+    await loadCustomers();
   };
 
   const viewStatement = async (id: string) => {
@@ -185,7 +241,24 @@ export default function CustomersPage() {
           </label>
           <button
             type="button"
-            onClick={() => setShowForm((v) => !v)}
+            onClick={() => {
+              setEditingCustomerId(null);
+              setForm({
+                code: '',
+                name: '',
+                contactName: '',
+                email: '',
+                phone: '',
+                billingAddress: '',
+                taxNumber: '',
+                vatNumber: '',
+                currencyCode: session?.company.baseCurrencyCode || 'USD',
+                creditLimit: 5000,
+                paymentTermsDays: 30,
+                priceLevel: 'RETAIL',
+              });
+              setShowForm((v) => !v);
+            }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -256,7 +329,7 @@ export default function CustomersPage() {
             type="submit"
             className="px-4 py-2 rounded bg-slate-900 text-white dark:bg-blue-600 font-semibold"
           >
-            Save Customer
+            {editingCustomerId ? 'Update Customer' : 'Save Customer'}
           </button>
         </form>
       )}
@@ -408,7 +481,7 @@ export default function CustomersPage() {
                   <th className="p-3 font-semibold">TIN / VAT</th>
                   <th className="p-3 font-semibold text-right">Credit Limit</th>
                   <th className="p-3 font-semibold text-right">Balance ({baseCurr})</th>
-                  <th className="p-3 font-semibold text-right">Statement</th>
+                  <th className="p-3 font-semibold text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -423,14 +496,34 @@ export default function CustomersPage() {
                       {formatMoney(c.currentBalanceBase, baseCurr)}
                     </td>
                     <td className="p-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => void viewStatement(c.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold"
-                      >
-                        <FileText className="h-3 w-3" />
-                        Statement
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleEditCustomer(c)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold"
+                        >
+                          <Pencil className="h-3 w-3 text-blue-600" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void viewStatement(c.id)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold"
+                        >
+                          <FileText className="h-3 w-3" />
+                          Statement
+                        </button>
+                        {c.code !== 'CASHUS' && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteCustomer(c)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-rose-200 dark:border-rose-900 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 font-semibold"
+                            title="Delete or deactivate customer"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}

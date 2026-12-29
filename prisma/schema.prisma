@@ -397,6 +397,7 @@ model User {
   email                   String    @unique
   name                    String
   passwordHash            String
+  credentialVaultEncrypted String?
   salesCode               String?
   isActive                Boolean   @default(true)
   failedLoginAttempts     Int       @default(0)
@@ -1868,4 +1869,18 @@ model PlanPaymentRequest {
 
   @@index([companyId, createdAt])
   @@index([status, createdAt])
+}
+
+model CompanySecurityApproval {
+  id                String    @id @default(cuid())
+  targetCompanyId   String
+  requestedByUserId String
+  operation         String    // EDIT_COMPANY | DELETE_COMPANY
+  codeHash          String
+  payloadJson       Json?
+  expiresAt         DateTime
+  usedAt            DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@index([targetCompanyId, operation, expiresAt])
 }

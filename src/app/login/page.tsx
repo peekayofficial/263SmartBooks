@@ -81,10 +81,17 @@ export default function LoginPage() {
     companyName: '',
     joinCode: '',
     baseCurrencyCode: 'USD' as 'USD' | 'ZIG' | 'ZAR' | 'GBP' | 'EUR',
+    startingPlan: 'TRIAL_30D' as
+      | 'TRIAL_30D'
+      | 'FREE'
+      | 'BASIC'
+      | 'BUSINESS'
+      | 'PREMIUM',
   });
   const [createdSummary, setCreatedSummary] = useState<{
     email: string;
     companyName: string;
+    startingPlan?: string;
   } | null>(null);
 
   useEffect(() => {
@@ -232,6 +239,7 @@ export default function LoginPage() {
           companyName: useJoinCode ? undefined : regForm.companyName.trim(),
           joinCode: useJoinCode ? regForm.joinCode.trim() : undefined,
           baseCurrencyCode: regForm.baseCurrencyCode,
+          startingPlan: useJoinCode ? undefined : regForm.startingPlan,
         }),
       });
       const data = await res.json();
@@ -766,6 +774,33 @@ export default function LoginPage() {
                           You can add more currencies later.
                         </p>
                       </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                          Choose starting plan
+                        </label>
+                        <select
+                          value={regForm.startingPlan}
+                          onChange={(e) =>
+                            setRegForm({
+                              ...regForm,
+                              startingPlan: e.target.value as typeof regForm.startingPlan,
+                            })
+                          }
+                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-blue-400 dark:border-blue-700 bg-blue-50/50 dark:bg-slate-800 font-bold"
+                        >
+                          <option value="TRIAL_30D">
+                            30-Day Free Premium Trial (Recommended — Full Access)
+                          </option>
+                          <option value="FREE">Free Plan ($0 — 10 items, 1 user)</option>
+                          <option value="BASIC">Basic Plan ($1.50/mo or $18/yr — after 30d trial or PIN)</option>
+                          <option value="BUSINESS">Business Plan ($4.50/mo or $45/yr — after 30d trial or PIN)</option>
+                          <option value="PREMIUM">Premium Plan ($9.50/mo or $95/yr — Unlimited)</option>
+                        </select>
+                        <p className="text-[11px] text-slate-500 mt-1">
+                          Start free on the 30-day Premium trial or pick your plan anytime; paid PIN days stack after your trial ends.
+                        </p>
+                      </div>
                     </>
                   ) : (
                     <div>
@@ -859,7 +894,7 @@ export default function LoginPage() {
                   </div>
 
                   <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-[11px] font-bold">
-                    <CheckCircle2 className="h-3.5 w-3.5" /> 30-day free Premium trial active · Use this Email + Password to sign in
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Confirmation sent to {createdSummary?.email || regForm.email} · Plan: {regForm.startingPlan === 'FREE' ? 'Free Plan' : '30-Day Free Premium Trial'}
                   </div>
 
                   <div className="rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 text-left text-xs overflow-hidden">

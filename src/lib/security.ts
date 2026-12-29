@@ -1,5 +1,7 @@
 import { UserRole } from '@prisma/client';
 import { prisma } from './prisma';
+import { resolveEffectivePlanState, SUPPORT_CONTACT } from './plans';
+import { sendAppEmail } from './mailer';
 
 export interface SecuritySettings {
   sessionTimeoutMinutes: number;
@@ -380,7 +382,18 @@ export async function notifyDailySalesUpdate(companyId: string, currencyCode?: s
     const invCount = salesDocs.filter((d) => d.docType === 'TAX_INVOICE').length;
     const txCount = posCount + invCount;
 
-    if (txCount === 0) return;
+    if (txCount === 0) {
+      await createNotification({
+        companyId,
+        category: 'DAILY_SUMMARY',
+        severity: 'INFO',
+        title: `Day-End Sales Report (${todayKey}) — No sales today`,
+        message: `No sales today (${curr} 0.00 across 263 POS and 263 Accounts).`,
+        entityType: 'DailySales',
+        dedupeKey: `DAILY_SUMMARY:${todayKey}`,
+      });
+      return;
+    }
 
     await createNotification({
       companyId,
@@ -397,11 +410,70 @@ export async function notifyDailySalesUpdate(companyId: string, currencyCode?: s
   }
 }
 
+export async function checkPlanExpiryWarning(companyId: string) {
+  try {
+    const company = await prisma.company.findUnique({
+      where: { id: companyId },
+      select: {
+        id: true,
+        name: true,
+        tradingName: true,
+        email: true,
+        planCode: true,
+        planBillingCycle: true,
+        planTrialEndsAt: true,
+        planActivatedByLicense: true,
+        planLicenseExpiresAt: true,
+      },
+    });
+    if (!company) return;
+    const eff = resolveEffectivePlanState(company);
+    if (!eff.expiringWithinFiveDays) return;
+
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const daysLeft = eff.activatedByLicense ? eff.licenseDaysLeft : eff.trialDaysLeft;
+    const label = eff.activatedByLicense
+      ? `${eff.plan.name} Licence`
+      : '30-Day Free Premium Trial';
+    const dedupeKey = `PLAN_EXPIRY_5D:${companyId}:${todayKey}`;
+
+    const existing = await prisma.notification.findFirst({
+      where: { companyId, dedupeKey },
+      select: { id: true },
+    });
+    if (!existing) {
+      const msg = `Your ${label} for ${company.tradingName || company.name} expires in ${daysLeft} day(s). Send POP to ${SUPPORT_CONTACT.helplineDisplay} (${SUPPORT_CONTACT.email}) to get an 18-digit renewal PIN.`;
+      await createNotification({
+        companyId,
+        category: 'SYSTEM_ERROR',
+        severity: 'WARN',
+        title: `Plan Expiring in ${daysLeft} Day(s) — Renewal Reminder`,
+        message: msg,
+        entityType: 'Company',
+        entityId: companyId,
+        dedupeKey,
+      });
+      if (company.email) {
+        await sendAppEmail({
+          to: company.email,
+          subject: `263 Smart Books Reminder: ${label} expires in ${daysLeft} day(s)`,
+          text: msg,
+          companyId,
+          action: 'LICENSE_EXPIRY_5DAY_EMAIL',
+        });
+      }
+    }
+  } catch {
+    // Non-blocking expiry warning
+  }
+}
+
 export async function evaluateOperationalAlerts(companyId: string) {
   const setting = await getNotificationSetting(companyId);
   const todayKey = new Date().toISOString().slice(0, 10);
 
   await notifyDailySalesUpdate(companyId);
+  await checkPlanExpiryWarning(companyId);
 
   if (setting.enableLowStock || setting.enableOutOfStock) {
     const products = await prisma.product.findMany({

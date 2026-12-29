@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sb263-shell-v11';
+const CACHE_NAME = 'sb263-shell-v12';
 const CORE_SHELL = [
   '/',
   '/login',
@@ -57,6 +57,16 @@ self.addEventListener('install', (event) => {
     })
   );
   self.skipWaiting();
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  } else if (event.data && event.data.type === 'FORCE_REFRESH_CACHE') {
+    event.waitUntil(
+      caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))).then(() => self.skipWaiting())
+    );
+  }
 });
 
 self.addEventListener('activate', (event) => {

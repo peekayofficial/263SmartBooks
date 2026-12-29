@@ -25,7 +25,7 @@ import { createOrPostSalesDocument, postCustomerReceipt } from '@/lib/accounting
 import { createOrPostPurchaseDocument } from '@/lib/accounting/purchasing-posting';
 import { InventoryError, issueStock, receiveStock } from '@/lib/accounting/inventory';
 import { getSystemAccount, postJournalEntry } from '@/lib/accounting/ledger';
-import { nextDocumentNumber } from '@/lib/sequence';
+import { nextDocumentNumber, peekNextDocumentNumbers } from '@/lib/sequence';
 import { recordAudit } from '@/lib/audit';
 import { createNotification, notifyDailySalesUpdate } from '@/lib/security';
 import { round2, toNum } from '@/lib/money';
@@ -91,6 +91,7 @@ export async function GET(req: NextRequest) {
       devices,
       syncRecords,
       latestBackup,
+      nextDocumentNumbers,
     ] = await Promise.all([
       prisma.company.findUnique({
         where: { id: ctx.company.id },
@@ -259,6 +260,7 @@ export async function GET(req: NextRequest) {
           restoredAt: true,
         },
       }),
+      peekNextDocumentNumbers(ctx.company.id, ['QUOTATION', 'TAX_INVOICE', 'CREDIT_NOTE', 'SALES_ORDER', 'DELIVERY_NOTE']),
     ]);
 
     const balanceMap = new Map(
@@ -449,6 +451,7 @@ export async function GET(req: NextRequest) {
       devices,
       syncRecords,
       latestBackup,
+      nextDocumentNumbers,
     });
   } catch (err) {
     return handleApiError(err);

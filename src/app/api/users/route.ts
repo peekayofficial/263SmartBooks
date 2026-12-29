@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { UserRole } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { hashPassword, requireModuleAuth, verifyPassword } from '@/lib/auth';
+import { encryptPayload } from '@/lib/crypto';
 import {
   deriveLegacyPermissionsFromMatrix,
   getDefaultModuleMatrixForRole,
@@ -144,6 +145,7 @@ export async function POST(req: NextRequest) {
       .toLowerCase()
       .trim();
     const passwordHash = await hashPassword(body.password);
+    const credentialVaultEncrypted = encryptPayload(body.password);
 
     let matrix = body.moduleMatrix
       ? normalizeModuleMatrix(body.moduleMatrix, body.role)
@@ -180,6 +182,7 @@ export async function POST(req: NextRequest) {
           email,
           name: body.name.trim(),
           passwordHash,
+          credentialVaultEncrypted,
           salesCode: body.salesCode || null,
           passwordChangedAt: new Date(),
         },
@@ -330,6 +333,7 @@ export async function PATCH(req: NextRequest) {
         }
       }
       userUpdate.passwordHash = await hashPassword(body.newPassword);
+      userUpdate.credentialVaultEncrypted = encryptPayload(body.newPassword);
       userUpdate.passwordChangedAt = new Date();
       userUpdate.failedLoginAttempts = 0;
       userUpdate.lockedUntil = null;
@@ -417,13 +421,30 @@ export async function PATCH(req: NextRequest) {
   }
 }
 
-// Never delete users with financial history; only deactivate via PATCH
-export async function DELETE() {
-  return NextResponse.json(
-    {
-      error:
-        'User accounts cannot be deleted to preserve immutable accounting history. Deactivate the account instead.',
-    },
-    { status: 403 }
-  );
+// Only Platform Admin can permanently remove an account via DELETE; company admins deactivate via PATCH
+export async function DELETE(req: NextRequest) {
+  try {
+    const ctx = await requireModuleAuth('USER_MANAGEMENT', 'DELETE');
+    if (!ctx.isPlatformAdmin) {
+      return NextResponse.json(
+        {
+          error:
+            'User accounts cannot be deleted by non-platform admins to preserve immutable accounting history. Deactivate the account instead.',
+        },
+        { status: 403 }
+      );
+    }
+    const id = req.nextUrl.searchParams.get('id');
+    if (!id || id === ctx.user.id) {
+      return NextResponse.json({ error: 'Valid target user id required.' }, { status: 400 });
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.userSession.deleteMany({ where: { userId: id } });
+      await tx.companyUser.deleteMany({ where: { userId: id } });
+      await tx.user.delete({ where: { id } });
+    });
+    return NextResponse.json({ ok: true, deleted: true });
+  } catch (err) {
+    return handleApiError(err);
+  }
 }

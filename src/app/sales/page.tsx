@@ -12,13 +12,19 @@ import {
   Eye,
   Search,
   EyeOff,
+  Mail,
+  Link2,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
 import { A4DocumentPrintout } from '@/components/A4DocumentPrintout';
 import { calculateDocumentLine, formatMoney } from '@/lib/money';
 import { generateSalesDocumentPdf } from '@/lib/export-utils';
-import { getOfflineSnapshotData, offlineSubmit } from '@/lib/offline/sync-client';
+import {
+  allocateSharedOfflineDocNumber,
+  getOfflineSnapshotData,
+  offlineSubmit,
+} from '@/lib/offline/sync-client';
 
 interface SalesDoc {
   id: string;
@@ -73,6 +79,7 @@ interface SalesDoc {
 interface ProductOption {
   id: string;
   code: string;
+  barcode?: string | null;
   name: string;
   unit: string;
   sellingPrice: number;
@@ -100,12 +107,16 @@ interface CustomerOption {
 const DOC_TABS = [
   { id: 'ALL', label: 'All' },
   { id: 'QUOTATION', label: 'Quotations' },
-  { id: 'PROFORMA', label: 'Proforma' },
   { id: 'SALES_ORDER', label: 'Orders' },
   { id: 'TAX_INVOICE', label: 'Tax Invoices' },
   { id: 'CREDIT_NOTE', label: 'Credit Notes' },
   { id: 'DELIVERY_NOTE', label: 'Delivery Notes' },
 ];
+
+const SALES_REP_SLOTS = Array.from({ length: 20 }, (_, i) => ({
+  code: `SALES${i + 1}`,
+  label: `Sales ${i + 1}`,
+}));
 
 export default function SalesPage() {
   const { session, notify } = useApp();
@@ -144,6 +155,24 @@ export default function SalesPage() {
   }, []);
   const [notes, setNotes] = useState('');
   const [previewDoc, setPreviewDoc] = useState<SalesDoc | null>(null);
+  const [openQuotesList, setOpenQuotesList] = useState<SalesDoc[]>([]);
+  const [linkQuoteInput, setLinkQuoteInput] = useState('');
+  const [quickScanCode, setQuickScanCode] = useState('');
+  const [showQuickStockModal, setShowQuickStockModal] = useState(false);
+  const [savingQuickStock, setSavingQuickStock] = useState(false);
+  const [quickStockForm, setQuickStockForm] = useState({
+    code: '',
+    barcode: '',
+    name: '',
+    buyingPrice: 0,
+    sellingPrice: 0,
+    initialQty: 0,
+  });
+  const [outputPrinter, setOutputPrinter] = useState('');
+  const [outputPdfName, setOutputPdfName] = useState('');
+  const [outputEmailTo, setOutputEmailTo] = useState('');
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const gridBodyRef = React.useRef<HTMLTableSectionElement | null>(null);
 
   const [docType, setDocType] = useState('QUOTATION');
   const [nextNumbers, setNextNumbers] = useState<Record<string, string>>({});
@@ -188,6 +217,10 @@ export default function SalesPage() {
       if (seqRes.ok) {
         const seqData = await seqRes.json();
         if (seqData.nextNumbers) setNextNumbers(seqData.nextNumbers);
+        const qList = ((seqData.documents ?? []) as SalesDoc[]).filter(
+          (d) => d.docType === 'QUOTATION' && d.status !== 'CONVERTED'
+        );
+        setOpenQuotesList(qList);
       }
       if (cRes.ok) {
         const custs = ((await cRes.json()).customers ?? []) as CustomerOption[];
@@ -441,6 +474,174 @@ export default function SalesPage() {
     { excl: 0, tax: 0, total: 0 }
   );
 
+  const canOverridePriceOrDiscount = Boolean(
+    session?.isPlatformAdmin ||
+      session?.role === 'SYSTEM_ADMIN' ||
+      session?.role === 'BUSINESS_OWNER'
+  );
+
+  const openPreviewWithDefaults = useCallback(
+    (docObj: SalesDoc) => {
+      const safeName = (docObj.customer?.name || 'Document').replace(/[^A-Za-z0-9_-]+/g, '_');
+      setOutputPdfName(`${docObj.docNumber}-${safeName}.pdf`);
+      setOutputEmailTo(docObj.customer?.email || '');
+      setOutputPrinter(session?.company.invoiceTemplateJson?.a4PrinterName || 'System Default Printer');
+      setPreviewDoc(docObj);
+    },
+    [session]
+  );
+
+  const handleLinkQuotation = useCallback(
+    (quoteOrNumber: SalesDoc | string) => {
+      const target =
+        typeof quoteOrNumber === 'string'
+          ? openQuotesList.find(
+              (q) =>
+                q.docNumber.toLowerCase() === quoteOrNumber.trim().toLowerCase() ||
+                q.id === quoteOrNumber
+            )
+          : quoteOrNumber;
+      if (!target) {
+        notify(`Quotation "${String(quoteOrNumber)}" not found in open quotations.`, 'error');
+        return;
+      }
+      setDocType('TAX_INVOICE');
+      setSourceDocumentId(target.id);
+      setReference(target.docNumber);
+      setCurrencyCode(target.currencyCode);
+      setPricingMode(target.pricingMode);
+      setOverallDiscountPct(canOverridePriceOrDiscount ? target.overallDiscountPct : 0);
+      setCustomerId(target.customer.id);
+      const cust = customers.find((c) => c.id === target.customer.id);
+      if (cust) applyCustomerFields(cust);
+      setLines(
+        target.lines.map((l) => ({
+          productId: l.productId ?? '',
+          itemCode: l.itemCode,
+          description: l.description,
+          unit: l.unit,
+          qty: l.qty,
+          unitPriceForeign: l.unitPriceForeign,
+          discountPct: canOverridePriceOrDiscount ? l.discountPct : 0,
+          taxRate: l.taxRate,
+        }))
+      );
+      setLinkQuoteInput('');
+      notify(`Linked Quotation ${target.docNumber} into Tax Invoice.`);
+    },
+    [openQuotesList, canOverridePriceOrDiscount, customers, notify]
+  );
+
+  const insertOrJumpNextLine = useCallback(
+    (currentIdx: number) => {
+      const isLast = currentIdx >= lines.length - 1;
+      if (isLast) {
+        const p = products[0];
+        setLines((prev) => [
+          ...prev,
+          {
+            productId: p?.id ?? '',
+            itemCode: p?.code ?? 'ITEM',
+            description: p?.name ?? '',
+            unit: p?.unit ?? 'Each',
+            qty: 1,
+            unitPriceForeign: p?.sellingPrice ?? 0,
+            discountPct: 0,
+            taxRate: p?.taxCode?.rate ?? 15,
+          },
+        ]);
+      }
+      setTimeout(() => {
+        const rows = gridBodyRef.current?.querySelectorAll('tr');
+        const nextRow = rows?.[currentIdx + 1];
+        const nextInput = nextRow?.querySelector<HTMLElement>('input, select');
+        nextInput?.focus();
+      }, 30);
+    },
+    [lines.length, products]
+  );
+
+  const handleBarcodeOrCodeScan = useCallback(
+    (rawCode: string, targetLineIdx?: number) => {
+      const q = rawCode.trim().toLowerCase();
+      if (!q) return false;
+      const found = products.find(
+        (p) => p.barcode?.toLowerCase() === q || p.code.toLowerCase() === q
+      );
+      if (!found) return false;
+      const newLine = {
+        productId: found.id,
+        itemCode: found.code,
+        description: found.name,
+        unit: found.unit,
+        qty: 1,
+        unitPriceForeign: found.sellingPrice,
+        discountPct: 0,
+        taxRate: found.taxCode?.rate ?? 15,
+      };
+      if (typeof targetLineIdx === 'number') {
+        setLines((prev) => prev.map((x, i) => (i === targetLineIdx ? newLine : x)));
+        insertOrJumpNextLine(targetLineIdx);
+      } else {
+        setLines((prev) => [...prev, newLine]);
+        setTimeout(() => insertOrJumpNextLine(lines.length), 30);
+      }
+      setQuickScanCode('');
+      return true;
+    },
+    [products, insertOrJumpNextLine, lines.length]
+  );
+
+  const handleQuickAddStock = async (e: React.FormEvent, addAnother = false) => {
+    e.preventDefault();
+    if (!quickStockForm.code.trim() || !quickStockForm.name.trim()) {
+      notify('Item code and description are required.', 'error');
+      return;
+    }
+    setSavingQuickStock(true);
+    try {
+      const res = await fetch('/api/inventory/products', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: quickStockForm.code.trim().toUpperCase(),
+          barcode: quickStockForm.barcode.trim() || null,
+          name: quickStockForm.name.trim(),
+          buyingPrice: Number(quickStockForm.buyingPrice) || 0,
+          sellingPrice: Number(quickStockForm.sellingPrice) || 0,
+          wholesalePrice: Number(quickStockForm.sellingPrice) || 0,
+          retailPrice: Number(quickStockForm.sellingPrice) || 0,
+          openingQty: Number(quickStockForm.initialQty) || 0,
+          warehouseId: warehouseId || session?.warehouses[0]?.id || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        notify(data.error ?? 'Failed to add stock item', 'error');
+        return;
+      }
+      notify(`Added stock item ${data.product.code} (${data.product.name}).`);
+      await loadLookups();
+      setLines((prev) => [
+        ...prev,
+        {
+          productId: data.product.id,
+          itemCode: data.product.code,
+          description: data.product.name,
+          unit: data.product.unit || 'Each',
+          qty: 1,
+          unitPriceForeign: Number(data.product.sellingPrice) || Number(quickStockForm.sellingPrice) || 0,
+          discountPct: 0,
+          taxRate: data.product.taxCode?.rate ?? 15,
+        },
+      ]);
+      setQuickStockForm({ code: '', barcode: '', name: '', buyingPrice: 0, sellingPrice: 0, initialQty: 0 });
+      if (!addAnother) setShowQuickStockModal(false);
+    } finally {
+      setSavingQuickStock(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customerId || lines.length === 0) {
@@ -464,7 +665,7 @@ export default function SalesPage() {
         notes: notes || null,
         currencyCode,
         pricingMode,
-        overallDiscountPct,
+        overallDiscountPct: canOverridePriceOrDiscount ? overallDiscountPct : 0,
         restockItems,
         terms: terms || null,
         customerSnapshotJson: {
@@ -480,7 +681,11 @@ export default function SalesPage() {
           reason: reason || null,
         },
         postImmediately: !onHold && (docType === 'TAX_INVOICE' || docType === 'CREDIT_NOTE'),
-        lines: lines.map((l) => ({ ...l, productId: l.productId || null })),
+        lines: lines.map((l) => ({
+          ...l,
+          discountPct: canOverridePriceOrDiscount ? l.discountPct : 0,
+          productId: l.productId || null,
+        })),
         immediatePayment:
           docType === 'TAX_INVOICE' && payImmediately && Number(payAmount) > 0
             ? {
@@ -490,6 +695,13 @@ export default function SalesPage() {
               }
             : null,
       };
+      const offlineSeqNum = !navigator.onLine && session?.company.id
+        ? await allocateSharedOfflineDocNumber({
+            companyId: session.company.id,
+            companyName: session.company.name,
+            docType: docType as 'QUOTATION' | 'TAX_INVOICE' | 'CREDIT_NOTE',
+          })
+        : undefined;
       const outcome = await offlineSubmit<{
         document?: SalesDoc;
         pendingApproval?: boolean;
@@ -497,6 +709,7 @@ export default function SalesPage() {
         companyId: session?.company.id ?? '',
         entityType: 'SALES_DOC',
         summary: `${docType} for ${billToName || selectedCustomer?.name || 'Customer'} (${currencyCode} ${totals.total.toFixed(2)})`,
+        provisionalNumber: offlineSeqNum,
         payload,
         onlineEndpoint: '/api/sales/documents',
       });
@@ -514,11 +727,8 @@ export default function SalesPage() {
         return;
       }
       if (d.document) {
-        notify(`${d.document.docNumber} saved.`);
-        setPreviewDoc(d.document);
-        if (session?.company.invoiceTemplateJson?.autoPrintInvoice && d.document.docType === 'TAX_INVOICE') {
-          setTimeout(() => window.print(), 250);
-        }
+        notify(`${d.document.docNumber} saved — select Printer, PDF filename, or Email below.`);
+        openPreviewWithDefaults(d.document);
       }
       void loadLookups();
       if (hasQueried) await runDocumentQuery();
@@ -541,7 +751,7 @@ export default function SalesPage() {
       return;
     }
     notify(`Converted to ${data.document.docNumber}.`);
-    setPreviewDoc(data.document);
+    openPreviewWithDefaults(data.document);
     void loadLookups();
     if (hasQueried) await runDocumentQuery();
   };
@@ -579,13 +789,13 @@ export default function SalesPage() {
           headerBg: 'bg-[#1e293b] text-white',
           surfaceBg: 'bg-[#c5c9ce] dark:bg-slate-800 border-[#9fa4ab] dark:border-slate-700',
           cellHighlight: 'bg-[#d8dce0] dark:bg-slate-700/60',
-          badge: docType === 'PROFORMA' ? 'Proforma Invoice' : 'Quotation',
+          badge: 'Quotation',
         };
 
   return (
     <AppShell
       title="263 Accounts"
-      subtitle="Color-coded customer documents • Shared Pastel sequence (QT / INV / CN) with 263 POS"
+      subtitle="Color-coded customer documents • Shared sequential numbering with 263 POS"
       actions={
         <div className="flex flex-wrap items-center gap-1.5 no-print">
           <button
@@ -594,13 +804,6 @@ export default function SalesPage() {
             className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
           >
             + Quote
-          </button>
-          <button
-            type="button"
-            onClick={() => openNewDoc('PROFORMA')}
-            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
-          >
-            + Proforma
           </button>
           <button
             type="button"
@@ -619,43 +822,239 @@ export default function SalesPage() {
         </div>
       }
     >
-      {/* A4 Printout Modal */}
+      {/* Quick Add Stock Item Modal */}
+      {showQuickStockModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden text-xs">
+            <div className="px-4 py-3 bg-[#0f172a] text-white flex items-center justify-between font-bold text-sm">
+              <span>+ Quick Add Stock Item</span>
+              <button type="button" onClick={() => setShowQuickStockModal(false)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleQuickAddStock(e, false)} className="p-4 space-y-3">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-bold mb-1">Item Code *</label>
+                  <input
+                    required
+                    value={quickStockForm.code}
+                    onChange={(e) => setQuickStockForm((f) => ({ ...f, code: e.target.value }))}
+                    placeholder="e.g. INV-5KW"
+                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Barcode</label>
+                  <input
+                    value={quickStockForm.barcode}
+                    onChange={(e) => setQuickStockForm((f) => ({ ...f, barcode: e.target.value }))}
+                    placeholder="Scan or type barcode"
+                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-bold mb-1">Description *</label>
+                <input
+                  required
+                  value={quickStockForm.name}
+                  onChange={(e) => setQuickStockForm((f) => ({ ...f, name: e.target.value }))}
+                  placeholder="Product / service description"
+                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block font-bold mb-1">Cost Price</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    value={quickStockForm.buyingPrice}
+                    onChange={(e) =>
+                      setQuickStockForm((f) => ({ ...f, buyingPrice: Number(e.target.value) || 0 }))
+                    }
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Selling Price *</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    required
+                    value={quickStockForm.sellingPrice}
+                    onChange={(e) =>
+                      setQuickStockForm((f) => ({ ...f, sellingPrice: Number(e.target.value) || 0 }))
+                    }
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Opening Qty</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    value={quickStockForm.initialQty}
+                    onChange={(e) =>
+                      setQuickStockForm((f) => ({ ...f, initialQty: Number(e.target.value) || 0 }))
+                    }
+                    className="w-full px-2 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={savingQuickStock}
+                  onClick={(e) => void handleQuickAddStock(e, true)}
+                  className="px-3 py-1.5 rounded-lg border border-blue-600 text-blue-700 font-bold"
+                >
+                  Save &amp; Add Another (+)
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingQuickStock}
+                  className="px-4 py-1.5 rounded-lg bg-blue-600 text-white font-bold disabled:opacity-50"
+                >
+                  {savingQuickStock ? 'Saving...' : 'Save & Insert Line'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* A4 Document Output & Preview Modal (Printer picker, Rename PDF, Send Email) */}
       {previewDoc && session && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 overflow-y-auto p-4 sm:p-6">
-          <div className="max-w-[820px] mx-auto mb-3 flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 rounded-xl px-4 py-2.5 border border-slate-200 dark:border-slate-800 no-print">
-            <div>
-              <span className="text-xs font-bold">
-                A4 Print Preview — {previewDoc.docNumber}
+          <div className="max-w-[820px] mx-auto mb-3 bg-white dark:bg-slate-900 rounded-xl p-3.5 border border-slate-200 dark:border-slate-800 space-y-2.5 no-print shadow-xl">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-900 dark:text-white">
+                Document Output — {previewDoc.docNumber}
               </span>
-              {session.company.invoiceTemplateJson?.a4PrinterName && (
-                <div className="text-[10px] text-slate-500 font-mono-num">
-                  Printer: <span className="font-semibold">{session.company.invoiceTemplateJson.a4PrinterName}</span> ({session.company.invoiceTemplateJson.a4PaperSize ?? 'A4'} • {session.company.invoiceTemplateJson.printCopies ?? 1}x • {session.company.invoiceTemplateJson.printMarginMm ?? 8}mm)
-                </div>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void generateSalesDocumentPdf(previewDoc, session.company)}
-                style={{ backgroundColor: accentColor }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white"
-              >
-                <Download className="h-3.5 w-3.5" /> Download PDF
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white"
-              >
-                <Printer className="h-3.5 w-3.5" /> Print A4
-              </button>
               <button
                 type="button"
                 onClick={() => setPreviewDoc(null)}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700"
+                className="p-1 rounded-lg border border-slate-200 dark:border-slate-700"
               >
                 <X className="h-4 w-4" />
               </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-bold text-slate-500 uppercase">Select Printer</label>
+                <div className="flex gap-1.5">
+                  <select
+                    value={outputPrinter}
+                    onChange={(e) => setOutputPrinter(e.target.value)}
+                    className="flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                  >
+                    <option value="System Default Printer">System Default Printer</option>
+                    {session.company.invoiceTemplateJson?.a4PrinterName && (
+                      <option value={session.company.invoiceTemplateJson.a4PrinterName}>
+                        {session.company.invoiceTemplateJson.a4PrinterName} (Saved A4)
+                      </option>
+                    )}
+                    {session.company.invoiceTemplateJson?.posPrinterName && (
+                      <option value={session.company.invoiceTemplateJson.posPrinterName}>
+                        {session.company.invoiceTemplateJson.posPrinterName} (Saved POS)
+                      </option>
+                    )}
+                    {(session.company.invoiceTemplateJson?.printers ?? []).map((pr) => (
+                      <option key={pr.id} value={pr.name}>
+                        {pr.name} ({pr.role})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white shrink-0"
+                  >
+                    <Printer className="h-3.5 w-3.5" /> Print
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-bold text-slate-500 uppercase">PDF File Name</label>
+                <div className="flex gap-1.5">
+                  <input
+                    value={outputPdfName}
+                    onChange={(e) => setOutputPdfName(e.target.value)}
+                    placeholder="Document.pdf"
+                    className="flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono-num"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void generateSalesDocumentPdf(previewDoc, session.company, {
+                        customFilename: outputPdfName,
+                      })
+                    }
+                    style={{ backgroundColor: accentColor }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-white shrink-0"
+                  >
+                    <Download className="h-3.5 w-3.5" /> PDF
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label className="text-[10px] font-bold text-slate-500 uppercase">Send Via Email</label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="email"
+                    value={outputEmailTo}
+                    onChange={(e) => setOutputEmailTo(e.target.value)}
+                    placeholder="customer@email.com"
+                    className="flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={sendingEmail || !outputEmailTo.trim()}
+                    onClick={async () => {
+                      setSendingEmail(true);
+                      try {
+                        const pdfDataUri = await generateSalesDocumentPdf(previewDoc, session.company, {
+                          customFilename: outputPdfName,
+                          returnDataUri: true,
+                        });
+                        const res = await fetch('/api/documents/email', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            toEmail: outputEmailTo.trim(),
+                            docNumber: previewDoc.docNumber,
+                            docType: previewDoc.docType,
+                            totalFormatted: formatMoney(previewDoc.totalForeign, previewDoc.currencyCode),
+                            customerName: previewDoc.customer.name,
+                            pdfBase64: pdfDataUri,
+                          }),
+                        });
+                        const d = await res.json();
+                        if (!res.ok) {
+                          notify(d.error ?? 'Failed to email document', 'error');
+                        } else if (d.delivered) {
+                          notify(`Document ${previewDoc.docNumber} emailed to ${outputEmailTo.trim()}.`);
+                        } else if (d.mailtoFallback) {
+                          window.open(d.mailtoFallback, '_blank');
+                          notify('Opened email client with document summary.', 'info');
+                        }
+                      } finally {
+                        setSendingEmail(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 text-white disabled:opacity-50 shrink-0"
+                  >
+                    <Mail className="h-3.5 w-3.5" /> {sendingEmail ? '...' : 'Send'}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -704,7 +1103,6 @@ export default function SalesPage() {
                     className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold text-xs"
                   >
                     <option value="QUOTATION">Quotation</option>
-                    <option value="PROFORMA">Proforma Invoice</option>
                     <option value="SALES_ORDER">Sales Order</option>
                     <option value="TAX_INVOICE">Tax Invoice</option>
                     <option value="CREDIT_NOTE">Credit Note</option>
@@ -753,15 +1151,18 @@ export default function SalesPage() {
                 </div>
 
                 <div className="flex items-center gap-1">
-                  <label className="font-bold text-black dark:text-slate-200 text-[11px]">Disc%</label>
+                  <label className="font-bold text-black dark:text-slate-200 text-[11px]">
+                    Disc% {!canOverridePriceOrDiscount && <span className="text-[9px] text-amber-600">(Admin)</span>}
+                  </label>
                   <input
                     type="number"
                     min={0}
                     max={100}
                     step="0.1"
+                    disabled={!canOverridePriceOrDiscount}
                     value={overallDiscountPct}
                     onChange={(e) => setOverallDiscountPct(Number(e.target.value))}
-                    className="w-14 px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-right font-mono-num text-xs"
+                    className="w-14 px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-right font-mono-num text-xs disabled:opacity-50"
                   />
                 </div>
               </div>
@@ -858,10 +1259,22 @@ export default function SalesPage() {
 
                 <div className="flex items-center gap-1.5">
                   <label className="w-16 shrink-0 font-bold text-black dark:text-slate-100">Sales Rep.</label>
+                  <select
+                    value={salesRep.startsWith('SALES') ? salesRep.split(' ')[0] : ''}
+                    onChange={(e) => setSalesRep(e.target.value)}
+                    className="w-24 px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-blue-700 dark:text-blue-300 focus:outline-none"
+                  >
+                    <option value="">Custom</option>
+                    {SALES_REP_SLOTS.map((s) => (
+                      <option key={s.code} value={s.code}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
                   <input
                     value={salesRep}
                     onChange={(e) => setSalesRep(e.target.value)}
-                    placeholder="PS005"
+                    placeholder="Rep Name"
                     className="flex-1 min-w-0 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num text-blue-700 dark:text-blue-300 focus:outline-none"
                   />
                 </div>
@@ -964,6 +1377,73 @@ export default function SalesPage() {
               </div>
             )}
 
+            {/* Quick Barcode Scan Bar + Link Quotation (Tax Invoice) + Quick Add Stock */}
+            <div className="flex flex-wrap items-center gap-2 bg-white/95 dark:bg-slate-900 px-2.5 py-2 rounded border border-blue-400/70">
+              <div className="flex items-center gap-1.5 flex-1 min-w-[210px]">
+                <span className="px-2 py-0.5 rounded bg-blue-700 text-white text-[10px] font-bold uppercase shrink-0">
+                  Scan / Code
+                </span>
+                <input
+                  value={quickScanCode}
+                  onChange={(e) => setQuickScanCode(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const ok = handleBarcodeOrCodeScan(quickScanCode);
+                      if (!ok && quickScanCode.trim()) {
+                        notify(`No product matches "${quickScanCode}".`, 'error');
+                      }
+                    }
+                  }}
+                  placeholder="Scan barcode or type item code + Enter (auto-adds next line)..."
+                  className="flex-1 min-w-0 px-2.5 py-1 rounded border border-blue-300 dark:border-blue-700 bg-blue-50/40 dark:bg-slate-800 font-mono-num text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              {docType === 'TAX_INVOICE' && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300">
+                    <Link2 className="h-3.5 w-3.5 text-teal-600" /> Link Quote:
+                  </span>
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value) handleLinkQuotation(e.target.value);
+                    }}
+                    className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold"
+                  >
+                    <option value="">Recent Quotations ({openQuotesList.length})</option>
+                    {openQuotesList.slice(0, 15).map((q) => (
+                      <option key={q.id} value={q.id}>
+                        {q.docNumber} — {q.customer.name} ({formatMoney(q.totalForeign, q.currencyCode)})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    value={linkQuoteInput}
+                    onChange={(e) => setLinkQuoteInput(e.target.value)}
+                    placeholder="Quote #..."
+                    className="w-28 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleLinkQuotation(linkQuoteInput)}
+                    className="px-2.5 py-1 rounded bg-teal-600 text-white text-[11px] font-bold hover:bg-teal-700"
+                  >
+                    Pick
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowQuickStockModal(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold shrink-0"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add Stock
+              </button>
+            </div>
+
             {/* Pastel Partner Spreadsheet Grid */}
             <div className="overflow-x-auto border border-slate-500 dark:border-slate-700 bg-white dark:bg-slate-900 min-h-[140px]">
               <table className="w-full text-[11px] border-collapse">
@@ -984,7 +1464,7 @@ export default function SalesPage() {
                     <th className="p-1.5 w-8"></th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                <tbody ref={gridBodyRef} className="divide-y divide-slate-200 dark:divide-slate-800">
                   {lines.map((l, idx) => {
                     const calc = calculateDocumentLine({
                       qty: l.qty,
@@ -997,11 +1477,17 @@ export default function SalesPage() {
                     return (
                       <tr key={idx} className="divide-x divide-slate-200 dark:divide-slate-800">
                         <td className="p-1 text-slate-600 dark:text-slate-400">4 Item Code</td>
-                        <td className="p-1">
+                        <td className="p-1 bg-blue-50/40 dark:bg-blue-950/20">
                           <select
                             value={l.productId}
                             onChange={(e) => handleProductPick(idx, e.target.value)}
-                            className="w-full px-1 py-1 bg-transparent font-mono-num font-bold focus:outline-none"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                insertOrJumpNextLine(idx);
+                              }
+                            }}
+                            className="w-full px-1 py-1 bg-transparent font-mono-num font-bold text-blue-700 dark:text-blue-300 focus:outline-none"
                           >
                             {products.map((p) => (
                               <option key={p.id} value={p.id}>
@@ -1018,6 +1504,12 @@ export default function SalesPage() {
                                 prev.map((x, i) => (i === idx ? { ...x, description: e.target.value } : x))
                               )
                             }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                insertOrJumpNextLine(idx);
+                              }
+                            }}
                             className="w-full px-1.5 py-1 bg-transparent focus:outline-none"
                           />
                         </td>
@@ -1033,6 +1525,12 @@ export default function SalesPage() {
                                 prev.map((x, i) => (i === idx ? { ...x, qty: Number(e.target.value) } : x))
                               )
                             }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                insertOrJumpNextLine(idx);
+                              }
+                            }}
                             className="w-full text-right px-1.5 py-1 bg-transparent font-mono-num focus:outline-none"
                           />
                         </td>
@@ -1057,6 +1555,8 @@ export default function SalesPage() {
                             type="number"
                             min={0}
                             step="0.01"
+                            disabled={!canOverridePriceOrDiscount}
+                            title={canOverridePriceOrDiscount ? 'Admin price edit' : 'Admin account only'}
                             value={l.unitPriceForeign}
                             onChange={(e) =>
                               setLines((prev) =>
@@ -1065,7 +1565,7 @@ export default function SalesPage() {
                                 )
                               )
                             }
-                            className="w-full text-right px-1.5 py-1 bg-transparent font-mono-num focus:outline-none"
+                            className="w-full text-right px-1.5 py-1 bg-transparent font-mono-num focus:outline-none disabled:opacity-60"
                           />
                         </td>
                         <td className="p-1">
@@ -1074,6 +1574,8 @@ export default function SalesPage() {
                             min={0}
                             max={100}
                             step="0.1"
+                            disabled={!canOverridePriceOrDiscount}
+                            title={canOverridePriceOrDiscount ? 'Admin discount %' : 'Admin account only'}
                             value={l.discountPct}
                             onChange={(e) =>
                               setLines((prev) =>
@@ -1082,7 +1584,7 @@ export default function SalesPage() {
                                 )
                               )
                             }
-                            className="w-full text-right px-1 py-1 bg-transparent font-mono-num focus:outline-none"
+                            className="w-full text-right px-1 py-1 bg-transparent font-mono-num focus:outline-none disabled:opacity-50"
                           />
                         </td>
                         <td className={`p-1.5 text-right font-mono-num ${docTheme.cellHighlight}`}>
@@ -1405,14 +1907,13 @@ export default function SalesPage() {
                       <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setPreviewDoc(doc)}
+                          onClick={() => openPreviewWithDefaults(doc)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
                         >
                           <Eye className="h-3 w-3 text-blue-600" /> A4 View
                         </button>
                         {!doc.id.startsWith('pos-') &&
                           (doc.docType === 'QUOTATION' ||
-                            doc.docType === 'PROFORMA' ||
                             doc.docType === 'SALES_ORDER') &&
                           doc.status !== 'CONVERTED' && (
                             <button

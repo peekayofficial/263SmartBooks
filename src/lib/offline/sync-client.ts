@@ -244,6 +244,81 @@ export async function pullOfflineSnapshot(companyId?: string): Promise<Record<st
   return null;
 }
 
+export function deriveOfflineCompanyPrefix(companyName?: string | null): string {
+  const words = (companyName || '')
+    .trim()
+    .split(/[^A-Za-z0-9]+/)
+    .filter((w) => w.length > 0 && /[A-Za-z]/.test(w));
+  if (words.length >= 2) {
+    return `${words[0].replace(/[^A-Za-z]/g, '')[0] || 'S'}${words[1].replace(/[^A-Za-z]/g, '')[0] || 'B'}`.toUpperCase();
+  }
+  const letters = (companyName || '').replace(/[^A-Za-z]/g, '').toUpperCase();
+  if (letters.length >= 2) return letters.slice(0, 2);
+  if (letters.length === 1) return `${letters}B`;
+  return 'SB';
+}
+
+/**
+ * Shared sequential offline allocator across BOTH 263 POS and 263 Accounts.
+ * Ensures e.g. POS creating PCQ00002 causes 263 Accounts next to allocate PCQ00003 even offline.
+ */
+export async function allocateSharedOfflineDocNumber(params: {
+  companyId: string;
+  companyName?: string | null;
+  docType: 'QUOTATION' | 'TAX_INVOICE' | 'CREDIT_NOTE' | 'SALES_ORDER' | 'DELIVERY_NOTE';
+  peekServerNumber?: string | null;
+}): Promise<string> {
+  const two = deriveOfflineCompanyPrefix(params.companyName);
+  const letter =
+    params.docType === 'QUOTATION'
+      ? 'Q'
+      : params.docType === 'CREDIT_NOTE'
+        ? 'C'
+        : params.docType === 'SALES_ORDER'
+          ? 'S'
+          : params.docType === 'DELIVERY_NOTE'
+            ? 'D'
+            : 'I';
+  const defaultPrefix =
+    params.docType === 'SALES_ORDER'
+      ? 'SO'
+      : params.docType === 'DELIVERY_NOTE'
+        ? 'DN'
+        : `${two}${letter}`;
+
+  let prefix = defaultPrefix;
+  let serverNextNum = 1;
+
+  if (params.peekServerNumber) {
+    const m = /^([A-Za-z-]+?)(\d+)$/.exec(params.peekServerNumber.trim());
+    if (m) {
+      prefix = m[1];
+      serverNextNum = Math.max(1, Number(m[2]) || 1);
+    }
+  } else {
+    const snap = await getOfflineSnapshotData(params.companyId).catch(() => null);
+    const snapMap = snap?.nextDocumentNumbers as Record<string, string> | undefined;
+    const snapVal = snapMap?.[params.docType];
+    if (snapVal) {
+      const m = /^([A-Za-z-]+?)(\d+)$/.exec(snapVal.trim());
+      if (m) {
+        prefix = m[1];
+        serverNextNum = Math.max(1, Number(m[2]) || 1);
+      }
+    }
+  }
+
+  const storageKey = `sb263_seq_${params.companyId}_${params.docType}`;
+  let localCounter = serverNextNum;
+  if (typeof window !== 'undefined') {
+    const stored = Number(localStorage.getItem(storageKey) || '0');
+    const chosen = Math.max(stored, serverNextNum);
+    localCounter = chosen;
+    localStorage.setItem(storageKey, String(chosen + 1));
+  }
+  return `${prefix}${String(localCounter).padStart(5, '0')}`;
+}
+
 export async function getOfflineSnapshotData(companyId: string): Promise<Record<string, unknown> | null> {
   const snap = await idbGetSnapshot(companyId);
   return snap?.data ?? null;

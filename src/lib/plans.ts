@@ -49,7 +49,7 @@ export const SUPPORT_CONTACT = {
   whatsappUrl:
     'https://wa.me/263717761048?text=Hello%20263%20Smart%20Books%20Support%2C%20I%20would%20like%20assistance.',
   whatsappGroupUrl:
-    'https://wa.me/263717761048?text=Hello%2C%20please%20add%20me%20to%20the%20263%20Smart%20Books%20WhatsApp%20community%20group.',
+    'https://chat.whatsapp.com/IvdFi3ioiNpKbwvyDDeEck?s=cl&p=a&iam=2',
   email: 'percivalkufamusarira1@gmail.com',
 };
 
@@ -289,6 +289,9 @@ export interface EffectivePlanState {
   trialEndsAt: string | null;
   activatedByLicense: boolean;
   licenseExpiresAt: string | null;
+  licenseDaysLeft: number;
+  expiringWithinFiveDays: boolean;
+  stackedPaidAfterTrial: boolean;
   trialOrLicenseExpired: boolean;
 }
 
@@ -306,6 +309,7 @@ export function resolveEffectivePlanState(company: {
     ? new Date(company.planLicenseExpiresAt)
     : null;
   const activatedByLicense = Boolean(company.planActivatedByLicense);
+  const trialStillActive = Boolean(trialDate && trialDate > now);
 
   let effectiveCode = (company.planCode || 'PREMIUM').toUpperCase() as PlanCode;
   if (!PLAN_CATALOG[effectiveCode]) effectiveCode = 'PREMIUM';
@@ -313,7 +317,7 @@ export function resolveEffectivePlanState(company: {
   let trialOrLicenseExpired = false;
   if (effectiveCode !== 'FREE') {
     if (activatedByLicense) {
-      if (licenseExpDate && licenseExpDate <= now) {
+      if (licenseExpDate && licenseExpDate <= now && !trialStillActive) {
         effectiveCode = 'FREE';
         trialOrLicenseExpired = true;
       }
@@ -323,21 +327,32 @@ export function resolveEffectivePlanState(company: {
     }
   }
 
-  const isOnTrial = Boolean(
-    effectiveCode === 'PREMIUM' && !activatedByLicense && trialDate && trialDate > now
-  );
+  // If user subscribed during active 30-day free trial, they complete the remaining Premium trial first
+  // and their paid plan sits ready after trialEndsAt.
+  const isOnTrial = Boolean(trialStillActive && (effectiveCode === 'PREMIUM' || activatedByLicense));
   const trialDaysLeft = isOnTrial && trialDate
     ? Math.max(0, Math.ceil((trialDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)))
     : 0;
+  const licenseDaysLeft =
+    activatedByLicense && licenseExpDate && licenseExpDate > now
+      ? Math.max(0, Math.ceil((licenseExpDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)))
+      : 0;
+  const expiringWithinFiveDays = Boolean(
+    (activatedByLicense && licenseDaysLeft > 0 && licenseDaysLeft <= 5) ||
+      (isOnTrial && !activatedByLicense && trialDaysLeft > 0 && trialDaysLeft <= 5)
+  );
 
   return {
-    plan: getPlanDefinition(effectiveCode),
+    plan: isOnTrial ? getPlanDefinition('PREMIUM') : getPlanDefinition(effectiveCode),
     billingCycle,
     isOnTrial,
     trialDaysLeft,
     trialEndsAt: trialDate ? trialDate.toISOString() : null,
     activatedByLicense,
     licenseExpiresAt: licenseExpDate ? licenseExpDate.toISOString() : null,
+    licenseDaysLeft,
+    expiringWithinFiveDays,
+    stackedPaidAfterTrial: Boolean(isOnTrial && activatedByLicense && licenseDaysLeft > trialDaysLeft),
     trialOrLicenseExpired,
   };
 }

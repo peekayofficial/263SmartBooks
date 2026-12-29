@@ -4,7 +4,9 @@ import { DevicePlatform } from '@prisma/client';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import { getRequestMetadata, setSessionCookie, verifyPassword, checkIsPlatformAdmin } from '@/lib/auth';
-import { normalizeSecuritySettings, logSecurityEvent } from '@/lib/security';
+import { normalizeSecuritySettings, logSecurityEvent, createNotification, evaluateOperationalAlerts } from '@/lib/security';
+import { sendAppEmail } from '@/lib/mailer';
+import { SUPPORT_CONTACT } from '@/lib/plans';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
 
@@ -344,6 +346,50 @@ export async function POST(req: NextRequest) {
       reference: user.username ?? user.email,
       details: { role: membership.role },
     });
+
+    // Notify Admin when a company logs in (skip triggering self-alerts for platform admin switching)
+    if (!isPlatAdmin) {
+      const compLabel = membership.company.tradingName || membership.company.name;
+      const loginAlertMsg = `${compLabel} logged in (${user.name} · ${user.email}, role: ${membership.role}) at ${now.toLocaleString()}.`;
+      // Record alert in platform admin companies & active company
+      const adminUsers = await prisma.user.findMany({
+        where: {
+          OR: [
+            { username: { equals: 'admin', mode: 'insensitive' } },
+            { email: { equals: SUPPORT_CONTACT.email, mode: 'insensitive' } },
+          ],
+        },
+        select: { companyUsers: { select: { companyId: true } } },
+      });
+      const adminCompanyIds = Array.from(
+        new Set(adminUsers.flatMap((au) => au.companyUsers.map((cu) => cu.companyId)))
+      );
+      await Promise.all([
+        ...adminCompanyIds.map((cid) =>
+          createNotification({
+            companyId: cid,
+            category: 'SYSTEM_ERROR',
+            severity: 'INFO',
+            title: `Company Login: ${compLabel}`,
+            message: loginAlertMsg,
+            entityType: 'CompanyLogin',
+            entityId: membership.companyId,
+          })
+        ),
+        sendAppEmail({
+          to: SUPPORT_CONTACT.email,
+          subject: `263 Smart Books Login Alert: ${compLabel}`,
+          text: loginAlertMsg,
+          companyId: membership.companyId,
+          userId: user.id,
+          userName: user.name,
+          action: 'ADMIN_COMPANY_LOGIN_ALERT',
+        }),
+      ]);
+    }
+
+    // Evaluate day-end & 5-day expiry alerts asynchronously on login
+    void evaluateOperationalAlerts(membership.companyId);
 
     return NextResponse.json({
       user: {

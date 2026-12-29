@@ -187,19 +187,25 @@ export async function executePosSaleWithIntegration(params: {
       }
     }
 
-    // 2. Discount authorization check
+    const isAdminOrOwner =
+      ctx.role === 'SYSTEM_ADMIN' || ctx.role === 'BUSINESS_OWNER' || ctx.isPlatformAdmin;
+
+    // Require EcoCash / swipe receipt number when Card/Swipe is selected
+    for (const p of saleReq.payments) {
+      if (p.paymentMethod === 'CARD' && (!p.reference || p.reference.trim().length < 2)) {
+        throw new Error(
+          'Card / Swipe payment requires an EcoCash or Swipe receipt reference number.'
+        );
+      }
+    }
+
+    // Admin-only discount & price control
     const maxDiscLine = Math.max(
       saleReq.overallDiscountPct,
       ...saleReq.lines.map((l) => l.discountPct)
     );
-    if (
-      maxDiscLine > ctx.maxDiscountPct &&
-      ctx.role !== 'SYSTEM_ADMIN' &&
-      ctx.role !== 'BUSINESS_OWNER'
-    ) {
-      throw new Error(
-        `Discount ${maxDiscLine}% exceeds your permitted maximum of ${ctx.maxDiscountPct}%.`
-      );
+    if (maxDiscLine > 0 && !isAdminOrOwner) {
+      throw new Error('Only Admin accounts can apply discounts.');
     }
 
     // 3. Atomic POS + Inventory + Sub-Ledger + GL + Integration Event transaction
@@ -248,6 +254,19 @@ export async function executePosSaleWithIntegration(params: {
           where: { id: item.productId, companyId: ctx.company.id },
         });
         if (!prod) throw new Error('Product not found.');
+        if (!isAdminOrOwner) {
+          const allowedPrices = [
+            round2(toNum(prod.sellingPrice) * rateInfo.unitsPerBase),
+            round2(toNum(prod.retailPrice) * rateInfo.unitsPerBase),
+            round2(toNum(prod.wholesalePrice) * rateInfo.unitsPerBase),
+          ];
+          const matchesCatalog = allowedPrices.some((p) => Math.abs(p - item.unitPriceForeign) <= 0.05);
+          if (!matchesCatalog) {
+            throw new Error(
+              `Only Admin accounts can change the price of ${prod.code} (${prod.name}).`
+            );
+          }
+        }
         if (restrictedSet.has(prod.id)) {
           throw new Error(
             `Item ${prod.code} (${prod.name}) is restricted for ${effectiveSalesmanCode}.`

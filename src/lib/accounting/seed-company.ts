@@ -1,4 +1,5 @@
 import { AccountType, Prisma, SystemAccountRole } from '@prisma/client';
+import { defaultPrefixForCompanyDoc } from '@/lib/sequence';
 
 export interface ProvisionCompanyOptions {
   companyName?: string;
@@ -164,12 +165,12 @@ export async function provisionCompanyDefaults(
     },
   });
 
+  const compTitle = options.companyName || 'Smart Books';
   const docSeqs = [
-    ['QUOTATION', 'QTN'],
-    ['PROFORMA', 'PRO'],
+    ['QUOTATION', defaultPrefixForCompanyDoc(compTitle, 'QUOTATION')],
     ['SALES_ORDER', 'SO'],
-    ['TAX_INVOICE', 'INV'],
-    ['CREDIT_NOTE', 'CN'],
+    ['TAX_INVOICE', defaultPrefixForCompanyDoc(compTitle, 'TAX_INVOICE')],
+    ['CREDIT_NOTE', defaultPrefixForCompanyDoc(compTitle, 'CREDIT_NOTE')],
     ['DELIVERY_NOTE', 'DN'],
     ['CUSTOMER_RECEIPT', 'REC'],
     ['PURCHASE_ORDER', 'PO'],

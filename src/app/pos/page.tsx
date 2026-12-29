@@ -26,12 +26,14 @@ import {
   Pencil,
   SlidersHorizontal,
   MoreHorizontal,
+  Mail,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { A4DocumentPrintout } from '@/components/A4DocumentPrintout';
 import { useApp } from '@/components/AppContext';
 import { calculateDocumentLine, formatMoney } from '@/lib/money';
 import {
+  allocateSharedOfflineDocNumber,
   getOfflineSnapshotData,
   offlineSubmit,
   queueOfflineTransaction,
@@ -270,6 +272,9 @@ export default function PosPage() {
 
   const [query, setQuery] = useState('');
   const [orderNumber, setOrderNumber] = useState('');
+  const [cardSwipeRef, setCardSwipeRef] = useState('');
+  const [posEmailTo, setPosEmailTo] = useState('');
+  const [sendingDocEmail, setSendingDocEmail] = useState(false);
   const [overallDiscountPct, setOverallDiscountPct] = useState(0);
   const [revealHistory, setRevealHistory] = useState(false);
   const [showRecallReceipts, setShowRecallReceipts] = useState(false);
@@ -446,6 +451,12 @@ export default function PosPage() {
       session?.role === 'SALES_MANAGER' ||
       session?.role === 'BUSINESS_OWNER' ||
       session?.role === 'SYSTEM_ADMIN'
+  );
+
+  const canOverridePriceOrDiscount = Boolean(
+    session?.isPlatformAdmin ||
+      session?.role === 'SYSTEM_ADMIN' ||
+      session?.role === 'BUSINESS_OWNER'
   );
 
   useEffect(() => {
@@ -694,6 +705,7 @@ export default function PosPage() {
   const changeDue = Math.max(0, totalTenderedEntered - cartTotals.total);
 
   const clearTenders = () => {
+    setCardSwipeRef('');
     setTenderAmounts({
       CASH: '',
       ECOCASH: '',
@@ -815,11 +827,20 @@ export default function PosPage() {
       })),
     };
 
+    const sharedQuoteNum = !navigator.onLine && session?.company.id
+      ? await allocateSharedOfflineDocNumber({
+          companyId: session.company.id,
+          companyName: session.company.name,
+          docType: 'QUOTATION',
+        })
+      : undefined;
+
     const outcome = await offlineSubmit<{ document: Parameters<typeof A4DocumentPrintout>[0]['doc'] }>({
       companyId: session?.company.id ?? '',
       entityType: 'SALES_DOC',
       action: editingDocId ? 'UPDATE_DRAFT' : 'CREATE',
       summary: `${editingDocId ? 'Updated' : 'POS'} Quotation by ${repLabel} (${quotePayload.currencyCode})`,
+      provisionalNumber: sharedQuoteNum,
       payload: editingDocId ? { ...quotePayload, id: editingDocId, action: 'UPDATE_DRAFT' } : quotePayload,
       onlineEndpoint: '/api/sales/documents',
       onlineMethod: editingDocId ? 'PATCH' : 'POST',
@@ -873,6 +894,11 @@ export default function PosPage() {
       setShowCustomerDropdown(true);
       return;
     }
+    const usesCard = enteredPayments.some((p) => p.method === 'CARD');
+    if (usesCard && !cardSwipeRef.trim()) {
+      notify('Card / Swipe requires an EcoCash or Swipe receipt number before completing Tax Invoice.', 'error');
+      return;
+    }
     const clientTxId = `pos_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const salePayload = {
       action: 'SALE',
@@ -884,7 +910,7 @@ export default function PosPage() {
       salesmanName: salesmanName.trim() || null,
       currencyCode: posCurrency || session?.company.baseCurrencyCode || 'USD',
       pricingMode: 'INCLUSIVE' as const,
-      overallDiscountPct,
+      overallDiscountPct: canOverridePriceOrDiscount ? overallDiscountPct : 0,
       tenderedForeign: Number(totalTenderedEntered.toFixed(2)),
       notes: custDetails.name
         ? `${custDetails.name}${orderNumber ? ` • Ref: ${orderNumber}` : ''}`
@@ -893,21 +919,28 @@ export default function PosPage() {
         productId: c.productId,
         qty: c.qty,
         unitPriceForeign: c.price,
-        discountPct: c.discountPct,
+        discountPct: canOverridePriceOrDiscount ? c.discountPct : 0,
         taxRate: c.taxRate,
       })),
       payments: enteredPayments.map((p) => ({
         paymentMethod: p.method,
         amountForeign: Number(p.amount.toFixed(2)),
-        reference: orderNumber || undefined,
+        reference: p.method === 'CARD' ? cardSwipeRef.trim() : orderNumber || undefined,
       })),
     };
 
-    const queueOfflineSale = () => {
+    const queueOfflineSale = async () => {
+      const seqNum = session?.company.id
+        ? await allocateSharedOfflineDocNumber({
+            companyId: session.company.id,
+            companyName: session.company.name,
+            docType: 'TAX_INVOICE',
+          })
+        : `OFFLINE-${clientTxId.slice(-6).toUpperCase()}`;
       const queuedTx: OfflinePosQueuedTx = {
         clientTxId,
         queuedAt: new Date().toISOString(),
-        receiptLabel: `OFFLINE-${clientTxId.slice(-6).toUpperCase()}`,
+        receiptLabel: seqNum,
         totalForeign: total,
         currencyCode: salePayload.currencyCode,
         payload: salePayload,
@@ -934,7 +967,7 @@ export default function PosPage() {
     };
 
     if (!navigator.onLine) {
-      queueOfflineSale();
+      await queueOfflineSale();
       return;
     }
 
@@ -951,17 +984,15 @@ export default function PosPage() {
       }
       notify(`Tax Invoice ${data.sale.receiptNumber} completed.`);
       setLastReceipt(data.sale);
-      if (session?.company.invoiceTemplateJson?.autoPrintPosReceipt) {
-        printThermalReceipt(data.sale);
-      }
+      printThermalReceipt(data.sale);
       setCart([]);
       setRecalledQuoteId(null);
       clearTenders();
       await loadPos();
     } catch {
-      queueOfflineSale();
+      await queueOfflineSale();
     }
-  }, [openShift, cart, enteredPayments, totalTenderedEntered, cartTotals.total, customerId, recalledQuoteId, salesmanCode, salesmanName, posCurrency, session, overallDiscountPct, custDetails.name, orderNumber, offlineQueue, notify, loadPos, printThermalReceipt]);
+  }, [openShift, cart, enteredPayments, totalTenderedEntered, cartTotals.total, customerId, recalledQuoteId, salesmanCode, salesmanName, posCurrency, session, overallDiscountPct, canOverridePriceOrDiscount, cardSwipeRef, custDetails.name, orderNumber, offlineQueue, notify, loadPos, printThermalReceipt]);
 
   const processTender = useCallback(
     async (method: TenderMethod) => {
@@ -1040,6 +1071,62 @@ export default function PosPage() {
         return;
       }
 
+      if (method === 'CARD' && !cardSwipeRef.trim()) {
+        const enteredRef = window.prompt('Enter EcoCash / Swipe receipt number for this Card payment:');
+        if (!enteredRef || !enteredRef.trim()) {
+          notify('Card / Swipe requires an EcoCash or Swipe receipt reference.', 'error');
+          return;
+        }
+        setCardSwipeRef(enteredRef.trim());
+        const clientTxId = `pos_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const cardPayload = {
+          action: 'SALE',
+          clientTxId,
+          shiftId: openShift.id,
+          customerId: customerId || null,
+          sourceDocumentId: recalledQuoteId || null,
+          salesmanCode,
+          salesmanName: salesmanName.trim() || null,
+          currencyCode: posCurrency || session?.company.baseCurrencyCode || 'USD',
+          pricingMode: 'INCLUSIVE' as const,
+          overallDiscountPct: canOverridePriceOrDiscount ? overallDiscountPct : 0,
+          tenderedForeign: Number(amountGiven.toFixed(2)),
+          notes: custDetails.name
+            ? `${custDetails.name}${orderNumber ? ` • Ref: ${orderNumber}` : ''}`
+            : orderNumber || null,
+          lines: cart.map((c) => ({
+            productId: c.productId,
+            qty: c.qty,
+            unitPriceForeign: c.price,
+            discountPct: canOverridePriceOrDiscount ? c.discountPct : 0,
+            taxRate: c.taxRate,
+          })),
+          payments: [{ paymentMethod: 'CARD', amountForeign: total, reference: enteredRef.trim() }],
+        };
+        try {
+          const res = await fetch('/api/pos', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cardPayload),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            notify(data.error ?? 'Card checkout failed', 'error');
+            return;
+          }
+          notify(`Tax Invoice ${data.sale.receiptNumber} completed (Card • Ref ${enteredRef.trim()}).`);
+          setLastReceipt(data.sale);
+          printThermalReceipt(data.sale);
+          setCart([]);
+          setRecalledQuoteId(null);
+          clearTenders();
+          await loadPos();
+        } catch {
+          notify('Card checkout queued — verify internet connection.', 'error');
+        }
+        return;
+      }
+
       const clientTxId = `pos_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const salePayload = {
         action: 'SALE',
@@ -1051,7 +1138,7 @@ export default function PosPage() {
         salesmanName: salesmanName.trim() || null,
         currencyCode: posCurrency || session?.company.baseCurrencyCode || 'USD',
         pricingMode: 'INCLUSIVE' as const,
-        overallDiscountPct,
+        overallDiscountPct: canOverridePriceOrDiscount ? overallDiscountPct : 0,
         tenderedForeign: Number(amountGiven.toFixed(2)),
         notes: custDetails.name
           ? `${custDetails.name}${orderNumber ? ` • Ref: ${orderNumber}` : ''}`
@@ -1060,17 +1147,30 @@ export default function PosPage() {
           productId: c.productId,
           qty: c.qty,
           unitPriceForeign: c.price,
-          discountPct: c.discountPct,
+          discountPct: canOverridePriceOrDiscount ? c.discountPct : 0,
           taxRate: c.taxRate,
         })),
-        payments: [{ paymentMethod: method, amountForeign: total, reference: orderNumber || undefined }],
+        payments: [
+          {
+            paymentMethod: method,
+            amountForeign: total,
+            reference: method === 'CARD' ? cardSwipeRef.trim() : orderNumber || undefined,
+          },
+        ],
       };
 
-      const queueSingleOffline = () => {
+      const queueSingleOffline = async () => {
+        const seqNum = session?.company.id
+          ? await allocateSharedOfflineDocNumber({
+              companyId: session.company.id,
+              companyName: session.company.name,
+              docType: 'TAX_INVOICE',
+            })
+          : `OFFLINE-${clientTxId.slice(-6).toUpperCase()}`;
         const queuedTx: OfflinePosQueuedTx = {
           clientTxId,
           queuedAt: new Date().toISOString(),
-          receiptLabel: `OFFLINE-${clientTxId.slice(-6).toUpperCase()}`,
+          receiptLabel: seqNum,
           totalForeign: total,
           currencyCode: salePayload.currencyCode,
           payload: salePayload,
@@ -1097,7 +1197,7 @@ export default function PosPage() {
       };
 
       if (!navigator.onLine) {
-        queueSingleOffline();
+        await queueSingleOffline();
         return;
       }
 
@@ -1114,18 +1214,16 @@ export default function PosPage() {
         }
         notify(`Tax Invoice ${data.sale.receiptNumber} completed (${method}).`);
         setLastReceipt(data.sale);
-        if (session?.company.invoiceTemplateJson?.autoPrintPosReceipt) {
-          printThermalReceipt(data.sale);
-        }
+        printThermalReceipt(data.sale);
         setCart([]);
         setRecalledQuoteId(null);
         clearTenders();
         await loadPos();
       } catch {
-        queueSingleOffline();
+        await queueSingleOffline();
       }
     },
-    [openShift, cart, mode, customerId, recalledQuoteId, cartTotals.total, enteredPayments.length, tenderAmounts, submitSplitSale, salesmanCode, salesmanName, posCurrency, session, overallDiscountPct, custDetails, orderNumber, offlineQueue, notify, loadPos, printThermalReceipt]
+    [openShift, cart, mode, customerId, recalledQuoteId, cartTotals.total, enteredPayments.length, tenderAmounts, submitSplitSale, salesmanCode, salesmanName, posCurrency, session, overallDiscountPct, canOverridePriceOrDiscount, cardSwipeRef, custDetails, orderNumber, offlineQueue, notify, loadPos, printThermalReceipt]
   );
 
   const unifiedPosDocuments = useMemo<UnifiedPosDocItem[]>(() => {
@@ -2435,11 +2533,56 @@ export default function PosPage() {
       {/* Quotation / Tax Invoice / Credit Note A4 Print Preview Modal */}
       {quotePreview && session && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 overflow-y-auto p-4 sm:p-6">
-          <div className="max-w-[820px] mx-auto mb-3 flex items-center justify-between bg-white dark:bg-slate-900 rounded-xl px-4 py-2.5 border border-slate-200 dark:border-slate-800 no-print">
+          <div className="max-w-[820px] mx-auto mb-3 flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 rounded-xl px-4 py-2.5 border border-slate-200 dark:border-slate-800 no-print">
             <span className="text-xs font-bold">
               263 POS A4 Preview — {quotePreview.docNumber}
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="email"
+                value={posEmailTo}
+                onChange={(e) => setPosEmailTo(e.target.value)}
+                placeholder="Customer email..."
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs w-44"
+              />
+              <button
+                type="button"
+                disabled={sendingDocEmail || !posEmailTo.trim()}
+                onClick={async () => {
+                  setSendingDocEmail(true);
+                  try {
+                    const pdfDataUri = await generateSalesDocumentPdf(quotePreview, session.company, {
+                      returnDataUri: true,
+                    });
+                    const res = await fetch('/api/documents/email', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        toEmail: posEmailTo.trim(),
+                        docNumber: quotePreview.docNumber,
+                        docType: quotePreview.docType,
+                        totalFormatted: formatMoney(quotePreview.totalForeign, quotePreview.currencyCode),
+                        customerName: quotePreview.customer?.name || 'Customer',
+                        pdfBase64: pdfDataUri,
+                      }),
+                    });
+                    const d = await res.json();
+                    if (!res.ok) {
+                      notify(d.error ?? 'Failed to email document', 'error');
+                    } else if (d.delivered) {
+                      notify(`Document ${quotePreview.docNumber} emailed to ${posEmailTo.trim()}.`);
+                    } else if (d.mailtoFallback) {
+                      window.open(d.mailtoFallback, '_blank');
+                      notify('Opened your mail client to finish sending this document.', 'info');
+                    }
+                  } finally {
+                    setSendingDocEmail(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 text-white disabled:opacity-50"
+              >
+                <Mail className="h-3.5 w-3.5" /> {sendingDocEmail ? 'Sending...' : 'Send Email'}
+              </button>
               <button
                 type="button"
                 onClick={() => void generateSalesDocumentPdf(quotePreview, session.company)}
@@ -2667,15 +2810,18 @@ export default function PosPage() {
                     />
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">Overall Discount %</label>
+                    <label className="block font-bold mb-1">
+                      Overall Discount % {!canOverridePriceOrDiscount && <span className="text-[10px] text-amber-600">(Admin Only)</span>}
+                    </label>
                     <input
                       type="number"
                       min={0}
                       max={100}
                       step="0.5"
+                      disabled={!canOverridePriceOrDiscount}
                       value={overallDiscountPct}
                       onChange={(e) => setOverallDiscountPct(Number(e.target.value))}
-                      className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num font-bold"
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num font-bold disabled:opacity-50"
                     />
                   </div>
                 </div>
@@ -2994,7 +3140,6 @@ export default function PosPage() {
                   <span className="font-semibold text-black dark:text-slate-300 shrink-0">Salesman</span>
                   <select
                     value={salesmanCode}
-                    disabled={!canConfigureRestrictions}
                     onChange={(e) => handleSalesmanChange(e.target.value)}
                     className="px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-[11px]"
                   >
@@ -3006,7 +3151,6 @@ export default function PosPage() {
                   </select>
                   <input
                     value={salesmanName}
-                    readOnly={!canConfigureRestrictions}
                     onChange={(e) => setSalesmanName(e.target.value)}
                     placeholder="Rep name..."
                     className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-medium text-blue-700 dark:text-blue-300 focus:outline-none"
@@ -3054,15 +3198,18 @@ export default function PosPage() {
 
           {/* Full-Width Search / Scan POS Grid (No exposed item catalogue list) */}
           <div className="bg-white dark:bg-slate-900 flex flex-col">
-            <div className="relative px-3 py-2 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-700 flex items-center gap-2">
-              <Search className="h-4 w-4 text-slate-500 shrink-0" />
+            <div className="relative px-3 py-2.5 bg-blue-50/90 dark:bg-slate-800 border-b-2 border-blue-500/70 flex items-center gap-2.5">
+              <span className="px-2 py-0.5 rounded bg-blue-700 text-white text-[10px] font-bold uppercase tracking-wide shrink-0">
+                Code / Barcode
+              </span>
+              <Search className="h-4 w-4 text-blue-600 shrink-0" />
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={handleBarcodeEnter}
-                placeholder="Scan barcode or search item by code / description (press Enter to add)..."
-                className="flex-1 bg-transparent text-xs font-medium focus:outline-none"
+                placeholder="Scan barcode or type item code / description (press Enter to add)..."
+                className="flex-1 bg-white dark:bg-slate-900 px-2.5 py-1 rounded border border-blue-300 dark:border-blue-700 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
               {query && (
                 <button
@@ -3200,13 +3347,36 @@ export default function PosPage() {
                             </div>
                           </td>
                           <td className="p-2 font-medium">{item.name}</td>
-                          <td className="p-2 text-right font-mono-num">{formatMoney(item.price, baseCurr)}</td>
+                          <td className="p-2 text-right font-mono-num">
+                            {canOverridePriceOrDiscount ? (
+                              <input
+                                type="number"
+                                min={0}
+                                step="0.01"
+                                value={item.price}
+                                onChange={(e) =>
+                                  setCart((prev) =>
+                                    prev.map((x) =>
+                                      x.productId === item.productId
+                                        ? { ...x, price: Math.max(0, Number(e.target.value) || 0) }
+                                        : x
+                                    )
+                                  )
+                                }
+                                className="w-20 text-right font-mono-num bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-blue-300 dark:border-blue-700"
+                              />
+                            ) : (
+                              formatMoney(item.price, baseCurr)
+                            )}
+                          </td>
                           <td className="p-2 text-right">
                             <input
                               type="number"
                               min={0}
                               max={100}
                               step="0.5"
+                              disabled={!canOverridePriceOrDiscount}
+                              title={canOverridePriceOrDiscount ? 'Admin discount %' : 'Admin account only'}
                               value={item.discountPct}
                               onChange={(e) =>
                                 setCart((prev) =>
@@ -3217,7 +3387,7 @@ export default function PosPage() {
                                   )
                                 )
                               }
-                              className="w-14 text-right font-mono-num bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 rounded"
+                              className="w-14 text-right font-mono-num bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 rounded disabled:opacity-50"
                             />
                           </td>
                           <td className="p-2 text-right font-mono-num font-bold">
@@ -3454,6 +3624,15 @@ export default function PosPage() {
                       placeholder={mode === 'RETURNS' ? 'Auto' : 'Auto on tap'}
                       className="w-full px-2 py-1 rounded border border-black/30 bg-white dark:bg-slate-900 text-black dark:text-white text-right text-xs font-mono-num font-bold focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
                     />
+                    {(Number(tenderAmounts.CARD || 0) > 0 || cardSwipeRef.trim().length > 0) && mode === 'SALES' && (
+                      <input
+                        type="text"
+                        value={cardSwipeRef}
+                        onChange={(e) => setCardSwipeRef(e.target.value)}
+                        placeholder="EcoCash / Swipe Receipt # *"
+                        className="w-full px-2 py-0.5 rounded border border-amber-500 bg-amber-50 text-slate-900 text-[10px] font-mono-num font-bold focus:outline-none"
+                      />
+                    )}
                   </div>
 
                   {/* 4. Dropdown Payment Channel (Bank Trans / ZIPIT / InnBucks / OneMoney) */}

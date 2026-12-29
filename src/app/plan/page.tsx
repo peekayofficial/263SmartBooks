@@ -23,6 +23,8 @@ import {
   Upload,
   WifiOff,
   X,
+  Pencil,
+  Lock,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
@@ -72,6 +74,21 @@ interface PopRequestItem {
   createdAt: string;
 }
 
+interface PlatformUserItem {
+  id: string;
+  username: string;
+  name: string;
+  email: string | null;
+  role: string;
+  salesCode: string | null;
+  issuedPassword: string | null;
+  isActive: boolean;
+  isPlatformAdmin: boolean;
+  companyId: string;
+  companyName: string;
+  lastLoginAt: string | null;
+}
+
 interface PlatformShopItem {
   id: string;
   name: string;
@@ -90,6 +107,16 @@ interface PlatformShopItem {
   ownerName: string;
   ownerEmail: string | null;
   lastLoginAt: string | null;
+  isLoggedInNow?: boolean;
+  users?: {
+    id: string;
+    username: string;
+    name: string;
+    salesCode: string | null;
+    role: string;
+    issuedPassword: string | null;
+    lastLoginAt: string | null;
+  }[];
   productsCount: number;
   usersCount: number;
   salesCount: number;
@@ -112,6 +139,9 @@ interface PlanApiResponse {
   trialEndsAt: string | null;
   activatedByLicense: boolean;
   licenseExpiresAt: string | null;
+  licenseDaysLeft?: number;
+  expiringWithinFiveDays?: boolean;
+  stackedPaidAfterTrial?: boolean;
   usage: {
     productsCount: number;
     usersCount: number;
@@ -121,11 +151,14 @@ interface PlanApiResponse {
   support: {
     helplineDisplay: string;
     whatsappUrl: string;
+    whatsappGroupUrl?: string;
     email: string;
   };
   licenseKeys: LicenseKeyItem[];
   popRequests: PopRequestItem[];
   allShops?: PlatformShopItem[];
+  activeCompanies?: PlatformShopItem[];
+  platformUsers?: PlatformUserItem[];
 }
 
 function formatCodeInput(val: string): string {
@@ -179,7 +212,27 @@ export default function PlanPage() {
   });
   const [showAllIncludes, setShowAllIncludes] = useState(false);
   const [showAdminDrawer, setShowAdminDrawer] = useState(false);
-  const [adminDrawerTab, setAdminDrawerTab] = useState<'GENERATE' | 'POP' | 'KEYS' | 'SHOPS'>('GENERATE');
+  const [adminDrawerTab, setAdminDrawerTab] = useState<'GENERATE' | 'POP' | 'KEYS' | 'SHOPS' | 'USERS'>('GENERATE');
+  const [editingPlatformUser, setEditingPlatformUser] = useState<PlatformUserItem | null>(null);
+  const [userEditForm, setUserEditForm] = useState({
+    name: '',
+    username: '',
+    salesCode: '',
+    password: '',
+  });
+  const [companySecurityModal, setCompanySecurityModal] = useState<{
+    mode: 'EDIT' | 'DELETE';
+    shop: PlatformShopItem;
+    name: string;
+    tradingName: string;
+    phone: string;
+    planCode: PlanCode;
+    adminPassword: string;
+    securityCode: string;
+    codeSentHint: string | null;
+    sendingCode: boolean;
+    submitting: boolean;
+  } | null>(null);
   const [savingCode, setSavingCode] = useState<PlanCode | null>(null);
 
   // 24-Digit License Activation Modal
@@ -430,6 +483,129 @@ export default function PlanPage() {
     await loadPlan();
   };
 
+  const handleSavePlatformUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPlatformUser) return;
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'ADMIN_MANAGE_USER',
+        targetUserId: editingPlatformUser.id,
+        operation: 'UPDATE',
+        name: userEditForm.name.trim(),
+        username: userEditForm.username.trim(),
+        salesCode: userEditForm.salesCode.trim() || null,
+        newPassword: userEditForm.password.trim() || undefined,
+      }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      notify(d.error ?? 'Failed to update user', 'error');
+      return;
+    }
+    notify(`Updated ${userEditForm.username} cleanly.`);
+    setEditingPlatformUser(null);
+    await loadPlan();
+  };
+
+  const handleDeletePlatformUser = async (u: PlatformUserItem) => {
+    if (!window.confirm(`Delete or deactivate user ${u.username} (${u.name})?`)) return;
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'ADMIN_MANAGE_USER',
+        targetUserId: u.id,
+        operation: 'DELETE',
+      }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      notify(d.error ?? 'Delete user failed', 'error');
+      return;
+    }
+    notify(d.deactivated ? `User ${u.username} deactivated (history preserved).` : `User ${u.username} deleted.`);
+    await loadPlan();
+  };
+
+  const handleRequestCompanySecurityCode = async () => {
+    if (!companySecurityModal) return;
+    if (!companySecurityModal.adminPassword.trim()) {
+      notify('Enter your Admin Password first before requesting the email security code.', 'error');
+      return;
+    }
+    setCompanySecurityModal((m) => (m ? { ...m, sendingCode: true } : m));
+    try {
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'REQUEST_COMPANY_SECURITY_CODE',
+          targetCompanyId: companySecurityModal.shop.id,
+          operation: companySecurityModal.mode === 'DELETE' ? 'DELETE_COMPANY' : 'EDIT_COMPANY',
+          adminPassword: companySecurityModal.adminPassword,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        notify(d.error ?? 'Failed to request security code', 'error');
+        return;
+      }
+      notify(d.devNotice ?? `Security code sent to ${d.sentTo || 'Admin email'}.`);
+      setCompanySecurityModal((m) =>
+        m ? { ...m, codeSentHint: d.devNotice || `Code emailed to ${d.sentTo || 'Admin'}.` } : m
+      );
+    } finally {
+      setCompanySecurityModal((m) => (m ? { ...m, sendingCode: false } : m));
+    }
+  };
+
+  const handleConfirmSecuredCompanyAction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!companySecurityModal) return;
+    setCompanySecurityModal((m) => (m ? { ...m, submitting: true } : m));
+    try {
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          companySecurityModal.mode === 'DELETE'
+            ? {
+                action: 'ADMIN_DELETE_COMPANY_SECURED',
+                targetCompanyId: companySecurityModal.shop.id,
+                adminPassword: companySecurityModal.adminPassword,
+                approvalCode: companySecurityModal.securityCode,
+              }
+            : {
+                action: 'ADMIN_UPDATE_COMPANY_SECURED',
+                targetCompanyId: companySecurityModal.shop.id,
+                adminPassword: companySecurityModal.adminPassword,
+                approvalCode: companySecurityModal.securityCode,
+                name: companySecurityModal.name,
+                tradingName: companySecurityModal.tradingName,
+                phone: companySecurityModal.phone || null,
+                planCode: companySecurityModal.planCode,
+              }
+        ),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        notify(d.error ?? 'Company security verification failed', 'error');
+        return;
+      }
+      notify(
+        companySecurityModal.mode === 'DELETE'
+          ? `Company "${companySecurityModal.shop.name}" deleted cleanly.`
+          : `Company "${companySecurityModal.name}" updated cleanly.`
+      );
+      setCompanySecurityModal(null);
+      await loadPlan();
+    } finally {
+      setCompanySecurityModal((m) => (m ? { ...m, submitting: false } : m));
+    }
+  };
+
   const orderedPlans = [...(data?.catalog ?? [])].sort((a, b) => {
     const rank: Record<PlanCode, number> = { PREMIUM: 1, BUSINESS: 2, BASIC: 3, FREE: 4 };
     return (rank[a.code] ?? 9) - (rank[b.code] ?? 9);
@@ -485,9 +661,11 @@ export default function PlanPage() {
             </span>
             <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[11px] font-extrabold">
               {data?.isOnTrial
-                ? `30-Day Free Trial • ${data.trialDaysLeft} days left`
+                ? data.stackedPaidAfterTrial
+                  ? `30-Day Trial (${data.trialDaysLeft}d left) + ${data.licenseDaysLeft}d Paid Queued`
+                  : `30-Day Free Trial • ${data.trialDaysLeft} days left`
                 : data?.activatedByLicense
-                  ? `Licensed • ${data.billingCycle}`
+                  ? `Licensed • ${data.licenseDaysLeft ?? 0}d left (${data.billingCycle})`
                   : `${activePlan?.name ?? 'Premium'} • ${data?.billingCycle ?? 'MONTHLY'}`}
             </span>
           </div>
@@ -499,8 +677,12 @@ export default function PlanPage() {
               </h2>
               <p className="text-xs text-blue-100 mt-1 max-w-xl">
                 {data?.isOnTrial && data.trialEndsAt
-                  ? `First-time business trial active until ${new Date(data.trialEndsAt).toLocaleDateString()}. Enter an 18-digit licence PIN before expiry to stay on Premium.`
-                  : activePlan?.tagline}
+                  ? data.stackedPaidAfterTrial
+                    ? `Your 30-day free Premium trial runs until ${new Date(data.trialEndsAt).toLocaleDateString()}. Your paid plan days start automatically right after your trial ends.`
+                    : `First-time business trial active until ${new Date(data.trialEndsAt).toLocaleDateString()}. Enter an 18-digit licence PIN anytime — your paid days will begin after your free trial finishes.`
+                  : data?.expiringWithinFiveDays
+                    ? `Attention: Your subscription expires in ${data.licenseDaysLeft} day(s). Send POP or enter a new 18-digit PIN to avoid interruption.`
+                    : activePlan?.tagline}
               </p>
             </div>
             {data && (
@@ -550,6 +732,14 @@ export default function PlanPage() {
             >
               <KeyRound className="h-3.5 w-3.5" /> Enter 18-Digit PIN
             </button>
+            <a
+              href={data?.support?.whatsappGroupUrl || 'https://chat.whatsapp.com/IvdFi3ioiNpKbwvyDDeEck?s=cl&p=a&iam=2'}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+            >
+              <MessageCircle className="h-3.5 w-3.5" /> Join 263 Group
+            </a>
           </div>
         </div>
 
@@ -584,7 +774,8 @@ export default function PlanPage() {
                       { id: 'GENERATE', label: 'Generate 18-Digit PIN' },
                       { id: 'KEYS', label: `Issued PINs (${data.licenseKeys?.length ?? 0})` },
                       { id: 'POP', label: `POP Inbox (${pendingPopsCount})` },
-                      { id: 'SHOPS', label: `All Shops (${data.allShops?.length ?? 0})` },
+                      { id: 'SHOPS', label: `Companies (${data.allShops?.length ?? 0})` },
+                      { id: 'USERS', label: `Users & Passwords (${data.platformUsers?.length ?? 0})` },
                     ] as const
                   ).map((tab) => (
                     <button
@@ -865,10 +1056,15 @@ export default function PlanPage() {
                           {data.allShops?.map((sh) => (
                             <tr key={sh.id} className={sh.id === data.company.id ? 'bg-blue-50/50 dark:bg-blue-950/20' : ''}>
                               <td className="p-2">
-                                <div className="font-bold text-slate-900 dark:text-white">
-                                  {sh.tradingName || sh.name}{' '}
+                                <div className="font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-1.5">
+                                  <span>{sh.tradingName || sh.name}</span>
+                                  {sh.isLoggedInNow && (
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-[9px] font-bold">
+                                      LOGGED IN
+                                    </span>
+                                  )}
                                   {sh.id === data.company.id && (
-                                    <span className="ml-1 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[9px]">
+                                    <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[9px]">
                                       OPEN
                                     </span>
                                   )}
@@ -876,6 +1072,18 @@ export default function PlanPage() {
                                 <div className="text-[10px] text-slate-500">
                                   {sh.ownerName} • {sh.ownerEmail || 'No email'}
                                 </div>
+                                {(sh.users?.length ?? 0) > 0 && (
+                                  <div className="mt-1 space-y-0.5 text-[10px] font-mono-num text-slate-600 dark:text-slate-300">
+                                    {sh.users?.map((u) => (
+                                      <div key={u.id}>
+                                        • {u.username} ({u.salesCode || u.role}) • Pwd:{' '}
+                                        <span className="font-bold text-blue-700 dark:text-blue-300">
+                                          {u.issuedPassword || '—'}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                               </td>
                               <td className="p-2">
                                 <span className="font-bold">{sh.planName}</span>{' '}
@@ -919,23 +1127,67 @@ export default function PlanPage() {
                                 >
                                   Issue PIN
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCompanySecurityModal({
+                                      mode: 'EDIT',
+                                      shop: sh,
+                                      name: sh.name,
+                                      tradingName: sh.tradingName || '',
+                                      phone: '',
+                                      planCode: (sh.planCode as PlanCode) || 'PREMIUM',
+                                      adminPassword: '',
+                                      securityCode: '',
+                                      codeSentHint: null,
+                                      sendingCode: false,
+                                      submitting: false,
+                                    })
+                                  }
+                                  className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold"
+                                >
+                                  Edit
+                                </button>
                                 {sh.id !== data.company.id && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void handleAdminControlShop(
-                                        sh.id,
-                                        sh.isSuspended ? 'ACTIVATE' : 'SUSPEND'
-                                      )
-                                    }
-                                    className={`px-2 py-0.5 rounded font-semibold ${
-                                      sh.isSuspended
-                                        ? 'bg-emerald-100 text-emerald-700'
-                                        : 'bg-rose-100 text-rose-700'
-                                    }`}
-                                  >
-                                    {sh.isSuspended ? 'Activate' : 'Suspend'}
-                                  </button>
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleAdminControlShop(
+                                          sh.id,
+                                          sh.isSuspended ? 'ACTIVATE' : 'SUSPEND'
+                                        )
+                                      }
+                                      className={`px-2 py-0.5 rounded font-semibold ${
+                                        sh.isSuspended
+                                          ? 'bg-emerald-100 text-emerald-700'
+                                          : 'bg-rose-100 text-rose-700'
+                                      }`}
+                                    >
+                                      {sh.isSuspended ? 'Activate' : 'Suspend'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setCompanySecurityModal({
+                                          mode: 'DELETE',
+                                          shop: sh,
+                                          name: sh.name,
+                                          tradingName: sh.tradingName || '',
+                                          phone: '',
+                                          planCode: (sh.planCode as PlanCode) || 'PREMIUM',
+                                          adminPassword: '',
+                                          securityCode: '',
+                                          codeSentHint: null,
+                                          sendingCode: false,
+                                          submitting: false,
+                                        })
+                                      }
+                                      className="px-2 py-0.5 rounded bg-rose-600 text-white font-semibold"
+                                    >
+                                      Delete
+                                    </button>
+                                  </>
                                 )}
                               </td>
                             </tr>
@@ -944,6 +1196,122 @@ export default function PlanPage() {
                       </table>
                     </div>
                   )
+                )}
+
+                {/* Master Control: Users, Salespeople & Passwords */}
+                {adminDrawerTab === 'USERS' && (
+                  <div className="space-y-3">
+                    {editingPlatformUser && (
+                      <form
+                        onSubmit={handleSavePlatformUser}
+                        className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-300 dark:border-blue-800 space-y-2"
+                      >
+                        <div className="flex items-center justify-between font-bold text-slate-900 dark:text-white">
+                          <span>
+                            Edit User: {editingPlatformUser.username} ({editingPlatformUser.companyName})
+                          </span>
+                          <button type="button" onClick={() => setEditingPlatformUser(null)}>
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                          <input
+                            required
+                            placeholder="Full Name"
+                            value={userEditForm.name}
+                            onChange={(e) => setUserEditForm((f) => ({ ...f, name: e.target.value }))}
+                            className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                          />
+                          <input
+                            required
+                            placeholder="Username"
+                            value={userEditForm.username}
+                            onChange={(e) => setUserEditForm((f) => ({ ...f, username: e.target.value }))}
+                            className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-num"
+                          />
+                          <input
+                            placeholder="Sales Code (e.g. SALES1)"
+                            value={userEditForm.salesCode}
+                            onChange={(e) => setUserEditForm((f) => ({ ...f, salesCode: e.target.value }))}
+                            className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-num uppercase"
+                          />
+                          <input
+                            placeholder="New Password (optional)"
+                            value={userEditForm.password}
+                            onChange={(e) => setUserEditForm((f) => ({ ...f, password: e.target.value }))}
+                            className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono-num"
+                          />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="submit"
+                            className="px-3.5 py-1.5 rounded-lg bg-blue-600 text-white font-bold"
+                          >
+                            Save Changes
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                      <table className="w-full text-[11px]">
+                        <thead className="bg-slate-50 dark:bg-slate-800 text-left text-slate-500">
+                          <tr>
+                            <th className="p-2">Company</th>
+                            <th className="p-2">Name &amp; Username</th>
+                            <th className="p-2">Sales Code</th>
+                            <th className="p-2">Password</th>
+                            <th className="p-2 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {(data.platformUsers ?? []).map((u) => (
+                            <tr key={u.id}>
+                              <td className="p-2 font-semibold">{u.companyName}</td>
+                              <td className="p-2">
+                                <div className="font-bold text-slate-900 dark:text-white">{u.name}</div>
+                                <div className="text-[10px] font-mono-num text-slate-500">
+                                  @{u.username} • {u.role}
+                                </div>
+                              </td>
+                              <td className="p-2 font-mono-num font-bold text-blue-700 dark:text-blue-300">
+                                {u.salesCode || '—'}
+                              </td>
+                              <td className="p-2 font-mono-num font-bold text-emerald-700 dark:text-emerald-400">
+                                {u.issuedPassword || 'Encrypted'}
+                              </td>
+                              <td className="p-2 text-right whitespace-nowrap space-x-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingPlatformUser(u);
+                                    setUserEditForm({
+                                      name: u.name,
+                                      username: u.username,
+                                      salesCode: u.salesCode || '',
+                                      password: u.issuedPassword || '',
+                                    });
+                                  }}
+                                  className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold inline-flex items-center gap-1"
+                                >
+                                  <Pencil className="h-3 w-3" /> Edit
+                                </button>
+                                {!u.isPlatformAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeletePlatformUser(u)}
+                                    className="px-2 py-0.5 rounded bg-rose-100 text-rose-700 font-semibold"
+                                  >
+                                    Delete
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
                 )}
               </div>
             )}
@@ -1360,9 +1728,49 @@ export default function PlanPage() {
               <div>
                 <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
                   <Upload className="h-3.5 w-3.5 text-blue-600" />
-                  {popForm.popAttachmentUrl ? 'POP Receipt Attached ✓' : 'Attach POP Screenshot (Optional)'}
+                  {popForm.popAttachmentUrl ? 'POP Receipt Attached ✓' : 'Attach POP Screenshot (Picture)'}
                   <input type="file" accept="image/*" onChange={handlePopFileChange} className="hidden" />
                 </label>
+                {popForm.popAttachmentUrl && (
+                  <div className="mt-2 flex items-center gap-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={popForm.popAttachmentUrl}
+                      alt="POP Preview"
+                      className="h-14 w-14 rounded-lg object-cover border border-slate-200"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const blob = await (await fetch(popForm.popAttachmentUrl)).blob();
+                          const file = new File([blob], `POP-${popForm.reference || 'receipt'}.png`, {
+                            type: blob.type || 'image/png',
+                          });
+                          if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                            await navigator.share({
+                              title: `POP for ${popForm.planCode}`,
+                              text: `263 Smart Books POP Ref: ${popForm.reference}`,
+                              files: [file],
+                            });
+                            return;
+                          }
+                        } catch {
+                          // fallback below
+                        }
+                        window.open(
+                          `https://wa.me/263717761048?text=${encodeURIComponent(
+                            `Hello Admin, POP Ref: ${popForm.reference} for ${popForm.planCode} (${popForm.billingCycle}). Attached inside 263 Smart Books.`
+                          )}`,
+                          '_blank'
+                        );
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-bold"
+                    >
+                      Share POP Picture (WhatsApp / Email)
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
@@ -1379,6 +1787,131 @@ export default function PlanPage() {
                   className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-60"
                 >
                   {submittingPop ? 'Submitting...' : 'Submit POP to Admin'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 3: Secured Company Edit / Delete Approval Modal (Admin Password + Email Security Code) */}
+      {companySecurityModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-rose-300 dark:border-rose-800 shadow-2xl overflow-hidden text-xs">
+            <div className="px-4 py-3 bg-[#0f172a] text-white flex items-center justify-between font-bold text-sm">
+              <span className="flex items-center gap-1.5">
+                <Lock className="h-4 w-4 text-amber-400" />
+                {companySecurityModal.mode === 'DELETE'
+                  ? `Secured Delete Company — ${companySecurityModal.shop.name}`
+                  : `Secured Edit Company — ${companySecurityModal.shop.name}`}
+              </span>
+              <button type="button" onClick={() => setCompanySecurityModal(null)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmSecuredCompanyAction} className="p-4 space-y-3">
+              {companySecurityModal.mode === 'EDIT' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-semibold mb-1">Company Name</label>
+                    <input
+                      required
+                      value={companySecurityModal.name}
+                      onChange={(e) =>
+                        setCompanySecurityModal((m) => (m ? { ...m, name: e.target.value } : m))
+                      }
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Trading Name</label>
+                    <input
+                      value={companySecurityModal.tradingName}
+                      onChange={(e) =>
+                        setCompanySecurityModal((m) =>
+                          m ? { ...m, tradingName: e.target.value } : m
+                        )
+                      }
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300">
+                  Permanently deletes this company and its workspace records. Both your Admin password AND an emailed 6-digit security code are required.
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-semibold mb-1">1. Admin Password *</label>
+                  <input
+                    type="password"
+                    required
+                    value={companySecurityModal.adminPassword}
+                    onChange={(e) =>
+                      setCompanySecurityModal((m) =>
+                        m ? { ...m, adminPassword: e.target.value } : m
+                      )
+                    }
+                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">3. 6-Digit Email Code *</label>
+                  <input
+                    required
+                    placeholder="123456"
+                    value={companySecurityModal.securityCode}
+                    onChange={(e) =>
+                      setCompanySecurityModal((m) =>
+                        m ? { ...m, securityCode: e.target.value } : m
+                      )
+                    }
+                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold">2. Request Email Approval Code</span>
+                  <button
+                    type="button"
+                    disabled={companySecurityModal.sendingCode}
+                    onClick={() => void handleRequestCompanySecurityCode()}
+                    className="px-2.5 py-1 rounded bg-blue-600 text-white font-bold"
+                  >
+                    {companySecurityModal.sendingCode ? 'Sending...' : 'Email 6-Digit Code'}
+                  </button>
+                </div>
+                {companySecurityModal.codeSentHint && (
+                  <div className="text-[11px] font-medium text-blue-700 dark:text-blue-300">
+                    {companySecurityModal.codeSentHint}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCompanySecurityModal(null)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={companySecurityModal.submitting}
+                  className={`px-4 py-2 rounded-lg text-white font-bold disabled:opacity-60 ${
+                    companySecurityModal.mode === 'DELETE' ? 'bg-rose-600' : 'bg-blue-600'
+                  }`}
+                >
+                  {companySecurityModal.submitting
+                    ? 'Verifying...'
+                    : companySecurityModal.mode === 'DELETE'
+                      ? 'Confirm Delete Company'
+                      : 'Confirm Update Company'}
                 </button>
               </div>
             </form>

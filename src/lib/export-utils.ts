@@ -197,7 +197,11 @@ async function loadImageDataUrl(src: string): Promise<string | null> {
   });
 }
 
-export async function generateSalesDocumentPdf(doc: PrintableSalesDoc, company: PrintableCompany) {
+export async function generateSalesDocumentPdf(
+  doc: PrintableSalesDoc,
+  company: PrintableCompany,
+  options?: { customFilename?: string; returnDataUri?: boolean }
+): Promise<string | void> {
   const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
   const tpl = company.invoiceTemplateJson ?? {};
   const accentRgb = hexToRgb(tpl.accentColor || '#EC008C');
@@ -386,7 +390,12 @@ export async function generateSalesDocumentPdf(doc: PrintableSalesDoc, company: 
   pdf.setTextColor(30, 41, 59);
   pdf.text(company.website || 'www.printcircuit.co.zw', 105, 285, { align: 'center' });
 
-  pdf.save(`${doc.docNumber}.pdf`);
+  if (options?.returnDataUri) {
+    return pdf.output('datauristring');
+  }
+  const rawName = (options?.customFilename || doc.docNumber || 'document').trim();
+  const safeFile = rawName.toLowerCase().endsWith('.pdf') ? rawName : `${rawName}.pdf`;
+  pdf.save(safeFile);
 }
 
 export function generatePayslipPdf(

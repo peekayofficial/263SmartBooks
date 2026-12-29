@@ -144,6 +144,8 @@ const createProductSchema = z.object({
   taxCodeId: z.string().optional().nullable(),
   imageUrl: z.string().optional().nullable(),
   isService: z.boolean().default(false),
+  openingQty: z.number().min(0).optional(),
+  warehouseId: z.string().optional().nullable(),
 });
 
 export async function POST(req: NextRequest) {
@@ -202,6 +204,34 @@ export async function POST(req: NextRequest) {
         isService: body.isService,
       },
     });
+
+    if (!body.isService && (body.openingQty ?? 0) > 0) {
+      const targetWh = body.warehouseId
+        ? await prisma.warehouse.findFirst({
+            where: { id: body.warehouseId, companyId: ctx.company.id },
+          })
+        : await prisma.warehouse.findFirst({
+            where: { companyId: ctx.company.id, isActive: true },
+            orderBy: [{ isDefault: 'desc' }, { name: 'asc' }],
+          });
+      if (targetWh) {
+        const qty = Number(body.openingQty);
+        await prisma.stockLevel.upsert({
+          where: { productId_warehouseId: { productId: product.id, warehouseId: targetWh.id } },
+          update: {
+            onHand: { increment: qty },
+            weightedAvgCost: body.buyingPrice,
+          },
+          create: {
+            companyId: ctx.company.id,
+            warehouseId: targetWh.id,
+            productId: product.id,
+            onHand: qty,
+            weightedAvgCost: body.buyingPrice,
+          },
+        });
+      }
+    }
 
     await recordAudit({
       companyId: ctx.company.id,

@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
+  ArrowLeft,
   Home,
   FileText,
   FilePlus2,
@@ -47,6 +48,7 @@ import { useApp } from './AppContext';
 import { BrandLoadingScreen, BrandLogo } from './BrandLogo';
 import { PwaInstallControl } from './PwaInstallControl';
 import { type ModuleKey } from '@/lib/permissions';
+import { resolveEffectivePlanState } from '@/lib/plans';
 
 interface MenuGroup {
   id: string;
@@ -93,6 +95,11 @@ export function AppShell({
   }, [loading, session, router]);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [drawerSwipeOffset, setDrawerSwipeOffset] = useState(0);
+  const drawerTouchStartRef = React.useRef<number | null>(null);
+  const [hasAppUpdate, setHasAppUpdate] = useState(false);
+  const [updatingApp, setUpdatingApp] = useState(false);
+  const [dismissedExpiryPopup, setDismissedExpiryPopup] = useState(false);
   const [moreModulesOpen, setMoreModulesOpen] = useState(false);
   const [showAlerts, setShowAlerts] = useState(false);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
@@ -162,6 +169,60 @@ export function AppShell({
       clearInterval(timer);
     };
   }, [session, syncNotifications]);
+
+  // Listen for Service Worker updates so user sees an instant "Update App" button when changes ship
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    let regRef: ServiceWorkerRegistration | null = null;
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => {
+        if (!reg) return;
+        regRef = reg;
+        if (reg.waiting) setHasAppUpdate(true);
+        reg.addEventListener('updatefound', () => {
+          const nw = reg.installing;
+          if (!nw) return;
+          nw.addEventListener('statechange', () => {
+            if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+              setHasAppUpdate(true);
+            }
+          });
+        });
+        void reg.update().catch(() => {});
+      })
+      .catch(() => {});
+    const onFocusCheck = () => {
+      void regRef?.update().catch(() => {});
+    };
+    window.addEventListener('focus', onFocusCheck);
+    return () => window.removeEventListener('focus', onFocusCheck);
+  }, []);
+
+  const handleUpdateAppNow = async () => {
+    setUpdatingApp(true);
+    try {
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        const keys = await window.caches.keys();
+        await Promise.all(keys.map((k) => window.caches.delete(k)));
+      }
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg?.waiting) {
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        } else if (reg) {
+          await reg.update();
+          if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
+      }
+      notify('App updated to the latest version! Reloading...');
+      setTimeout(() => window.location.reload(), 350);
+    } catch {
+      window.location.reload();
+    } finally {
+      setUpdatingApp(false);
+    }
+  };
 
   const loadNotifications = async () => {
     await syncNotifications(true);
@@ -654,6 +715,21 @@ export function AppShell({
 
             <button
               type="button"
+              onClick={() => void handleUpdateAppNow()}
+              disabled={updatingApp}
+              title={hasAppUpdate ? 'New update ready — click to update app now' : 'Check & Update 263 Smart Books'}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 ${
+                hasAppUpdate
+                  ? 'bg-amber-400 text-slate-950 hover:bg-amber-300 animate-pulse'
+                  : 'bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700'
+              }`}
+            >
+              <RefreshCw className={`h-3 w-3 ${updatingApp ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">{hasAppUpdate ? 'Update Ready!' : 'Update App'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => void handleLogout()}
               title="Log Out / Exit System"
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-600/90 hover:bg-rose-600 text-white text-[11px] font-semibold transition-colors shadow-xs"
@@ -743,10 +819,56 @@ export function AppShell({
         </div>
       )}
 
-      {/* Mobile Menu Drawer */}
+      {/* Swipe-Away Curtain Mobile/Drawer Menu */}
       {mobileOpen && (
-        <div className="lg:hidden fixed inset-0 top-11 z-50 bg-slate-950/50 no-print">
-          <div className="w-72 h-full bg-[#0f172a] text-slate-100 p-3 overflow-y-auto space-y-3 border-r border-slate-800">
+        <div
+          className="lg:hidden fixed inset-0 top-11 z-50 bg-slate-950/55 backdrop-blur-[1px] no-print transition-opacity"
+          onClick={() => {
+            setMobileOpen(false);
+            setDrawerSwipeOffset(0);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onTouchStart={(e) => {
+              drawerTouchStartRef.current = e.touches[0]?.clientX ?? null;
+            }}
+            onTouchMove={(e) => {
+              if (drawerTouchStartRef.current === null) return;
+              const delta = (e.touches[0]?.clientX ?? 0) - drawerTouchStartRef.current;
+              if (delta < 0) {
+                setDrawerSwipeOffset(Math.max(-280, delta));
+              }
+            }}
+            onTouchEnd={() => {
+              if (drawerSwipeOffset < -60) {
+                setMobileOpen(false);
+              }
+              setDrawerSwipeOffset(0);
+              drawerTouchStartRef.current = null;
+            }}
+            style={{
+              transform: drawerSwipeOffset ? `translateX(${drawerSwipeOffset}px)` : undefined,
+              transition: drawerSwipeOffset < 0 ? 'none' : 'transform 180ms ease-out',
+            }}
+            className="relative w-72 h-full bg-[#0f172a] text-slate-100 p-3 overflow-y-auto space-y-3 border-r border-slate-800 shadow-2xl"
+          >
+            <div className="flex items-center justify-between px-2 pb-2 border-b border-slate-800">
+              <span className="text-[11px] font-bold text-sky-300 tracking-wide">
+                Swipe left to close curtain ←
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  setDrawerSwipeOffset(0);
+                }}
+                className="p-1 rounded hover:bg-slate-800 text-slate-300"
+                aria-label="Close menu curtain"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
             {menuGroups.map((grp) => {
               const visible = grp.items.filter((i) => !i.hidden);
               if (visible.length === 0) return null;
@@ -819,16 +941,65 @@ export function AppShell({
         </div>
       )}
 
-      {/* Clean Window Subheader + Centered Workspace Canvas */}
+      {/* Clean Window Subheader + Universal Back Arrow + Expiry Alert */}
       <main className="flex-1 p-3 sm:p-4 lg:p-6 pb-20 md:pb-6 max-w-[1380px] w-full mx-auto">
+        {(() => {
+          const eff = resolveEffectivePlanState(session.company);
+          if (!eff.expiringWithinFiveDays || dismissedExpiryPopup) return null;
+          const daysLeft = eff.activatedByLicense ? eff.licenseDaysLeft : eff.trialDaysLeft;
+          return (
+            <div className="mb-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs no-print">
+              <div className="font-semibold text-amber-950 dark:text-amber-100">
+                Reminder: Your {eff.activatedByLicense ? `${eff.plan.name} licence` : '30-day free trial'} expires in{' '}
+                <strong>{daysLeft} day(s)</strong>. Renew with an 18-digit PIN (0717761048).
+              </div>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/plan"
+                  className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold"
+                >
+                  Renew Plan
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setDismissedExpiryPopup(true)}
+                  className="p-1 text-amber-800 dark:text-amber-200 hover:bg-amber-200/50 rounded"
+                  aria-label="Dismiss reminder"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 no-print">
-          <div>
-            <h1 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
-              {title}
-            </h1>
-            {subtitle && (
-              <p className="text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>
+          <div className="flex items-center gap-2.5">
+            {pathname !== '/' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof window !== 'undefined' && window.history.length > 1) {
+                    router.back();
+                  } else {
+                    router.push('/');
+                  }
+                }}
+                aria-label="Go back"
+                title="Go Back"
+                className="inline-flex items-center justify-center h-8 w-8 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-blue-600 hover:text-white hover:border-blue-600 transition-colors shadow-xs shrink-0"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
             )}
+            <div>
+              <h1 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
+                {title}
+              </h1>
+              {subtitle && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>
+              )}
+            </div>
           </div>
         </div>
         {children}

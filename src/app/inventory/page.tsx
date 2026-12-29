@@ -52,6 +52,16 @@ export default function InventoryPage() {
   const [query, setQuery] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [quickRow, setQuickRow] = useState({
+    code: '',
+    barcode: '',
+    name: '',
+    buyingPrice: '',
+    sellingPrice: '',
+    openingQty: '',
+  });
+  const [savingQuickRow, setSavingQuickRow] = useState(false);
+  const quickCodeInputRef = React.useRef<HTMLInputElement | null>(null);
   const [form, setForm] = useState({
     code: '',
     barcode: '',
@@ -182,6 +192,58 @@ export default function InventoryPage() {
     }
   };
 
+  const handleQuickAddRow = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickRow.code.trim() || !quickRow.name.trim()) {
+      notify('Enter an Item Code and Description first.', 'error');
+      return;
+    }
+    setSavingQuickRow(true);
+    try {
+      const buy = Number(quickRow.buyingPrice || 0);
+      const sell = Number(quickRow.sellingPrice || 0);
+      const qty = Number(quickRow.openingQty || 0);
+      const payload = {
+        code: quickRow.code.trim().toUpperCase(),
+        barcode: quickRow.barcode.trim() || null,
+        name: quickRow.name.trim(),
+        buyingPrice: buy,
+        sellingPrice: sell,
+        wholesalePrice: sell,
+        retailPrice: sell,
+        openingQty: qty,
+        warehouseId: session?.warehouses[0]?.id ?? null,
+      };
+      const outcome = await offlineSubmit<{ product?: ProductRow }>({
+        companyId: session?.company.id ?? '',
+        entityType: 'PRODUCT',
+        summary: `Quick Stock ${payload.code} (${payload.name})`,
+        provisionalNumber: payload.code,
+        payload: payload as Record<string, unknown>,
+        onlineEndpoint: '/api/inventory/products',
+      });
+      if (outcome.mode === 'OFFLINE_QUEUED') {
+        notify(`Offline: Added ${payload.code} — ready for next item.`, 'info');
+      } else {
+        notify(`Added ${payload.code} (${payload.name}) — ready for next stock item.`);
+      }
+      setQuickRow({
+        code: '',
+        barcode: '',
+        name: '',
+        buyingPrice: '',
+        sellingPrice: '',
+        openingQty: '',
+      });
+      if (hasQueried) await loadProducts();
+      setTimeout(() => quickCodeInputRef.current?.focus(), 40);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not add stock item', 'error');
+    } finally {
+      setSavingQuickRow(false);
+    }
+  };
+
   const startEdit = (p: ProductRow) => {
     setEditingId(p.id);
     setForm({
@@ -265,11 +327,119 @@ export default function InventoryPage() {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700"
           >
             <Plus className="h-3.5 w-3.5" />
-            {editingId ? 'Edit Item' : 'New Item'}
+            {editingId ? 'Edit Item' : 'Full Stock Form'}
           </button>
         </div>
       }
     >
+      {/* Convenient Always-Ready Quick Add Stock Row (+ Sign) */}
+      <form
+        onSubmit={handleQuickAddRow}
+        className="mb-4 bg-blue-50/70 dark:bg-slate-900 border-2 border-blue-500/40 rounded-xl p-3 text-xs shadow-xs"
+      >
+        <div className="flex items-center justify-between mb-2">
+          <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+            <span className="h-5 w-5 rounded-md bg-blue-600 text-white inline-flex items-center justify-center">
+              <Plus className="h-3.5 w-3.5" />
+            </span>
+            Quick Add Stock Item (+ Enter Price &amp; Barcode — Auto-opens Next Row on Save)
+          </span>
+          <span className="text-[10px] text-slate-500 font-medium">Currency: {baseCurr}</span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 items-end">
+          <div>
+            <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-0.5">
+              Item Code *
+            </label>
+            <input
+              ref={quickCodeInputRef}
+              required
+              placeholder="e.g. PC-01"
+              value={quickRow.code}
+              onChange={(e) => setQuickRow((r) => ({ ...r, code: e.target.value }))}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-800 font-mono-num uppercase font-bold"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-bold text-blue-700 dark:text-blue-400 mb-0.5">
+              Barcode / Scan
+            </label>
+            <input
+              placeholder="Scan barcode..."
+              value={quickRow.barcode}
+              onChange={(e) => setQuickRow((r) => ({ ...r, barcode: e.target.value }))}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-blue-400 dark:border-blue-600 bg-white dark:bg-slate-800 font-mono-num"
+            />
+          </div>
+          <div className="col-span-2 sm:col-span-2">
+            <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-0.5">
+              Product Description *
+            </label>
+            <input
+              required
+              placeholder="Item name or description"
+              value={quickRow.name}
+              onChange={(e) => setQuickRow((r) => ({ ...r, name: e.target.value }))}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-0.5">
+              Cost Price
+            </label>
+            <input
+              type="number"
+              step="0.01"
+              min={0}
+              placeholder="0.00"
+              value={quickRow.buyingPrice}
+              onChange={(e) => setQuickRow((r) => ({ ...r, buyingPrice: e.target.value }))}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-bold text-emerald-700 dark:text-emerald-400 mb-0.5">
+              Selling Price *
+            </label>
+            <input
+              type="number"
+              step="0.01"
+              min={0}
+              required
+              placeholder="0.00"
+              value={quickRow.sellingPrice}
+              onChange={(e) => setQuickRow((r) => ({ ...r, sellingPrice: e.target.value }))}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-emerald-400 dark:border-emerald-700 bg-white dark:bg-slate-800 font-mono-num font-bold"
+            />
+          </div>
+          <div className="flex gap-1.5 items-end col-span-2 sm:col-span-1">
+            <div className="flex-1 min-w-0">
+              <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-0.5">
+                Qty
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min={0}
+                placeholder="0"
+                value={quickRow.openingQty}
+                onChange={(e) => setQuickRow((r) => ({ ...r, openingQty: e.target.value }))}
+                className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={savingQuickRow}
+              title="Save Stock Item & Prepare Next Row"
+              className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{savingQuickRow ? '...' : 'Add'}</span>
+            </button>
+          </div>
+        </div>
+      </form>
+
       {showForm && (
         <form
           onSubmit={handleCreate}
@@ -314,30 +484,39 @@ export default function InventoryPage() {
             onChange={(e) => setForm({ ...form, subcategory: e.target.value })}
             className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
           />
-          <input
-            type="number"
-            step="0.01"
-            placeholder="Buying Price"
-            value={form.buyingPrice}
-            onChange={(e) => setForm({ ...form, buyingPrice: Number(e.target.value) })}
-            className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-          />
-          <input
-            type="number"
-            step="0.01"
-            placeholder="Retail / Selling Price"
-            value={form.sellingPrice}
-            onChange={(e) => setForm({ ...form, sellingPrice: Number(e.target.value) })}
-            className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-          />
-          <input
-            type="number"
-            step="0.01"
-            placeholder="Wholesale Price"
-            value={form.wholesalePrice}
-            onChange={(e) => setForm({ ...form, wholesalePrice: Number(e.target.value) })}
-            className="px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-          />
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 mb-1">Buying / Cost Price</label>
+            <input
+              type="number"
+              step="0.01"
+              placeholder="Buying Price"
+              value={form.buyingPrice}
+              onChange={(e) => setForm({ ...form, buyingPrice: Number(e.target.value) })}
+              className="w-full px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-bold text-emerald-700 dark:text-emerald-400 mb-1">Retail / Selling Price</label>
+            <input
+              type="number"
+              step="0.01"
+              placeholder="Retail / Selling Price"
+              value={form.sellingPrice}
+              onChange={(e) => setForm({ ...form, sellingPrice: Number(e.target.value) })}
+              className="w-full px-3 py-2 rounded border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-800 font-mono-num font-bold"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-bold text-slate-500 mb-1">Wholesale Price</label>
+            <input
+              type="number"
+              step="0.01"
+              placeholder="Wholesale Price"
+              value={form.wholesalePrice}
+              onChange={(e) => setForm({ ...form, wholesalePrice: Number(e.target.value) })}
+              className="w-full px-3 py-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+            />
+          </div>
           <select
             value={form.costingMethod}
             onChange={(e) => setForm({ ...form, costingMethod: e.target.value as 'FIFO' | 'WEIGHTED_AVERAGE' })}

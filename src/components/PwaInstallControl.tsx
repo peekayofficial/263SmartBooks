@@ -151,14 +151,15 @@ export function PwaInstallControl({
       }
     }
 
-    // 2. Desktop fallback: start real installer file download immediately on click
+    // Always trigger native install when supported on any OS/device (Android, Tablet, Desktop),
+    // and offer OS-appropriate installer/Home Screen steps if browser restricts auto-prompt (e.g. iOS Safari).
     const detected = detectPlatform();
     if (detected === 'desktop') {
       startDesktopInstallerDownload();
       setDownloadStarted(true);
     }
 
-    // Show concise confirmation / mobile home-screen steps
+    // Show universal install guide across all devices (Phone, Tablet, Android, iPhone, Windows, Mac)
     setShowGuide(true);
   };
 
@@ -285,12 +286,11 @@ export function PwaInstallControl({
                 }`}
               >
                 <div className="font-bold flex items-center gap-1.5 text-slate-900 dark:text-white mb-1">
-                  <Smartphone className="h-4 w-4 text-emerald-600" /> Android (Phone / Tablet)
+                  <Smartphone className="h-4 w-4 text-emerald-600" /> Android (Any Phone or Tablet)
                 </div>
                 <ol className="list-decimal list-inside space-y-1 text-slate-600 dark:text-slate-300">
-                  <li>Open this link in <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong>.</li>
-                  <li>Tap <strong>Install App</strong> above, or tap <strong>⋮ Menu → Install app</strong>.</li>
-                  <li>Tap <strong>Install</strong> to add <strong>263smartbooks</strong> to your Android apps.</li>
+                  <li>Works on Chrome, Edge, Samsung Internet, Opera &amp; Brave on any Android phone or tablet.</li>
+                  <li>Tap <strong>Start App Installation</strong> above, or tap browser <strong>⋮ Menu → Install app / Add to Home screen</strong>.</li>
                 </ol>
               </div>
 
@@ -302,10 +302,10 @@ export function PwaInstallControl({
                 }`}
               >
                 <div className="font-bold flex items-center gap-1.5 text-slate-900 dark:text-white mb-1">
-                  <Smartphone className="h-4 w-4 text-blue-600" /> iPhone &amp; iPad (iOS Safari)
+                  <Smartphone className="h-4 w-4 text-blue-600" /> Apple iPhone &amp; iPad (Any iOS Device)
                 </div>
                 <ol className="list-decimal list-inside space-y-1 text-slate-600 dark:text-slate-300">
-                  <li>Open this link in <strong>Safari</strong> on your iPhone or iPad.</li>
+                  <li>Open in <strong>Safari</strong> (or Chrome on iOS 16.4+) on any iPhone or iPad.</li>
                   <li className="inline-flex items-center gap-1 flex-wrap">
                     Tap <strong>Share</strong> <Share2 className="h-3.5 w-3.5 text-blue-600 inline" /> → <strong>Add to Home Screen</strong> <PlusSquare className="h-3.5 w-3.5 text-blue-600 inline" /> → <strong>Add</strong>.
                   </li>
@@ -320,11 +320,11 @@ export function PwaInstallControl({
                 }`}
               >
                 <div className="font-bold flex items-center gap-1.5 text-slate-900 dark:text-white mb-1">
-                  <Monitor className="h-4 w-4 text-indigo-600" /> Desktop (Windows / macOS)
+                  <Monitor className="h-4 w-4 text-indigo-600" /> Any Computer / Laptop (Windows, macOS, Linux)
                 </div>
                 <ol className="list-decimal list-inside space-y-1 text-slate-600 dark:text-slate-300">
-                  <li><strong>Windows / Chrome / Edge:</strong> Open the downloaded <strong>Install-263smartbooks.cmd</strong> file (or click <strong>⊕</strong> in the browser address bar).</li>
-                  <li><strong>macOS Safari:</strong> Click <strong>File → Add to Dock…</strong> to install on your Mac.</li>
+                  <li>Install on <strong>any</strong> Windows, Mac, or Linux machine: run the downloaded installer or click <strong>⊕</strong> in your browser address bar.</li>
+                  <li><strong>macOS Safari:</strong> Click <strong>File → Add to Dock…</strong> for native app mode.</li>
                 </ol>
               </div>
 

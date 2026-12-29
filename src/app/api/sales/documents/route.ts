@@ -359,19 +359,49 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const isAdminOrOwner =
+      ctx.role === 'SYSTEM_ADMIN' || ctx.role === 'BUSINESS_OWNER' || ctx.isPlatformAdmin;
     const maxDiscountPct = Math.max(
       body.overallDiscountPct,
       ...body.lines.map((l) => l.discountPct)
     );
-    if (
-      maxDiscountPct > ctx.maxDiscountPct &&
-      ctx.role !== 'SYSTEM_ADMIN' &&
-      ctx.role !== 'BUSINESS_OWNER'
-    ) {
+    if (maxDiscountPct > 0 && !isAdminOrOwner) {
       return NextResponse.json(
-        { error: `Discount ${maxDiscountPct}% exceeds your limit of ${ctx.maxDiscountPct}%.` },
+        { error: 'Only Admin accounts can apply discounts.' },
         { status: 403 }
       );
+    }
+
+    if (!isAdminOrOwner) {
+      const rateInfo = await resolveExchangeRate(
+        ctx.company.id,
+        body.currencyCode,
+        new Date(body.docDate),
+        body.overrideExchangeRate ?? null
+      );
+      const productIds = body.lines.map((l) => l.productId).filter(Boolean) as string[];
+      if (productIds.length > 0) {
+        const dbProds = await prisma.product.findMany({
+          where: { id: { in: productIds }, companyId: ctx.company.id },
+        });
+        const prodMap = new Map(dbProds.map((p) => [p.id, p]));
+        for (const l of body.lines) {
+          if (!l.productId) continue;
+          const p = prodMap.get(l.productId);
+          if (!p) continue;
+          const allowed = [
+            round2(toNum(p.sellingPrice) * rateInfo.unitsPerBase),
+            round2(toNum(p.retailPrice) * rateInfo.unitsPerBase),
+            round2(toNum(p.wholesalePrice) * rateInfo.unitsPerBase),
+          ];
+          if (!allowed.some((v) => Math.abs(v - l.unitPriceForeign) <= 0.05)) {
+            return NextResponse.json(
+              { error: `Only Admin accounts can change the price of ${l.itemCode}.` },
+              { status: 403 }
+            );
+          }
+        }
+      }
     }
 
     const estForeign = body.lines.reduce((s, l) => s + l.qty * l.unitPriceForeign, 0);

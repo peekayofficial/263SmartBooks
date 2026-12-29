@@ -176,7 +176,8 @@ export async function PATCH(req: NextRequest) {
     const updated = await prisma.customer.update({
       where: { id: body.id, companyId: ctx.company.id },
       data: {
-        name: body.name,
+        code: body.code ? body.code.toUpperCase().trim() : undefined,
+        name: body.name ? body.name.trim() : undefined,
         contactName: body.contactName,
         email: body.email,
         phone: body.phone,
@@ -194,7 +195,91 @@ export async function PATCH(req: NextRequest) {
         isActive: body.isActive,
       },
     });
+    await recordAudit({
+      companyId: ctx.company.id,
+      userId: ctx.user.id,
+      username: ctx.user.username,
+      userName: ctx.user.name,
+      sessionId: ctx.sessionId,
+      ipAddress: ctx.ipAddress,
+      module: 'CUSTOMER_ACCOUNTS',
+      action: 'UPDATE_CUSTOMER',
+      entityType: 'Customer',
+      entityId: updated.id,
+      reference: updated.code,
+      details: { name: updated.name, isActive: updated.isActive },
+    });
     return NextResponse.json({ customer: updated });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const ctx = await requireModuleAuth('CUSTOMER_ACCOUNTS', 'DELETE');
+    const id = req.nextUrl.searchParams.get('id');
+    if (!id) {
+      return NextResponse.json({ error: 'Customer id is required.' }, { status: 400 });
+    }
+    const existing = await prisma.customer.findFirst({
+      where: { id, companyId: ctx.company.id },
+      include: {
+        _count: {
+          select: { salesDocuments: true, posSales: true, payments: true },
+        },
+      },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: 'Customer not found.' }, { status: 404 });
+    }
+    if (existing.code === 'CASH') {
+      return NextResponse.json(
+        { error: 'Default Walk-In Cash customer account cannot be deleted.' },
+        { status: 400 }
+      );
+    }
+
+    const hasHistory =
+      existing._count.salesDocuments > 0 ||
+      existing._count.posSales > 0 ||
+      existing._count.payments > 0;
+
+    if (hasHistory) {
+      const deactivated = await prisma.customer.update({
+        where: { id: existing.id },
+        data: { isActive: false },
+      });
+      await recordAudit({
+        companyId: ctx.company.id,
+        userId: ctx.user.id,
+        userName: ctx.user.name,
+        module: 'CUSTOMER_ACCOUNTS',
+        action: 'DEACTIVATE_CUSTOMER',
+        entityType: 'Customer',
+        entityId: existing.id,
+        reference: existing.code,
+      });
+      return NextResponse.json({
+        ok: true,
+        deactivated: true,
+        customer: deactivated,
+        message: 'Customer has financial history and was deactivated safely instead of permanent removal.',
+      });
+    }
+
+    await prisma.customer.delete({ where: { id: existing.id } });
+    await recordAudit({
+      companyId: ctx.company.id,
+      userId: ctx.user.id,
+      userName: ctx.user.name,
+      module: 'CUSTOMER_ACCOUNTS',
+      action: 'DELETE_CUSTOMER',
+      entityType: 'Customer',
+      entityId: existing.id,
+      reference: existing.code,
+    });
+    return NextResponse.json({ ok: true, deleted: true });
   } catch (err) {
     return handleApiError(err);
   }

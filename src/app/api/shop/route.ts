@@ -3,12 +3,16 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import {
   getAuthContext,
+  hashPassword,
   requireModuleAuth,
   setSessionCookie,
+  verifyPassword,
 } from '@/lib/auth';
 import { provisionCompanyDefaults } from '@/lib/accounting/seed-company';
 import { recordAudit } from '@/lib/audit';
 import { createNotification } from '@/lib/security';
+import { decryptPayload, encryptPayload, sha256Hex } from '@/lib/crypto';
+import { sendAppEmail } from '@/lib/mailer';
 import {
   getDefaultPermissionsForRole,
   getDefaultModuleMatrixForRole,
@@ -126,7 +130,7 @@ export async function GET() {
       currentCompanyPlanCode = 'FREE';
     }
 
-    const [licenseKeys, popRequests, platformShops] = await Promise.all([
+    const [licenseKeys, popRequests, platformShops, platformUsersRaw, activeSessionsRaw] = await Promise.all([
       ctx.isPlatformAdmin
         ? prisma.planLicenseKey.findMany({
             orderBy: { createdAt: 'desc' },
@@ -157,19 +161,58 @@ export async function GET() {
                       name: true,
                       email: true,
                       username: true,
+                      salesCode: true,
+                      isActive: true,
                       lastLoginAt: true,
+                      credentialVaultEncrypted: true,
                     },
                   },
                 },
                 orderBy: { createdAt: 'asc' },
-                take: 3,
+                take: 25,
               },
             },
             orderBy: { createdAt: 'desc' },
             take: 100,
           })
         : Promise.resolve([]),
+      ctx.isPlatformAdmin
+        ? prisma.user.findMany({
+            include: {
+              companyUsers: {
+                include: {
+                  company: { select: { id: true, name: true, tradingName: true } },
+                },
+              },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 150,
+          })
+        : Promise.resolve([]),
+      ctx.isPlatformAdmin
+        ? prisma.userSession.findMany({
+            where: {
+              revokedAt: null,
+              expiresAt: { gt: new Date() },
+            },
+            include: {
+              user: { select: { id: true, name: true, email: true, username: true } },
+            },
+            orderBy: { lastActivityAt: 'desc' },
+            take: 100,
+          })
+        : Promise.resolve([]),
     ]);
+
+    const activeCompanyIds = new Set(activeSessionsRaw.map((s) => s.companyId));
+    const safeDecrypt = (enc?: string | null): string | null => {
+      if (!enc) return null;
+      try {
+        return decryptPayload(enc);
+      } catch {
+        return null;
+      }
+    };
 
     return NextResponse.json({
       company: {
@@ -185,6 +228,8 @@ export async function GET() {
       trialEndsAt: effective.trialEndsAt,
       activatedByLicense: effective.activatedByLicense,
       licenseExpiresAt: effective.licenseExpiresAt,
+      licenseDaysLeft: effective.licenseDaysLeft,
+      expiringWithinFiveDays: effective.expiringWithinFiveDays,
       usage: {
         productsCount,
         usersCount,
@@ -223,13 +268,43 @@ export async function GET() {
           shopJoinCode: sh.shopJoinCode,
           ownerName: ownerMembership?.user.name ?? sh.name,
           ownerEmail: ownerMembership?.user.email ?? sh.email,
+          ownerPassword: safeDecrypt(ownerMembership?.user.credentialVaultEncrypted),
           lastLoginAt: ownerMembership?.user.lastLoginAt?.toISOString() ?? null,
+          isLoggedInNow: activeCompanyIds.has(sh.id),
           productsCount: sh._count.products,
           usersCount: sh._count.companyUsers,
           salesCount: sh._count.salesDocuments + sh._count.posSales,
           createdAt: sh.createdAt.toISOString(),
+          users: sh.companyUsers.map((cu) => ({
+            userId: cu.user.id,
+            name: cu.user.name,
+            username: cu.user.username,
+            email: cu.user.email,
+            salesCode: cu.user.salesCode,
+            role: cu.role,
+            isActive: cu.user.isActive,
+            lastLoginAt: cu.user.lastLoginAt?.toISOString() ?? null,
+            issuedPassword: safeDecrypt(cu.user.credentialVaultEncrypted),
+          })),
         };
       }),
+      platformUsers: ctx.isPlatformAdmin
+        ? platformUsersRaw.map((u) => ({
+            id: u.id,
+            name: u.name,
+            username: u.username,
+            email: u.email,
+            salesCode: u.salesCode,
+            isActive: u.isActive,
+            lastLoginAt: u.lastLoginAt?.toISOString() ?? null,
+            issuedPassword: safeDecrypt(u.credentialVaultEncrypted),
+            companies: u.companyUsers.map((cu) => ({
+              companyId: cu.company.id,
+              companyName: cu.company.tradingName || cu.company.name,
+              role: cu.role,
+            })),
+          }))
+        : [],
     });
   } catch (err) {
     return handleApiError(err);
@@ -261,6 +336,42 @@ const shopActionSchema = z.discriminatedUnion('action', [
     planCode: z.enum(['FREE', 'BASIC', 'BUSINESS', 'PREMIUM']).optional(),
     billingCycle: z.enum(['MONTHLY', 'YEARLY']).optional(),
     reason: z.string().max(200).optional().nullable(),
+  }),
+  z.object({
+    action: z.literal('REQUEST_COMPANY_SECURITY_CODE'),
+    targetCompanyId: z.string().min(4),
+    operation: z.enum(['EDIT_COMPANY', 'DELETE_COMPANY']),
+    adminPassword: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('ADMIN_UPDATE_COMPANY_SECURED'),
+    targetCompanyId: z.string().min(4),
+    adminPassword: z.string().min(1),
+    approvalCode: z.string().min(4).max(12),
+    name: z.string().min(2).max(120).optional(),
+    tradingName: z.string().max(120).optional().nullable(),
+    email: z.string().email().optional().nullable(),
+    phone: z.string().max(40).optional().nullable(),
+    city: z.string().max(60).optional().nullable(),
+    address1: z.string().max(200).optional().nullable(),
+    planCode: z.enum(['FREE', 'BASIC', 'BUSINESS', 'PREMIUM']).optional(),
+    billingCycle: z.enum(['MONTHLY', 'YEARLY']).optional(),
+  }),
+  z.object({
+    action: z.literal('ADMIN_DELETE_COMPANY_SECURED'),
+    targetCompanyId: z.string().min(4),
+    adminPassword: z.string().min(1),
+    approvalCode: z.string().min(4).max(12),
+  }),
+  z.object({
+    action: z.literal('ADMIN_MANAGE_USER'),
+    targetUserId: z.string().min(4),
+    operation: z.enum(['UPDATE', 'DELETE']).default('UPDATE'),
+    name: z.string().min(2).max(120).optional(),
+    username: z.string().min(3).max(40).optional(),
+    salesCode: z.string().max(30).optional().nullable(),
+    newPassword: z.string().min(6).max(128).optional(),
+    isActive: z.boolean().optional(),
   }),
   z.object({
     action: z.literal('REDEEM_LICENSE_KEY'),
@@ -599,6 +710,25 @@ export async function POST(req: NextRequest) {
         message: `Ref: ${body.reference.trim()} ($${amountUsd.toFixed(2)} via ${body.paymentMethod}). Contact Admin on ${SUPPORT_CONTACT.helplineDisplay} to receive your 18-digit licence PIN.`,
       });
 
+      await sendAppEmail({
+        to: SUPPORT_CONTACT.email,
+        subject: `New POP Submitted: ${ctx.company.tradingName || ctx.company.name} — ${targetPlan.name}`,
+        text: [
+          `Shop: ${ctx.company.tradingName || ctx.company.name}`,
+          `User: ${ctx.user.name} (${ctx.user.email})`,
+          `Plan: ${targetPlan.name} (${body.billingCycle}) — US$${amountUsd.toFixed(2)}`,
+          `Method: ${body.paymentMethod} | Ref: ${body.reference.trim()}`,
+          body.popNotes ? `Notes: ${body.popNotes}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        companyId: ctx.company.id,
+        userId: ctx.user.id,
+        action: 'POP_EMAIL_ADMIN_ALERT',
+        attachmentBase64: body.popAttachmentUrl ?? undefined,
+        attachmentFilename: body.popAttachmentUrl ? `POP-${body.reference.trim()}.png` : undefined,
+      });
+
       return NextResponse.json(
         {
           ok: true,
@@ -607,6 +737,213 @@ export async function POST(req: NextRequest) {
         },
         { status: 201 }
       );
+    }
+
+    if (
+      body.action === 'REQUEST_COMPANY_SECURITY_CODE' ||
+      body.action === 'ADMIN_UPDATE_COMPANY_SECURED' ||
+      body.action === 'ADMIN_DELETE_COMPANY_SECURED' ||
+      body.action === 'ADMIN_MANAGE_USER'
+    ) {
+      const ctx = await getAuthContext();
+      if (!ctx) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+      if (!ctx.isPlatformAdmin) {
+        return NextResponse.json(
+          { error: 'Platform Administrator authorization required.' },
+          { status: 403 }
+        );
+      }
+
+      if (body.action === 'ADMIN_MANAGE_USER') {
+        const targetUser = await prisma.user.findUnique({ where: { id: body.targetUserId } });
+        if (!targetUser) {
+          return NextResponse.json({ error: 'User not found.' }, { status: 404 });
+        }
+        const isTargetSuper =
+          targetUser.username?.toLowerCase() === 'admin' ||
+          targetUser.email.toLowerCase() === SUPPORT_CONTACT.email.toLowerCase();
+
+        if (body.operation === 'DELETE') {
+          if (isTargetSuper) {
+            return NextResponse.json(
+              { error: 'Primary Platform Administrator account cannot be deleted.' },
+              { status: 403 }
+            );
+          }
+          await prisma.$transaction(async (tx) => {
+            await tx.userSession.deleteMany({ where: { userId: targetUser.id } });
+            await tx.companyUser.deleteMany({ where: { userId: targetUser.id } });
+            await tx.user.delete({ where: { id: targetUser.id } });
+          });
+          await recordAudit({
+            companyId: ctx.company.id,
+            userId: ctx.user.id,
+            username: ctx.user.username,
+            userName: ctx.user.name,
+            module: 'USER_MANAGEMENT',
+            action: 'PLATFORM_ADMIN_DELETE_USER',
+            entityType: 'User',
+            entityId: targetUser.id,
+            reference: targetUser.username ?? targetUser.email,
+          });
+          return NextResponse.json({ ok: true, deleted: true });
+        }
+
+        const updateData: Record<string, unknown> = {};
+        if (body.name) updateData.name = body.name.trim();
+        if (body.username) updateData.username = body.username.toLowerCase().trim();
+        if (body.salesCode !== undefined) updateData.salesCode = body.salesCode || null;
+        if (typeof body.isActive === 'boolean') updateData.isActive = body.isActive;
+        if (body.newPassword) {
+          updateData.passwordHash = await hashPassword(body.newPassword);
+          updateData.credentialVaultEncrypted = encryptPayload(body.newPassword);
+          updateData.passwordChangedAt = new Date();
+          updateData.failedLoginAttempts = 0;
+          updateData.lockedUntil = null;
+        }
+        const updatedUser = await prisma.user.update({
+          where: { id: targetUser.id },
+          data: updateData,
+        });
+        await recordAudit({
+          companyId: ctx.company.id,
+          userId: ctx.user.id,
+          username: ctx.user.username,
+          userName: ctx.user.name,
+          module: 'USER_MANAGEMENT',
+          action: 'PLATFORM_ADMIN_UPDATE_USER',
+          entityType: 'User',
+          entityId: updatedUser.id,
+          reference: updatedUser.username ?? updatedUser.email,
+        });
+        return NextResponse.json({ ok: true, user: updatedUser });
+      }
+
+      // Company edit/delete 2-step security: Verify Admin Password first
+      const adminUser = await prisma.user.findUnique({ where: { id: ctx.user.id } });
+      if (!adminUser || !(await verifyPassword(body.adminPassword, adminUser.passwordHash))) {
+        return NextResponse.json(
+          { error: 'Invalid Administrator password.' },
+          { status: 403 }
+        );
+      }
+
+      const target = await prisma.company.findUnique({ where: { id: body.targetCompanyId } });
+      if (!target) {
+        return NextResponse.json({ error: 'Target company not found.' }, { status: 404 });
+      }
+
+      if (body.action === 'REQUEST_COMPANY_SECURITY_CODE') {
+        const rawSix = String(Math.floor(100000 + Math.random() * 900000));
+        await prisma.companySecurityApproval.create({
+          data: {
+            targetCompanyId: target.id,
+            requestedByUserId: ctx.user.id,
+            operation: body.operation,
+            codeHash: sha256Hex(rawSix),
+            expiresAt: new Date(Date.now() + 15 * 60_000),
+          },
+        });
+        const secMsg = `Security Verification Code for ${body.operation} on "${target.tradingName || target.name}": ${rawSix} (valid for 15 minutes). Only enter this code if you authorized this change.`;
+        await Promise.all([
+          sendAppEmail({
+            to: SUPPORT_CONTACT.email,
+            subject: `Security Approval Code (${body.operation}) — ${target.name}`,
+            text: secMsg,
+            companyId: target.id,
+            userId: ctx.user.id,
+            action: `COMPANY_SECURITY_CODE_${body.operation}`,
+          }),
+          createNotification({
+            companyId: ctx.company.id,
+            category: 'SYSTEM_ERROR',
+            severity: 'CRITICAL',
+            title: `Security Code for ${body.operation} (${target.name})`,
+            message: secMsg,
+            entityType: 'CompanySecurityApproval',
+            entityId: target.id,
+          }),
+        ]);
+        return NextResponse.json({
+          ok: true,
+          sentTo: SUPPORT_CONTACT.email,
+          devNotice: `Security approval code sent to ${SUPPORT_CONTACT.email} and logged in your Admin Security Notifications.`,
+        });
+      }
+
+      // Verify 6-digit email approval code
+      const expectedOp =
+        body.action === 'ADMIN_DELETE_COMPANY_SECURED' ? 'DELETE_COMPANY' : 'EDIT_COMPANY';
+      const approval = await prisma.companySecurityApproval.findFirst({
+        where: {
+          targetCompanyId: target.id,
+          requestedByUserId: ctx.user.id,
+          operation: expectedOp,
+          codeHash: sha256Hex(body.approvalCode.trim()),
+          usedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (!approval) {
+        return NextResponse.json(
+          { error: 'Invalid or expired Admin email security approval code.' },
+          { status: 403 }
+        );
+      }
+      await prisma.companySecurityApproval.update({
+        where: { id: approval.id },
+        data: { usedAt: new Date() },
+      });
+
+      if (body.action === 'ADMIN_UPDATE_COMPANY_SECURED') {
+        const updatedShop = await prisma.company.update({
+          where: { id: target.id },
+          data: {
+            name: body.name?.trim() || undefined,
+            tradingName: body.tradingName !== undefined ? body.tradingName : undefined,
+            email: body.email !== undefined ? body.email : undefined,
+            phone: body.phone !== undefined ? body.phone : undefined,
+            city: body.city !== undefined ? body.city : undefined,
+            address1: body.address1 !== undefined ? body.address1 : undefined,
+            planCode: body.planCode ?? undefined,
+            planBillingCycle: body.billingCycle ?? undefined,
+          },
+        });
+        await recordAudit({
+          companyId: target.id,
+          userId: ctx.user.id,
+          username: ctx.user.username,
+          userName: ctx.user.name,
+          module: 'COMPANY_MANAGEMENT',
+          action: 'SECURED_ADMIN_UPDATE_COMPANY',
+          entityType: 'Company',
+          entityId: target.id,
+          reference: updatedShop.name,
+        });
+        return NextResponse.json({ ok: true, shop: updatedShop });
+      }
+
+      // ADMIN_DELETE_COMPANY_SECURED
+      if (target.id === ctx.company.id) {
+        return NextResponse.json(
+          { error: 'Switch into another company first before deleting this workspace.' },
+          { status: 400 }
+        );
+      }
+      await prisma.company.delete({ where: { id: target.id } });
+      await recordAudit({
+        companyId: ctx.company.id,
+        userId: ctx.user.id,
+        username: ctx.user.username,
+        userName: ctx.user.name,
+        module: 'COMPANY_MANAGEMENT',
+        action: 'SECURED_ADMIN_DELETE_COMPANY',
+        entityType: 'Company',
+        entityId: target.id,
+        reference: target.name,
+      });
+      return NextResponse.json({ ok: true, deletedCompanyId: target.id });
     }
 
     if (body.action === 'ADMIN_CONTROL_SHOP') {
@@ -859,7 +1196,28 @@ export async function POST(req: NextRequest) {
 
       const targetPlan = PLAN_CATALOG[key.planCode as PlanCode] ?? PLAN_CATALOG.PREMIUM;
       const now = new Date();
-      const expiresAt = new Date(now.getTime() + key.durationDays * 24 * 60 * 60 * 1000);
+      const currentCompany = await prisma.company.findUnique({
+        where: { id: ctx.company.id },
+        select: {
+          planTrialEndsAt: true,
+          planActivatedByLicense: true,
+          planLicenseExpiresAt: true,
+        },
+      });
+      // Complete remaining 30-day free trial days FIRST, then start paid days cleanly after trial ends
+      const existingTrialEnd =
+        !currentCompany?.planActivatedByLicense &&
+        currentCompany?.planTrialEndsAt &&
+        currentCompany.planTrialEndsAt > now
+          ? currentCompany.planTrialEndsAt
+          : null;
+      const baseAnchor =
+        existingTrialEnd && existingTrialEnd > now
+          ? existingTrialEnd
+          : currentCompany?.planLicenseExpiresAt && currentCompany.planLicenseExpiresAt > now
+            ? currentCompany.planLicenseExpiresAt
+            : now;
+      const expiresAt = new Date(baseAnchor.getTime() + key.durationDays * 24 * 60 * 60 * 1000);
 
       const updated = await prisma.$transaction(async (tx) => {
         const claimed = await tx.planLicenseKey.updateMany({
@@ -881,7 +1239,7 @@ export async function POST(req: NextRequest) {
             planCode: targetPlan.code,
             planBillingCycle: key.billingCycle,
             planActivatedByLicense: true,
-            planTrialEndsAt: null,
+            planTrialEndsAt: existingTrialEnd,
             planLicenseExpiresAt: expiresAt,
             planLicenseCodeUsed: normalized,
           },

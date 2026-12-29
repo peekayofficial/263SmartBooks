@@ -32,7 +32,8 @@ import { POST as accountsPost, PATCH as accountsPatch, DELETE as accountsDelete 
 import { POST as journalsPost } from '@/app/api/accounting/journals/route';
 import { PATCH as periodsPatch } from '@/app/api/accounting/periods/route';
 import { POST as bankingPost } from '@/app/api/accounting/banking/route';
-import { POST as customersPost } from '@/app/api/sales/customers/route';
+import { POST as customersPost, DELETE as customersDelete } from '@/app/api/sales/customers/route';
+import { POST as emailDocPost } from '@/app/api/documents/email/route';
 import { POST as suppliersPost } from '@/app/api/purchasing/suppliers/route';
 import { GET as productsGet, POST as productsPost } from '@/app/api/inventory/products/route';
 import { POST as inventoryOpsPost } from '@/app/api/inventory/operations/route';
@@ -1364,7 +1365,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     expect(syncBody1.summary.syncedCount).toBe(2);
     expect(syncBody1.idMap['local-cust-temp-1']).toBeDefined();
     const syncedInvNumber = syncBody1.results[1].serverDocNumber as string;
-    expect(syncedInvNumber).toMatch(/^INV\d+/);
+    expect(syncedInvNumber).toMatch(/^[A-Z]{2}I\d{5}$/);
 
     // Replaying exact same clientTxId batch must be idempotent (DUPLICATE_SKIPPED — never creates a 2nd invoice)
     const replayRes = await syncPost(
@@ -1897,6 +1898,221 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
         await prisma.user.delete({ where: { id: platAdmin.id } }).catch(() => {});
       } else {
         await prisma.user.update({ where: { id: platAdmin.id }, data: { passwordHash: origHash } }).catch(() => {});
+      }
+    }
+  }, 45000);
+
+  it('263 Smart Books Master Upgrades: Shared 2-letter sequence, Card Swipe Ref, Admin-Only Price/Discount, Trial+PIN Stacking, Customer Delete & Secured Company Control', async () => {
+    const ownerRes = await loginAs(ownerUsername, ownerPassword, companyId);
+    expect(ownerRes.status).toBe(200);
+
+    // 1. 2-letter prefix sequential numbering shared across 263 Accounts and 263 POS
+    const q1 = await salesDocsPost(
+      makeReq('/api/sales/documents', 'POST', {
+        docType: 'QUOTATION',
+        docDate: '2026-12-28',
+        branchId,
+        warehouseId,
+        customerId,
+        salesCode: 'SALES2',
+        currencyCode: 'USD',
+        pricingMode: 'INCLUSIVE',
+        postImmediately: false,
+        lines: [{ productId: fifoProductId, itemCode: 'PNL-FIFO', description: '550W Solar Panel (FIFO)', qty: 1, unitPriceForeign: 115, discountPct: 0, taxRate: 15 }],
+      })
+    );
+    expect(q1.status).toBe(201);
+    const q1Doc = (await q1.json()).document;
+    // "Audit Corp A..." -> "ACQ00..."
+    expect(q1Doc.docNumber).toMatch(/^[A-Z]{2}Q\d{5}$/);
+
+    // 2. Cashier non-admin checks: Card without swipe receipt ref rejected; Price override & Discount rejected (403)
+    await loginAs(cashierUsername, cashierPassword, companyId);
+    const shiftOpenRes = await posPost(
+      makeReq('/api/pos', 'POST', {
+        action: 'OPEN_SHIFT',
+        branchId,
+        warehouseId,
+        openingFloatBase: 100,
+      })
+    );
+    expect(shiftOpenRes.status).toBe(201);
+    const tempShiftId = (await shiftOpenRes.json()).shift.id;
+
+    const cardNoRef = await posPost(
+      makeReq('/api/pos', 'POST', {
+        action: 'SALE',
+        shiftId: tempShiftId,
+        salesmanCode: 'SALES1',
+        currencyCode: 'USD',
+        pricingMode: 'INCLUSIVE',
+        tenderedForeign: 115,
+        lines: [{ productId: fifoProductId, qty: 1, unitPriceForeign: 115, taxRate: 15 }],
+        payments: [{ paymentMethod: 'CARD', amountForeign: 115 }],
+      })
+    );
+    expect(cardNoRef.status).toBe(400);
+
+    const cashierDiscountTry = await posPost(
+      makeReq('/api/pos', 'POST', {
+        action: 'SALE',
+        shiftId: tempShiftId,
+        salesmanCode: 'SALES1',
+        currencyCode: 'USD',
+        pricingMode: 'INCLUSIVE',
+        overallDiscountPct: 10,
+        tenderedForeign: 103.5,
+        lines: [{ productId: fifoProductId, qty: 1, unitPriceForeign: 115, discountPct: 10, taxRate: 15 }],
+        payments: [{ paymentMethod: 'CASH', amountForeign: 103.5 }],
+      })
+    );
+    expect(cashierDiscountTry.status).toBe(400);
+
+    const cashierPriceOverrideTry = await posPost(
+      makeReq('/api/pos', 'POST', {
+        action: 'SALE',
+        shiftId: tempShiftId,
+        salesmanCode: 'SALES1',
+        currencyCode: 'USD',
+        pricingMode: 'INCLUSIVE',
+        tenderedForeign: 50,
+        lines: [{ productId: fifoProductId, qty: 1, unitPriceForeign: 50, taxRate: 15 }],
+        payments: [{ paymentMethod: 'CASH', amountForeign: 50 }],
+      })
+    );
+    expect(cashierPriceOverrideTry.status).toBe(400);
+
+    // 3. Customer Create -> Delete (for owner) + Email Document audit endpoint
+    await loginAs(ownerUsername, ownerPassword, companyId);
+    const disposableCustRes = await customersPost(
+      makeReq('/api/sales/customers', 'POST', {
+        code: `DELCUST-${suffix}`,
+        name: 'Temp Delete Customer',
+        currencyCode: 'USD',
+        creditLimit: 500,
+      })
+    );
+    expect(disposableCustRes.status).toBe(201);
+    const disposableCustId = (await disposableCustRes.json()).customer.id;
+
+    const delCustRes = await customersDelete(
+      makeReq(`/api/sales/customers?id=${encodeURIComponent(disposableCustId)}`, 'DELETE')
+    );
+    expect(delCustRes.status).toBe(200);
+    expect((await delCustRes.json()).deleted).toBe(true);
+
+    const emailRes = await emailDocPost(
+      makeReq('/api/documents/email', 'POST', {
+        toEmail: 'customer@example.com',
+        docNumber: q1Doc.docNumber,
+        docType: 'QUOTATION',
+        totalFormatted: '$115.00',
+        customerName: 'Audit Customer',
+      })
+    );
+    expect(emailRes.status).toBe(200);
+    expect((await emailRes.json()).mailtoFallback).toContain('mailto:');
+
+    // 4. Register new shop with startingPlan, stack a 30-day PAID key on top of trial, then delete cleanly via Platform Admin Security Code
+    const { resolveEffectivePlanState } = await import('@/lib/plans');
+    const trialStart = new Date();
+    const trialEnd = new Date(trialStart.getTime() + 20 * 86_400_000);
+    const stackedLicenseEnd = new Date(trialEnd.getTime() + 30 * 86_400_000);
+    const stackedState = resolveEffectivePlanState({
+      planCode: 'BUSINESS',
+      planBillingCycle: 'MONTHLY',
+      planTrialEndsAt: trialEnd,
+      planActivatedByLicense: true,
+      planLicenseExpiresAt: stackedLicenseEnd,
+    });
+    expect(stackedState.isOnTrial).toBe(true);
+    expect(stackedState.stackedPaidAfterTrial).toBe(true);
+    expect(stackedState.licenseDaysLeft).toBeGreaterThanOrEqual(49);
+
+    const scratchEmail = `scratch_${suffix}@263test.co.zw`;
+    const scratchRegRes = await registerPost(
+      makeReq('/api/auth/register', 'POST', {
+        email: scratchEmail,
+        password: 'Scratch@Password2026!',
+        companyName: `Print Circuit ${suffix}`,
+        baseCurrencyCode: 'USD',
+        startingPlan: 'TRIAL_30D',
+      })
+    );
+    expect(scratchRegRes.status).toBe(201);
+    const scratchBody = await scratchRegRes.json();
+    createdCompanyIds.push(scratchBody.companyId);
+    createdUserIds.push(scratchBody.user.id);
+
+    // Ensure platform admin account exists temporarily if needed for Secured Company Delete test
+    const existingAdmin = await prisma.user.findUnique({ where: { username: 'admin' } });
+    let createdAdminHere = false;
+    const origAdminHash = existingAdmin?.passwordHash ?? '';
+    const admPass = 'PlatSec@2026!';
+    const admHash = await (await import('bcryptjs')).default.hash(admPass, 10);
+    const admUser = existingAdmin
+      ? await prisma.user.update({ where: { id: existingAdmin.id }, data: { passwordHash: admHash } })
+      : await (async () => {
+          createdAdminHere = true;
+          const u = await prisma.user.create({
+            data: {
+              username: 'admin',
+              email: 'admin@263smartbooks.co.zw',
+              name: 'Percival Kufamusarira',
+              passwordHash: admHash,
+            },
+          });
+          await prisma.companyUser.create({
+            data: { companyId: companyBId, userId: u.id, role: 'SYSTEM_ADMIN', permissions: {} },
+          });
+          return u;
+        })();
+
+    try {
+      await loginAs('admin', admPass);
+      const secReqRes = await shopPost(
+        makeReq('/api/shop', 'POST', {
+          action: 'REQUEST_COMPANY_SECURITY_CODE',
+          targetCompanyId: scratchBody.companyId,
+          operation: 'DELETE_COMPANY',
+          adminPassword: admPass,
+        })
+      );
+      expect(secReqRes.status).toBe(200);
+
+      // Bad security code must fail (403)
+      const badDelRes = await shopPost(
+        makeReq('/api/shop', 'POST', {
+          action: 'ADMIN_DELETE_COMPANY_SECURED',
+          targetCompanyId: scratchBody.companyId,
+          adminPassword: admPass,
+          approvalCode: '000000',
+        })
+      );
+      expect(badDelRes.status).toBe(403);
+
+      // Extract issued 6-digit approval code from Admin Notification and delete scratch company cleanly
+      const secNotif = await prisma.notification.findFirst({
+        where: { entityType: 'CompanySecurityApproval', entityId: scratchBody.companyId },
+        orderBy: { createdAt: 'desc' },
+      });
+      const codeMatch = secNotif?.message?.match(/:\s*(\d{6})\b/);
+      expect(codeMatch?.[1]).toBeDefined();
+      const goodDelRes = await shopPost(
+        makeReq('/api/shop', 'POST', {
+          action: 'ADMIN_DELETE_COMPANY_SECURED',
+          targetCompanyId: scratchBody.companyId,
+          adminPassword: admPass,
+          approvalCode: codeMatch![1],
+        })
+      );
+      expect(goodDelRes.status).toBe(200);
+    } finally {
+      if (createdAdminHere) {
+        await prisma.companyUser.deleteMany({ where: { userId: admUser.id } }).catch(() => {});
+        await prisma.user.delete({ where: { id: admUser.id } }).catch(() => {});
+      } else {
+        await prisma.user.update({ where: { id: admUser.id }, data: { passwordHash: origAdminHash } }).catch(() => {});
       }
     }
   }, 45000);

@@ -81,6 +81,11 @@ export interface AppSessionData {
     logoUrl: string | null;
     zimraIntegrationMode: string;
     fiscalYearStartMonth: number;
+    planCode?: string;
+    planBillingCycle?: string;
+    planTrialEndsAt?: string | null;
+    planActivatedByLicense?: boolean;
+    planLicenseExpiresAt?: string | null;
     invoiceTemplateJson: InvoiceTemplateSettings | null;
     backupScheduleJson?: {
       frequency?: 'MANUAL' | 'DAILY' | 'WEEKLY' | 'MONTHLY';

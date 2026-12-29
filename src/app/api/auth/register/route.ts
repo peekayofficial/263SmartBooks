@@ -7,7 +7,10 @@ import { validateStrongPassword } from '@/lib/security';
 import { getDefaultModuleMatrixForRole, getDefaultPermissionsForRole } from '@/lib/permissions';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
-import { FIRST_TIME_TRIAL_DAYS, getPlanDefinition } from '@/lib/plans';
+import { FIRST_TIME_TRIAL_DAYS, getPlanDefinition, SUPPORT_CONTACT } from '@/lib/plans';
+import { encryptPayload } from '@/lib/crypto';
+import { sendAppEmail } from '@/lib/mailer';
+import { defaultPrefixForCompanyDoc } from '@/lib/sequence';
 
 const registerSchema = z
   .object({
@@ -29,6 +32,9 @@ const registerSchema = z
     email: z.string().email(),
     password: z.string().min(8).max(128),
     baseCurrencyCode: z.enum(['USD', 'ZIG', 'ZAR', 'GBP', 'EUR']).default('USD'),
+    startingPlan: z
+      .enum(['TRIAL_30D', 'TRIAL_PREMIUM_30D', 'FREE', 'BASIC', 'BUSINESS', 'PREMIUM'])
+      .default('TRIAL_30D'),
   })
   .refine(
     (d) => Boolean(d.joinCode?.trim()) || Boolean(d.companyName && d.companyName.trim().length >= 2),
@@ -87,6 +93,7 @@ export async function POST(req: NextRequest) {
     }
 
     const passwordHash = await hashPassword(body.password);
+    const credentialVaultEncrypted = encryptPayload(body.password);
 
     // Optional path: Joining someone else's shop with a code during sign-up
     const joinCode = body.joinCode?.trim().toUpperCase();
@@ -116,6 +123,7 @@ export async function POST(req: NextRequest) {
             email,
             name: derived.fullName,
             passwordHash,
+            credentialVaultEncrypted,
             salesCode: username.slice(0, 6).toUpperCase(),
           },
         });
@@ -186,9 +194,17 @@ export async function POST(req: NextRequest) {
           baseCurrencyCode: baseCurr,
           vatEnabled: true,
           defaultTaxRate: 15.0,
-          planCode: 'PREMIUM',
+          planCode:
+            body.startingPlan === 'TRIAL_30D' || body.startingPlan === 'TRIAL_PREMIUM_30D'
+              ? 'PREMIUM'
+              : body.startingPlan === 'FREE'
+                ? 'FREE'
+                : 'PREMIUM',
           planBillingCycle: 'MONTHLY',
-          planTrialEndsAt: new Date(Date.now() + FIRST_TIME_TRIAL_DAYS * 24 * 60 * 60 * 1000),
+          planTrialEndsAt:
+            body.startingPlan === 'FREE'
+              ? null
+              : new Date(Date.now() + FIRST_TIME_TRIAL_DAYS * 24 * 60 * 60 * 1000),
           planActivatedByLicense: false,
           invoiceTemplateJson: {
             accentColor: '#EC008C',
@@ -335,11 +351,10 @@ export async function POST(req: NextRequest) {
       });
 
       const docSeqs = [
-        ['QUOTATION', 'QTN'],
-        ['PROFORMA', 'PRO'],
+        ['QUOTATION', defaultPrefixForCompanyDoc(compName, 'QUOTATION')],
         ['SALES_ORDER', 'SO'],
-        ['TAX_INVOICE', 'INV'],
-        ['CREDIT_NOTE', 'CN'],
+        ['TAX_INVOICE', defaultPrefixForCompanyDoc(compName, 'TAX_INVOICE')],
+        ['CREDIT_NOTE', defaultPrefixForCompanyDoc(compName, 'CREDIT_NOTE')],
         ['DELIVERY_NOTE', 'DN'],
         ['CUSTOMER_RECEIPT', 'REC'],
         ['PURCHASE_ORDER', 'PO'],
@@ -377,6 +392,7 @@ export async function POST(req: NextRequest) {
           email,
           name: derived.fullName,
           passwordHash,
+          credentialVaultEncrypted,
           salesCode: username.slice(0, 6).toUpperCase(),
         },
       });
@@ -410,8 +426,48 @@ export async function POST(req: NextRequest) {
       entityType: 'User',
       entityId: result.user.id,
       reference: result.user.username ?? result.user.email,
-      details: { companyName: result.company.name, role: 'BUSINESS_OWNER' },
+      details: {
+        companyName: result.company.name,
+        role: 'BUSINESS_OWNER',
+        selectedStartingPlan: body.startingPlan,
+      },
     });
+
+    // Send confirmation welcome email to the newly registered customer email & alert Admin
+    const selectedPlanNote =
+      body.startingPlan === 'FREE'
+        ? 'Free Plan'
+        : body.startingPlan === 'TRIAL_30D'
+          ? '30-Day Free Premium Trial'
+          : `30-Day Free Premium Trial (requested ${body.startingPlan} plan after trial / via 18-digit PIN)`;
+    await Promise.all([
+      sendAppEmail({
+        to: result.user.email,
+        subject: `Welcome to 263 Smart Books — Confirm your shop "${result.company.tradingName || result.company.name}"`,
+        text: [
+          `Hello ${result.user.name},`,
+          '',
+          `Your shop "${result.company.tradingName || result.company.name}" is now registered on 263 Smart Books.`,
+          `Join Code for Staff: ${generatedShopCode}`,
+          `Document Prefix: ${defaultPrefixForCompanyDoc(compName, 'QUOTATION')} / ${defaultPrefixForCompanyDoc(compName, 'TAX_INVOICE')} / ${defaultPrefixForCompanyDoc(compName, 'CREDIT_NOTE')}`,
+          `Active Plan: ${selectedPlanNote}`,
+          '',
+          `For 18-digit licence PINs or help, contact Admin on ${SUPPORT_CONTACT.helplineDisplay} (${SUPPORT_CONTACT.email}).`,
+          `WhatsApp Community: ${SUPPORT_CONTACT.whatsappGroupUrl}`,
+        ].join('\n'),
+        companyId: result.company.id,
+        userId: result.user.id,
+        userName: result.user.name,
+        action: 'CONFIRMATION_EMAIL_NEW_COMPANY',
+      }),
+      sendAppEmail({
+        to: SUPPORT_CONTACT.email,
+        subject: `New Shop Registered: ${result.company.name} (${result.user.email})`,
+        text: `New shop "${result.company.name}" registered by ${result.user.name} (${result.user.email}). Selected option: ${selectedPlanNote}.`,
+        companyId: result.company.id,
+        action: 'ADMIN_ALERT_NEW_COMPANY',
+      }),
+    ]);
 
     return NextResponse.json(
       {
@@ -424,6 +480,7 @@ export async function POST(req: NextRequest) {
         companyId: result.company.id,
         companyName: result.company.name,
         role: UserRole.BUSINESS_OWNER,
+        confirmationEmailSentTo: result.user.email,
       },
       { status: 201 }
     );
