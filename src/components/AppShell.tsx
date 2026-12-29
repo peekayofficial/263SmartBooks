@@ -452,8 +452,8 @@ export function AppShell({
     >
       {/* Top Application Menu Bar (263 Accounts & POS Suite) */}
       <header className="sticky top-0 z-40 no-print shadow-sm">
-        <div className="bg-[#0f172a] text-slate-100 px-3 lg:px-4 h-11 flex items-center justify-between gap-2 border-b border-slate-800">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="bg-[#0f172a] text-slate-100 px-2.5 sm:px-3 lg:px-4 h-11 flex items-center justify-between gap-2 border-b border-slate-800">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink">
             <button
               type="button"
               onClick={() => setMobileOpen((v) => !v)}
@@ -463,8 +463,8 @@ export function AppShell({
               {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
 
-            <Link href="/" className="flex items-center gap-2 shrink-0">
-              <BrandLogo />
+            <Link href="/" className="flex items-center gap-2 min-w-0 shrink">
+              <BrandLogo className="max-h-6 sm:max-h-7 w-auto" />
             </Link>
 
             {/* Desktop Dropdown Menus: Process | Maintain | Query & Reports | Payroll | Setup */}
@@ -571,7 +571,7 @@ export function AppShell({
                 value={session.company.id}
                 onChange={(e) => void handleSwitchCompany(e.target.value)}
                 title="Switch Active Workspace"
-                className="hidden md:block bg-slate-800 text-[11px] text-white rounded px-2 py-1 border border-slate-700 max-w-[155px] xl:max-w-[190px]"
+                className="hidden lg:block bg-slate-800 text-[11px] text-white rounded px-2 py-1 border border-slate-700 max-w-[155px] xl:max-w-[190px]"
               >
                 {session.companies.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -583,7 +583,7 @@ export function AppShell({
             ) : (
               <Link
                 href="/shop"
-                className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[11px] text-slate-200 hover:border-blue-500 truncate max-w-[140px] xl:max-w-[180px]"
+                className="hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[11px] text-slate-200 hover:border-blue-500 truncate max-w-[140px] xl:max-w-[180px]"
                 title={session.company.tradingName || session.company.name}
               >
                 <Store className="h-3 w-3 text-sky-400 shrink-0" />
@@ -842,6 +842,24 @@ export function AppShell({
             }}
             onTouchEnd={() => {
               if (drawerSwipeOffset < -60) {
+                setMobileOpen(false);
+              }
+              setDrawerSwipeOffset(0);
+              drawerTouchStartRef.current = null;
+            }}
+            onPointerDown={(e) => {
+              if (e.pointerType === 'touch') return;
+              drawerTouchStartRef.current = e.clientX;
+            }}
+            onPointerMove={(e) => {
+              if (e.pointerType === 'touch' || drawerTouchStartRef.current === null) return;
+              const delta = e.clientX - drawerTouchStartRef.current;
+              if (delta < 0) {
+                setDrawerSwipeOffset(Math.max(-280, delta));
+              }
+            }}
+            onPointerUp={() => {
+              if (drawerSwipeOffset < -50) {
                 setMobileOpen(false);
               }
               setDrawerSwipeOffset(0);

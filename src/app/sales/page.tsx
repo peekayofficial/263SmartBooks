@@ -1446,7 +1446,7 @@ export default function SalesPage() {
 
             {/* 263 Accounts Spreadsheet Grid */}
             <div className="overflow-x-auto border border-slate-500 dark:border-slate-700 bg-white dark:bg-slate-900 min-h-[140px]">
-              <table className="w-full text-[11px] border-collapse">
+              <table className="w-full min-w-[820px] text-[11px] border-collapse">
                 <thead>
                   <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-400 dark:border-slate-700 text-slate-700 dark:text-slate-200 divide-x divide-slate-300 dark:divide-slate-700">
                     <th className="p-1.5 text-left w-24 font-semibold">Type</th>
@@ -1454,7 +1454,7 @@ export default function SalesPage() {
                     <th className="p-1.5 text-left font-semibold">Description</th>
                     <th className="p-1.5 text-center w-16 font-semibold">Unit</th>
                     <th className="p-1.5 text-right w-20 font-semibold">Quantity</th>
-                    <th className="p-1.5 text-center w-16 font-semibold">Tax</th>
+                    <th className="p-1.5 text-center w-24 font-semibold">Tax</th>
                     <th className="p-1.5 text-right w-24 font-semibold">
                       {pricingMode === 'INCLUSIVE' ? 'Inc Price' : 'Exc Price'}
                     </th>
