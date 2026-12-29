@@ -14,7 +14,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: '263smartbooks — Business Accounting, Inventory, POS & Payroll',
+  title: '263smartbooks — 263 Accounts & POS Suite',
   applicationName: '263smartbooks',
   description:
     'Centralised double-entry accounting, multi-warehouse inventory, POS, multi-currency, and Zimbabwe statutory payroll platform.',

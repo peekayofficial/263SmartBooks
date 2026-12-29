@@ -762,7 +762,7 @@ export default function SalesPage() {
     session?.currencies.find((c) => c.code === currencyCode)?.unitsPerBase ?? 1;
   const periodNumber = Number(docDate.slice(5, 7)) || 12;
 
-  // Pastel Partner color-coding per document type
+  // 263 Accounts color-coding per document type
   const docTheme =
     docType === 'TAX_INVOICE'
       ? {
@@ -1444,7 +1444,7 @@ export default function SalesPage() {
               </button>
             </div>
 
-            {/* Pastel Partner Spreadsheet Grid */}
+            {/* 263 Accounts Spreadsheet Grid */}
             <div className="overflow-x-auto border border-slate-500 dark:border-slate-700 bg-white dark:bg-slate-900 min-h-[140px]">
               <table className="w-full text-[11px] border-collapse">
                 <thead>

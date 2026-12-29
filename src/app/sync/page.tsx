@@ -339,7 +339,7 @@ export default function SyncDashboardPage() {
   return (
     <AppShell
       title="Synchronisation, Financial Years & Device Control"
-      subtitle="Multi-device offline queue, conflict resolution, Pastel-style financial year databases & registered terminals"
+      subtitle="Multi-device offline queue, conflict resolution, annual financial year databases & registered terminals"
       actions={
         <div className="flex flex-wrap gap-2">
           <button
@@ -517,13 +517,13 @@ export default function SyncDashboardPage() {
         {loading && <span className="text-xs text-slate-400 ml-auto">Refreshing status...</span>}
       </div>
 
-      {/* Section 1: Company Financial Year Databases (Pastel Style) */}
+      {/* Section 1: Company Financial Year Databases */}
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden mb-5">
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/60">
           <div>
             <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <CalendarDays className="h-4 w-4 text-blue-600" />
-              Company Financial Year Databases (Sage Pastel Style)
+              Company Financial Year Databases
             </h2>
             <p className="text-xs text-slate-500">
               Separate annual accounting databases ({fiscalYears.map((y) => y.databaseName || y.name).join(', ') || currentDbLabel}). Prior years remain untouched for audit &amp; historical reporting.

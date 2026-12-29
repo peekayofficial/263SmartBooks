@@ -1552,7 +1552,7 @@ export default function PosPage() {
     }
   };
 
-  // Pastel POS Function-Key Shortcuts (F2 Cash, F3 EcoCash, F4 Card, F5 Save Quote, F6-F10 Tenders, F12 Reprint)
+  // 263 POS Function-Key Shortcuts (F2 Cash, F3 EcoCash, F4 Card, F5 Save Quote, F6-F10 Tenders, F12 Reprint)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (mode === 'SHIFTS') return;
@@ -1783,7 +1783,7 @@ export default function PosPage() {
   return (
     <AppShell
       title="263 POS"
-      subtitle="Everyday POS Till • Shared Pastel Sequence (QT / INV / CN) with 263 Accounts"
+      subtitle="Everyday POS Till • Shared 263 Accounts & POS Suite Sequence (QT / INV / CN)"
       actions={
         <div className="flex flex-wrap items-center gap-2 no-print relative">
           <span
@@ -1932,10 +1932,10 @@ export default function PosPage() {
         </div>
       }
     >
-      {/* Reprint POS Documents Window (Pastel POS Two-Pane Preview Style) */}
+      {/* Reprint POS Documents Window (263 POS Two-Pane Preview) */}
       {showReprintModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-5 no-print">
-          <div className="w-full max-w-4xl bg-[#eceef2] dark:bg-slate-900 rounded-xl border-2 border-slate-400 dark:border-slate-700 shadow-2xl overflow-hidden text-xs">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-2 sm:p-5 no-print">
+          <div className="w-full max-w-4xl max-h-[92vh] flex flex-col bg-[#eceef2] dark:bg-slate-900 rounded-xl border-2 border-slate-400 dark:border-slate-700 shadow-2xl overflow-hidden text-xs">
             <div className="px-4 py-2.5 bg-gradient-to-r from-[#0f172a] via-[#1e3a8a] to-[#2563eb] text-white flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-sm">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1995,7 +1995,7 @@ export default function PosPage() {
                     />
                   </div>
 
-                  {/* Two-Pane Body matching Pastel Reprint Window */}
+                  {/* Two-Pane Body matching 263 Reprint Window */}
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
                     <div className="lg:col-span-6 flex flex-col gap-2">
                       <div className="bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-700 h-72 overflow-y-auto">
@@ -2323,7 +2323,7 @@ export default function PosPage() {
                     </table>
                   </div>
 
-                  {/* Show Details Checkbox matching Pastel Reference Document window */}
+                  {/* Show Details Checkbox matching 263 Reference Document window */}
                   <div className="flex items-center justify-between">
                     <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
                       <input
@@ -2681,7 +2681,7 @@ export default function PosPage() {
         </div>
       )}
 
-      {/* Main Color-Coded Pastel POS Till Frame */}
+      {/* Main Color-Coded 263 POS Till Frame */}
       {mode !== 'SHIFTS' ? (
         <div className={`border-2 rounded-xl shadow-md overflow-hidden no-print ${tillTheme.shellBorder}`}>
           {/* Top Chrome Band */}
@@ -3158,26 +3158,26 @@ export default function PosPage() {
                 </div>
               </div>
 
-              <div className="lg:col-span-8 grid grid-cols-3 gap-2">
-                <div className="bg-white/95 dark:bg-slate-900 text-black dark:text-white rounded border border-black/30 p-2 flex flex-col justify-between text-right">
+              <div className="lg:col-span-8 grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div className="col-span-2 sm:col-span-1 bg-white/95 dark:bg-slate-900 text-black dark:text-white rounded border border-black/30 p-2 flex flex-col justify-between text-right min-w-0">
                   <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300">Total Due</div>
-                  <div className="text-xl sm:text-2xl lg:text-3xl font-bold font-mono-num">
+                  <div className="text-xl sm:text-2xl lg:text-3xl font-bold font-mono-num truncate">
                     {formatMoney(cartTotals.total, baseCurr)}
                   </div>
                 </div>
 
-                <div className="bg-white/95 dark:bg-slate-900 text-black dark:text-white rounded border border-black/30 p-2 flex flex-col justify-between text-right">
+                <div className="bg-white/95 dark:bg-slate-900 text-black dark:text-white rounded border border-black/30 p-2 flex flex-col justify-between text-right min-w-0">
                   <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
                     Tendered {totalTenderedEntered > 0 ? '(Entered)' : ''}
                   </div>
-                  <div className="text-xl sm:text-2xl lg:text-3xl font-bold font-mono-num text-blue-700 dark:text-emerald-400">
+                  <div className="text-base sm:text-2xl lg:text-3xl font-bold font-mono-num text-blue-700 dark:text-emerald-400 truncate">
                     {formatMoney(mode === 'QUOTATION' ? 0 : displayTendered, baseCurr)}
                   </div>
                 </div>
 
-                <div className="bg-white/95 dark:bg-slate-900 text-black dark:text-white rounded border border-black/30 p-2 flex flex-col justify-between text-right">
+                <div className="bg-white/95 dark:bg-slate-900 text-black dark:text-white rounded border border-black/30 p-2 flex flex-col justify-between text-right min-w-0">
                   <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300">Change</div>
-                  <div className="text-xl sm:text-2xl lg:text-3xl font-bold font-mono-num text-amber-700 dark:text-amber-400">
+                  <div className="text-base sm:text-2xl lg:text-3xl font-bold font-mono-num text-amber-700 dark:text-amber-400 truncate">
                     {formatMoney(mode === 'QUOTATION' ? 0 : changeDue, baseCurr)}
                   </div>
                 </div>
@@ -3186,7 +3186,7 @@ export default function PosPage() {
           </div>
 
           {/* Customer / CASH Banner Strip */}
-          <div className={`px-4 py-1 border-y flex items-center justify-between text-xs font-bold ${tillTheme.bannerBar}`}>
+          <div className={`px-3 sm:px-4 py-1 border-y flex flex-wrap items-center justify-between gap-1.5 text-xs font-bold ${tillTheme.bannerBar}`}>
             <span>
               {custDetails.name || selectedCustomer?.name || 'CASH'}
               {salesmanName ? ` • ${salesmanCode.replace('SALES', 'Sales ')} (${salesmanName})` : ''}
@@ -3502,7 +3502,7 @@ export default function PosPage() {
             </div>
           </div>
 
-          {/* Bottom Pastel POS Chrome Bar: 5 Clean Payment Columns (with Dropdown for Extra Wallets/Bank) + <F12> Reprint & Edit */}
+          {/* Bottom 263 POS Chrome Bar: 5 Clean Payment Columns (with Dropdown for Extra Wallets/Bank) + <F12> Reprint & Edit */}
           <div className={`p-2.5 border-t border-black/25 space-y-2 ${tillTheme.chromeBand}`}>
             {mode === 'QUOTATION' ? (
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3687,7 +3687,7 @@ export default function PosPage() {
                   })()}
 
                   {/* 5. On Account <F9> (Auto-fills Charged Amount when Clicked) */}
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-1 col-span-2 sm:col-span-1">
                     <button
                       type="button"
                       disabled={cart.length === 0}
@@ -3748,7 +3748,7 @@ export default function PosPage() {
               </>
             )}
 
-            {/* Pastel Bottom Utility Strip: <F12> Reprint | Edit | Clear/Next */}
+            {/* Bottom 263 POS Utility Strip: <F12> Reprint | Edit | Clear/Next */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-black/15">
               <div className="flex flex-wrap items-center gap-1.5">
                 <button

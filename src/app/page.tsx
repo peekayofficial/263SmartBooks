@@ -930,7 +930,7 @@ export default function WorkspacePage() {
               <StatBox label="Supplier Balances (AP)" value={masked(formatMoney(data.kpis.outstandingPayables, baseCurr))} />
               <StatBox label="Inventory Valuation" value={masked(formatMoney(data.kpis.inventoryValuation, baseCurr))} />
               <StatBox
-                label="Active Partners"
+                label="Trading Contacts"
                 value={`${data.kpis.customersCount} / ${data.kpis.suppliersCount}`}
                 sub="Customers / Suppliers"
               />
@@ -957,7 +957,8 @@ export default function WorkspacePage() {
           {showTransactions && (
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 text-xs shadow-xs">
               <h3 className="font-bold mb-2">Recent General Ledger Transactions</h3>
-              <table className="w-full">
+              <div className="overflow-x-auto">
+              <table className="w-full min-w-[460px]">
                 <thead className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
                   <tr>
                     <th className="py-1.5">Date</th>
@@ -981,6 +982,7 @@ export default function WorkspacePage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </div>

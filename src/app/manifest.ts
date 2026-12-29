@@ -3,7 +3,7 @@ import type { MetadataRoute } from 'next';
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: '/',
-    name: '263smartbooks — Partner & POS Suite',
+    name: '263smartbooks — 263 Accounts & POS Suite',
     short_name: '263smartbooks',
     description:
       'Business Accounting, 263 POS, Multi-Warehouse Inventory, Multi-Currency & Zimbabwe Payroll.',

@@ -91,7 +91,7 @@ export default function SalesReportsPage() {
   return (
     <AppShell
       title="Sales Analysis & Reporting Suite"
-      subtitle="All 10 Pastel-grade sales reports with period comparison, filtering, Excel, CSV & PDF exports"
+      subtitle="All 10 comprehensive sales reports with period comparison, filtering, Excel, CSV & PDF exports"
       actions={
         data && (
           <div className="flex flex-wrap gap-1.5">
@@ -135,7 +135,7 @@ export default function SalesReportsPage() {
         )
       }
     >
-      {/* Pastel-style Sales Report Query Dialog */}
+      {/* 263 Accounts & POS Sales Report Query Dialog */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -162,7 +162,7 @@ export default function SalesReportsPage() {
         </div>
 
         <div className="p-4 space-y-4">
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-2">
             {SALES_REPORTS.map((r) => (
               <button
                 key={r.id}

@@ -188,7 +188,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, currentCompanyId: target.id });
     }
 
-    // CREATE_YEAR — Create new Pastel-style annual database preserving previous year 100%
+    // CREATE_YEAR — Create new annual accounting database preserving previous year 100%
     const sourceCompany = await prisma.company.findUniqueOrThrow({ where: { id: ctx.company.id } });
     const baseClean = sourceCompany.name.replace(/[^a-zA-Z0-9]/g, '') || 'Company';
     const groupKey = sourceCompany.companyGroupKey || `${baseClean.toLowerCase()}-${sourceCompany.id.slice(-6)}`;

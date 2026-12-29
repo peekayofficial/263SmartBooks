@@ -443,14 +443,14 @@ export function AppShell({
 
   return (
     <div
-      className="min-h-screen flex flex-col bg-[#e8ecf1] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100"
+      className="min-h-screen w-full overflow-x-clip flex flex-col bg-[#e8ecf1] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100"
       onClick={() => {
         if (openMenu) setOpenMenu(null);
         if (moreModulesOpen) setMoreModulesOpen(false);
         if (showAlerts) setShowAlerts(false);
       }}
     >
-      {/* Top Application Menu Bar (Pastel-inspired clean menu + modern 263 badge) */}
+      {/* Top Application Menu Bar (263 Accounts & POS Suite) */}
       <header className="sticky top-0 z-40 no-print shadow-sm">
         <div className="bg-[#0f172a] text-slate-100 px-3 lg:px-4 h-11 flex items-center justify-between gap-2 border-b border-slate-800">
           <div className="flex items-center gap-3 min-w-0">
@@ -618,7 +618,7 @@ export function AppShell({
               </button>
 
               {showAlerts && (
-                <div className="absolute right-0 top-full mt-1.5 w-80 sm:w-96 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-lg border border-slate-200 dark:border-slate-700 shadow-2xl z-50 overflow-hidden">
+                <div className="absolute right-0 top-full mt-1.5 w-[calc(100vw-1rem)] max-w-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-lg border border-slate-200 dark:border-slate-700 shadow-2xl z-50 overflow-hidden">
                   <div className="px-3 py-2 bg-[#0f172a] text-white flex items-center justify-between text-xs font-bold">
                     <span>Notifications ({unreadAlerts} unread)</span>
                     <div className="flex items-center gap-2">
@@ -942,7 +942,7 @@ export function AppShell({
       )}
 
       {/* Clean Window Subheader + Universal Back Arrow + Expiry Alert */}
-      <main className="flex-1 p-3 sm:p-4 lg:p-6 pb-20 md:pb-6 max-w-[1380px] w-full mx-auto">
+      <main className="flex-1 p-2.5 sm:p-4 lg:p-6 pb-24 md:pb-6 max-w-[1440px] w-full mx-auto min-w-0">
         {(() => {
           const eff = resolveEffectivePlanState(session.company);
           if (!eff.expiringWithinFiveDays || dismissedExpiryPopup) return null;

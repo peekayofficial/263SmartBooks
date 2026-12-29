@@ -2628,7 +2628,7 @@ export default function SettingsPage() {
                 Shared Document Number Sequences (263 POS &amp; 263 Accounts)
               </h2>
               <p className="text-slate-500">
-                Quotations, Tax Invoices, and Credit Notes / Returns share one continuous Pastel-style sequence across 263 POS and 263 Accounts.
+                Quotations, Tax Invoices, and Credit Notes / Returns share one continuous sequence across 263 POS and 263 Accounts.
               </p>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
