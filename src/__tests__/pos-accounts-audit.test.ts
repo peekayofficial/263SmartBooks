@@ -2597,6 +2597,18 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
         const actJson = await actRes.json();
         expect(actJson.activity.company.email).toBe(updatedZwEmail);
         expect(actJson.activity.logs.length).toBeGreaterThanOrEqual(1);
+
+        // Verify handleApiError maps unreachable Prisma server errors to HTTP 503 (offline fallback) without leaking Prisma query internals
+        const { handleApiError } = await import('@/lib/api-utils');
+        const dbErrRes = handleApiError(
+          new Error(
+            "Invalid `prisma.user.findMany()` invocation:\nCan't reach database server at `pooled.db.prisma.io:5432`\nPlease make sure your database server is running at `pooled.db.prisma.io:5432`."
+          )
+        );
+        expect(dbErrRes.status).toBe(503);
+        const dbErrJson = await dbErrRes.json();
+        expect(dbErrJson.code).toBe('DB_UNAVAILABLE');
+        expect(dbErrJson.error).not.toContain('prisma.user.findMany');
       } finally {
         if (existingAdm && prevPassHash) {
           await prisma.user.update({

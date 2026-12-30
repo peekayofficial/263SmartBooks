@@ -26,15 +26,21 @@ export async function GET() {
   } catch (err) {
     const latencyMs = Date.now() - startedAt;
     const message = err instanceof Error ? err.message : 'Database connection error';
+    const isUnreachable =
+      message.includes("Can't reach database server") ||
+      message.includes('pooled.db.prisma.io') ||
+      message.includes('ECONNREFUSED');
     return NextResponse.json(
       {
         ok: false,
         status: 'degraded',
-        database: 'disconnected',
+        database: isUnreachable ? 'suspended_or_unreachable' : 'disconnected',
         latencyMs,
         error: message.includes('DATABASE_URL')
           ? 'DATABASE_URL is not configured'
-          : 'Database unavailable',
+          : isUnreachable
+            ? 'Database server unreachable or suspended (check Vercel Storage -> Prisma Postgres)'
+            : 'Database unavailable',
         timestamp: new Date().toISOString(),
       },
       { status: 503 }

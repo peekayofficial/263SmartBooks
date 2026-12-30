@@ -1,5 +1,23 @@
 import { PrismaClient } from '@prisma/client';
 
+function withSafePoolParams(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    if (!u.searchParams.has('connect_timeout')) {
+      u.searchParams.set('connect_timeout', '10');
+    }
+    if (!u.searchParams.has('pool_timeout')) {
+      u.searchParams.set('pool_timeout', '15');
+    }
+    if (process.env.VERCEL === '1' && !u.searchParams.has('connection_limit')) {
+      u.searchParams.set('connection_limit', '5');
+    }
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
 function resolveDatabaseUrl(): string | undefined {
   const directCandidates = [
     process.env.DATABASE_URL_POOLED,
@@ -11,7 +29,7 @@ function resolveDatabaseUrl(): string | undefined {
   ];
   for (const candidate of directCandidates) {
     if (candidate && candidate.trim().length > 0) {
-      return candidate.trim();
+      return withSafePoolParams(candidate.trim());
     }
   }
 
@@ -25,7 +43,7 @@ function resolveDatabaseUrl(): string | undefined {
         key.endsWith('_POSTGRES_PRISMA_URL') ||
         key.endsWith('_POSTGRES_URL'))
     ) {
-      return value.trim();
+      return withSafePoolParams(value.trim());
     }
   }
 
@@ -45,6 +63,5 @@ export const prisma =
     log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error'],
   });
 
-if (process.env.NODE_ENV !== 'production') {
-  globalForPrisma.prisma = prisma;
-}
+// Cache PrismaClient across warm serverless / Fluid Compute invocations too
+globalForPrisma.prisma = prisma;
