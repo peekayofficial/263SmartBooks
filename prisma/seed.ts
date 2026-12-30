@@ -410,7 +410,7 @@ async function main() {
         { accountId: accountMap['3100'], debitBase: 0, creditBase: 20545.45, description: 'Retained Earnings b/f' },
       ],
     });
-  });
+  }, { maxWait: 20_000, timeout: 60_000 });
 
   // 10. Fixed Asset
   await prisma.fixedAsset.create({
@@ -528,7 +528,7 @@ async function main() {
         { accountId: accountMap['3200'], debitBase: 0, creditBase: openingInvValue, description: 'Opening Balance Equity - Stock' },
       ],
     });
-  });
+  }, { maxWait: 20_000, timeout: 120_000 });
 
   // 12. Customers & Suppliers
   const custHarare = await prisma.customer.create({
@@ -939,7 +939,7 @@ async function main() {
         notes: 'Morning Shift Till 1',
       },
     });
-  });
+  }, { maxWait: 20_000, timeout: 120_000 });
 
   // 14. Payroll Statutory Config + Employees + Sample Payroll Run
   await prisma.payrollStatutoryConfig.create({
@@ -1082,7 +1082,7 @@ async function main() {
         },
       },
     });
-  });
+  }, { maxWait: 20_000, timeout: 60_000 });
 
   // 15. Budgets for 2026 (Sales & Rent)
   for (let m = 1; m <= 12; m++) {

@@ -60,6 +60,10 @@ export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient({
     ...(resolvedUrl ? { datasources: { db: { url: resolvedUrl } } } : {}),
+    transactionOptions: {
+      maxWait: 10_000,
+      timeout: 30_000,
+    },
     log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error'],
   });
 
