@@ -264,8 +264,9 @@ export default function LoginPage() {
   const handleStep1Continue = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!regForm.email.trim() || !regForm.email.includes('@')) {
-      setError('Enter a valid email address.');
+    const trimmedEmail = regForm.email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmedEmail)) {
+      setError('Enter a valid email address (e.g. name@company.co.zw or you@gmail.com).');
       return;
     }
     const strength = evaluatePasswordStrength(regForm.password);
@@ -819,7 +820,10 @@ export default function LoginPage() {
                       type="email"
                       required
                       autoComplete="email"
-                      placeholder="you@example.com"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      placeholder="you@company.co.zw or you@gmail.com"
                       value={regForm.email}
                       onChange={(e) => setRegForm({ ...regForm, email: e.target.value })}
                       className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"

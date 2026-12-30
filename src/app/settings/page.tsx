@@ -25,6 +25,8 @@ import {
   Crown,
   Radio,
   Mail,
+  Activity,
+  Pencil,
 } from 'lucide-react';
 import {
   formatLicenseCode,
@@ -310,16 +312,21 @@ export default function SettingsPage() {
       name: string;
       tradingName: string | null;
       companyEmail?: string | null;
+      phone?: string | null;
+      city?: string | null;
+      address1?: string | null;
       ownerUserId?: string | null;
       ownerUsername?: string | null;
       ownerName: string;
       ownerEmail: string | null;
+      ownerEmailVerified?: boolean;
       ownerPassword?: string | null;
       lastLoginAt?: string | null;
       loggedInAt?: string | null;
       lastOnlineAt?: string | null;
       isOnlineNow?: boolean;
       isLoggedInNow?: boolean;
+      planCode?: 'FREE' | 'BASIC' | 'BUSINESS' | 'PREMIUM';
       planName: string;
       billingCycle: string;
       isOnTrial: boolean;
@@ -328,13 +335,23 @@ export default function SettingsPage() {
       productsCount: number;
       usersCount: number;
       salesCount: number;
+      recentActivity?: {
+        id: string;
+        createdAt: string;
+        actor: string;
+        module: string;
+        action: string;
+        reference: string | null;
+      }[];
       users?: {
         id: string;
         name: string;
         username: string | null;
         email?: string;
+        emailVerified?: boolean;
         salesCode: string | null;
         role: string;
+        isActive?: boolean;
         issuedPassword: string | null;
         lastLoginAt: string | null;
         lastOnlineAt?: string | null;
@@ -360,6 +377,79 @@ export default function SettingsPage() {
     codeSentHint: string | null;
     sendingCode: boolean;
     submitting: boolean;
+  } | null>(null);
+  const [companyEditModal, setCompanyEditModal] = useState<{
+    shopId: string;
+    name: string;
+    tradingName: string;
+    companyEmail: string;
+    phone: string;
+    city: string;
+    address1: string;
+    planCode: 'FREE' | 'BASIC' | 'BUSINESS' | 'PREMIUM';
+    billingCycle: 'MONTHLY' | 'YEARLY';
+    ownerUserId: string;
+    ownerName: string;
+    ownerEmail: string;
+    ownerUsername: string;
+    ownerNewPassword: string;
+    markEmailVerified: boolean;
+    saving: boolean;
+  } | null>(null);
+  const [platformUserModal, setPlatformUserModal] = useState<{
+    userId: string;
+    companyName: string;
+    name: string;
+    email: string;
+    username: string;
+    salesCode: string;
+    newPassword: string;
+    isActive: boolean;
+    markEmailVerified: boolean;
+    saving: boolean;
+  } | null>(null);
+  const [companyActivityModal, setCompanyActivityModal] = useState<{
+    shopId: string;
+    shopName: string;
+    loading: boolean;
+    logs: {
+      id: string;
+      createdAt: string;
+      userName: string | null;
+      username: string | null;
+      module: string;
+      action: string;
+      reference: string | null;
+      ipAddress: string | null;
+    }[];
+    sessions: {
+      id: string;
+      userName: string;
+      userEmail: string;
+      username: string | null;
+      ipAddress: string | null;
+      createdAt: string;
+      lastActivityAt: string;
+      revokedAt: string | null;
+    }[];
+    recentDocs: {
+      id: string;
+      docNumber: string;
+      docType: string;
+      status: string;
+      currencyCode: string;
+      totalForeign: number;
+      createdAt: string;
+    }[];
+    recentPos: {
+      id: string;
+      receiptNumber: string;
+      saleType: string;
+      status: string;
+      currencyCode: string;
+      totalForeign: number;
+      saleDate: string;
+    }[];
   } | null>(null);
 
   const canManageUsers = Boolean(
@@ -568,6 +658,41 @@ export default function SettingsPage() {
     }
     notify(`Shop updated (${operation}).`);
     await loadPlanState();
+  };
+
+  const handleOpenCompanyActivity = async (shopId: string, shopName: string) => {
+    setCompanyActivityModal({
+      shopId,
+      shopName,
+      loading: true,
+      logs: [],
+      sessions: [],
+      recentDocs: [],
+      recentPos: [],
+    });
+    try {
+      const res = await fetch(`/api/shop?activityCompanyId=${encodeURIComponent(shopId)}`, {
+        cache: 'no-store',
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        notify(d.error ?? 'Failed to load company activity', 'error');
+        setCompanyActivityModal(null);
+        return;
+      }
+      setCompanyActivityModal({
+        shopId,
+        shopName,
+        loading: false,
+        logs: d.activity?.logs ?? [],
+        sessions: d.activity?.sessions ?? [],
+        recentDocs: d.activity?.recentDocs ?? [],
+        recentPos: d.activity?.recentPos ?? [],
+      });
+    } catch {
+      notify('Unable to load company activity.', 'error');
+      setCompanyActivityModal(null);
+    }
   };
 
   const handleSettingsEditUserOrCompanyPassword = async (
@@ -1143,6 +1268,16 @@ export default function SettingsPage() {
             )}
           </select>
         </label>
+        {shopPlanState?.isPlatformAdmin && !shopPlanState.mailStatus?.configured && effectiveTab !== 'ADMIN_COMPANIES' && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('ADMIN_COMPANIES')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 font-bold hover:bg-amber-200"
+          >
+            <Mail className="h-3.5 w-3.5" />
+            Configure Email Sender (Gmail / SMTP) →
+          </button>
+        )}
       </div>
 
       {/* SECTION 1: USERS, SALESMEN & RESTRICTED ACCESS */}
@@ -3092,8 +3227,8 @@ export default function SettingsPage() {
                   }
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
                 >
-                  <option value="GMAIL_SMTP">Gmail SMTP (263smartbooks@gmail.com)</option>
-                  <option value="CUSTOM_SMTP">Custom SMTP Server</option>
+                  <option value="GMAIL_SMTP">Gmail SMTP (Any .com / .zw email)</option>
+                  <option value="CUSTOM_SMTP">Domain Webmail SMTP (mail.263smartbooks.co.zw)</option>
                   <option value="RESEND">Resend API Key</option>
                 </select>
               </div>
@@ -3295,8 +3430,19 @@ export default function SettingsPage() {
                           </span>
                         )}
                       </div>
-                      <div className="text-[10px] text-slate-600 dark:text-slate-300 mt-0.5">
-                        Company Email: <strong>{sh.companyEmail || sh.ownerEmail || '—'}</strong>
+                      <div className="text-[10px] text-slate-600 dark:text-slate-300 mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span>
+                          Company Email: <strong>{sh.companyEmail || sh.ownerEmail || '—'}</strong>
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${
+                            sh.ownerEmailVerified
+                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                          }`}
+                        >
+                          {sh.ownerEmailVerified ? 'Email Verified' : 'Pending Verify'}
+                        </span>
                       </div>
                       <div className="text-[10px] text-slate-500 mt-0.5">
                         Owner: <strong>{sh.ownerName}</strong> ({sh.ownerEmail || sh.ownerUsername || '—'})
@@ -3307,26 +3453,46 @@ export default function SettingsPage() {
                       <div className="text-[10px] font-mono-num text-slate-600 dark:text-slate-300">
                         Last online: <strong>{sh.lastOnlineAt ? new Date(sh.lastOnlineAt).toLocaleString() : 'Never'}</strong>
                       </div>
+                      {sh.recentActivity && sh.recentActivity.length > 0 && (
+                        <div className="mt-1 px-2 py-1 rounded bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-[10px] text-slate-600 dark:text-slate-300">
+                          Latest activity: <strong>{sh.recentActivity[0].action}</strong>
+                          {sh.recentActivity[0].reference ? ` · ${sh.recentActivity[0].reference}` : ''}
+                          {' '}({new Date(sh.recentActivity[0].createdAt).toLocaleDateString()})
+                        </div>
+                      )}
                       <div className="text-[10px] mt-1 flex flex-wrap items-center gap-1.5">
                         <span>
                           Company Pwd:{' '}
                           <strong className="font-mono-num text-emerald-700 dark:text-emerald-400">
-                            {sh.ownerPassword || 'Not captured yet'}
+                            {sh.ownerPassword || 'Set / Edit →'}
                           </strong>
                         </span>
                         {sh.ownerUserId && (
                           <button
                             type="button"
                             onClick={() =>
-                              void handleSettingsEditUserOrCompanyPassword(
-                                sh.ownerUserId!,
-                                sh.tradingName || sh.name,
-                                sh.ownerPassword
-                              )
+                              setCompanyEditModal({
+                                shopId: sh.id,
+                                name: sh.name,
+                                tradingName: sh.tradingName || sh.name,
+                                companyEmail: sh.companyEmail || sh.ownerEmail || '',
+                                phone: sh.phone || '',
+                                city: sh.city || '',
+                                address1: sh.address1 || '',
+                                planCode: (sh.planCode as 'FREE' | 'BASIC' | 'BUSINESS' | 'PREMIUM') || 'PREMIUM',
+                                billingCycle: (sh.billingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY'),
+                                ownerUserId: sh.ownerUserId || '',
+                                ownerName: sh.ownerName || '',
+                                ownerEmail: sh.ownerEmail || '',
+                                ownerUsername: sh.ownerUsername || '',
+                                ownerNewPassword: sh.ownerPassword || '',
+                                markEmailVerified: Boolean(sh.ownerEmailVerified),
+                                saving: false,
+                              })
                             }
                             className="px-1.5 py-0.5 rounded bg-blue-600 text-white font-semibold"
                           >
-                            Edit Pwd
+                            Edit Company / Pwd
                           </button>
                         )}
                       </div>
@@ -3347,7 +3513,10 @@ export default function SettingsPage() {
                                 </span>
                               </div>
                               <div className="text-slate-500 font-sans truncate">
-                                Email: <strong>{u.email || '—'}</strong>
+                                Email: <strong>{u.email || '—'}</strong>{' '}
+                                {u.emailVerified === false && (
+                                  <span className="text-amber-600 font-bold">(Unverified)</span>
+                                )}
                               </div>
                               <div className="mt-0.5 flex flex-wrap items-center gap-2">
                                 <span>
@@ -3359,15 +3528,22 @@ export default function SettingsPage() {
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    void handleSettingsEditUserOrCompanyPassword(
-                                      u.id,
-                                      `${u.name} (@${u.username || u.email})`,
-                                      u.issuedPassword
-                                    )
+                                    setPlatformUserModal({
+                                      userId: u.id,
+                                      companyName: sh.tradingName || sh.name,
+                                      name: u.name,
+                                      email: u.email || '',
+                                      username: u.username || '',
+                                      salesCode: u.salesCode || '',
+                                      newPassword: u.issuedPassword || '',
+                                      isActive: u.isActive !== false,
+                                      markEmailVerified: u.emailVerified !== false,
+                                      saving: false,
+                                    })
                                   }
                                   className="text-blue-600 hover:underline font-sans font-bold ml-auto"
                                 >
-                                  Edit Pwd
+                                  Edit User / Pwd
                                 </button>
                               </div>
                             </div>
@@ -3391,6 +3567,39 @@ export default function SettingsPage() {
                         className="px-2 py-1 rounded bg-blue-600 text-white font-semibold"
                       >
                         Open Shop
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenCompanyActivity(sh.id, sh.tradingName || sh.name)}
+                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-white font-semibold inline-flex items-center gap-1"
+                      >
+                        <Activity className="h-3 w-3" /> Activity
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCompanyEditModal({
+                            shopId: sh.id,
+                            name: sh.name,
+                            tradingName: sh.tradingName || sh.name,
+                            companyEmail: sh.companyEmail || sh.ownerEmail || '',
+                            phone: sh.phone || '',
+                            city: sh.city || '',
+                            address1: sh.address1 || '',
+                            planCode: (sh.planCode as 'FREE' | 'BASIC' | 'BUSINESS' | 'PREMIUM') || 'PREMIUM',
+                            billingCycle: (sh.billingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY'),
+                            ownerUserId: sh.ownerUserId || '',
+                            ownerName: sh.ownerName || '',
+                            ownerEmail: sh.ownerEmail || '',
+                            ownerUsername: sh.ownerUsername || '',
+                            ownerNewPassword: sh.ownerPassword || '',
+                            markEmailVerified: Boolean(sh.ownerEmailVerified),
+                            saving: false,
+                          })
+                        }
+                        className="px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white font-semibold inline-flex items-center gap-1"
+                      >
+                        <Pencil className="h-3 w-3" /> Edit
                       </button>
                       {sh.id !== session?.company.id && (
                         <>
@@ -3573,6 +3782,440 @@ export default function SettingsPage() {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Modal: Platform Admin Edit Company, Email & Owner Password */}
+      {companyEditModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl border border-indigo-300 dark:border-indigo-800 shadow-2xl overflow-hidden text-xs my-6">
+            <div className="px-4 py-3 bg-[#0f172a] text-white flex items-center justify-between font-bold">
+              <span>Edit Company &amp; Credentials — {companyEditModal.tradingName || companyEditModal.name}</span>
+              <button type="button" onClick={() => setCompanyEditModal(null)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setCompanyEditModal((m) => (m ? { ...m, saving: true } : m));
+                try {
+                  const res = await fetch('/api/shop', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      action: 'ADMIN_CONTROL_EDIT_COMPANY',
+                      targetCompanyId: companyEditModal.shopId,
+                      name: companyEditModal.name,
+                      tradingName: companyEditModal.tradingName || companyEditModal.name,
+                      companyEmail: companyEditModal.companyEmail.trim() || null,
+                      phone: companyEditModal.phone.trim() || null,
+                      city: companyEditModal.city.trim() || null,
+                      address1: companyEditModal.address1.trim() || null,
+                      planCode: companyEditModal.planCode,
+                      billingCycle: companyEditModal.billingCycle,
+                      ownerUserId: companyEditModal.ownerUserId || null,
+                      ownerName: companyEditModal.ownerName.trim() || undefined,
+                      ownerEmail: companyEditModal.ownerEmail.trim() || undefined,
+                      ownerUsername: companyEditModal.ownerUsername.trim() || undefined,
+                      ownerNewPassword: companyEditModal.ownerNewPassword.trim() || undefined,
+                      markEmailVerified: companyEditModal.markEmailVerified,
+                    }),
+                  });
+                  const d = await res.json();
+                  if (!res.ok) {
+                    notify(d.error ?? 'Failed to update company details', 'error');
+                    return;
+                  }
+                  notify(`Updated company details, email & credentials for "${companyEditModal.tradingName || companyEditModal.name}".`);
+                  setCompanyEditModal(null);
+                  await loadPlanState();
+                } finally {
+                  setCompanyEditModal((m) => (m ? { ...m, saving: false } : m));
+                }
+              }}
+              className="p-4 space-y-3 max-h-[82vh] overflow-y-auto"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-semibold mb-1">Company Name</label>
+                  <input
+                    required
+                    value={companyEditModal.name}
+                    onChange={(e) => setCompanyEditModal({ ...companyEditModal, name: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Trading Name</label>
+                  <input
+                    value={companyEditModal.tradingName}
+                    onChange={(e) => setCompanyEditModal({ ...companyEditModal, tradingName: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Company Email</label>
+                  <input
+                    type="email"
+                    value={companyEditModal.companyEmail}
+                    onChange={(e) => setCompanyEditModal({ ...companyEditModal, companyEmail: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Phone</label>
+                  <input
+                    value={companyEditModal.phone}
+                    onChange={(e) => setCompanyEditModal({ ...companyEditModal, phone: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">City</label>
+                  <input
+                    value={companyEditModal.city}
+                    onChange={(e) => setCompanyEditModal({ ...companyEditModal, city: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Plan / Billing</label>
+                  <div className="flex gap-1.5">
+                    <select
+                      value={companyEditModal.planCode}
+                      onChange={(e) =>
+                        setCompanyEditModal({
+                          ...companyEditModal,
+                          planCode: e.target.value as 'FREE' | 'BASIC' | 'BUSINESS' | 'PREMIUM',
+                        })
+                      }
+                      className="flex-1 px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                    >
+                      <option value="FREE">Free</option>
+                      <option value="BASIC">Basic</option>
+                      <option value="BUSINESS">Business</option>
+                      <option value="PREMIUM">Premium</option>
+                    </select>
+                    <select
+                      value={companyEditModal.billingCycle}
+                      onChange={(e) =>
+                        setCompanyEditModal({
+                          ...companyEditModal,
+                          billingCycle: e.target.value as 'MONTHLY' | 'YEARLY',
+                        })
+                      }
+                      className="w-24 px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                    >
+                      <option value="MONTHLY">Monthly</option>
+                      <option value="YEARLY">Yearly</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">Address</label>
+                <input
+                  value={companyEditModal.address1}
+                  onChange={(e) => setCompanyEditModal({ ...companyEditModal, address1: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+              </div>
+
+              <div className="p-3 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 space-y-2.5">
+                <div className="font-bold text-blue-900 dark:text-blue-200">
+                  Owner / Primary Login Credentials (On Their Behalf)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block font-semibold mb-1">Owner Name</label>
+                    <input
+                      value={companyEditModal.ownerName}
+                      onChange={(e) => setCompanyEditModal({ ...companyEditModal, ownerName: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Owner Login Email</label>
+                    <input
+                      type="email"
+                      value={companyEditModal.ownerEmail}
+                      onChange={(e) => setCompanyEditModal({ ...companyEditModal, ownerEmail: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Owner Username</label>
+                    <input
+                      value={companyEditModal.ownerUsername}
+                      onChange={(e) => setCompanyEditModal({ ...companyEditModal, ownerUsername: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Set / Change Password</label>
+                    <input
+                      type="text"
+                      placeholder="Leave blank to keep existing"
+                      value={companyEditModal.ownerNewPassword}
+                      onChange={(e) => setCompanyEditModal({ ...companyEditModal, ownerNewPassword: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                    />
+                  </div>
+                </div>
+                <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={companyEditModal.markEmailVerified}
+                    onChange={(e) =>
+                      setCompanyEditModal({ ...companyEditModal, markEmailVerified: e.target.checked })
+                    }
+                    className="h-4 w-4 accent-blue-600"
+                  />
+                  <span>Email Verified (allow immediate sign-in)</span>
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setCompanyEditModal(null)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={companyEditModal.saving}
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-50"
+                >
+                  {companyEditModal.saving ? 'Saving...' : 'Save Company Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Platform Admin Edit Any User Email & Password */}
+      {platformUserModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-blue-300 dark:border-blue-800 shadow-2xl overflow-hidden text-xs">
+            <div className="px-4 py-3 bg-[#0f172a] text-white flex items-center justify-between font-bold">
+              <span>Edit User — {platformUserModal.companyName}</span>
+              <button type="button" onClick={() => setPlatformUserModal(null)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setPlatformUserModal((u) => (u ? { ...u, saving: true } : u));
+                try {
+                  const res = await fetch('/api/shop', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      action: 'ADMIN_MANAGE_USER',
+                      targetUserId: platformUserModal.userId,
+                      operation: 'UPDATE',
+                      name: platformUserModal.name.trim(),
+                      email: platformUserModal.email.trim(),
+                      username: platformUserModal.username.trim() || undefined,
+                      salesCode: platformUserModal.salesCode.trim() || null,
+                      newPassword: platformUserModal.newPassword.trim() || undefined,
+                      isActive: platformUserModal.isActive,
+                      markEmailVerified: platformUserModal.markEmailVerified,
+                    }),
+                  });
+                  const d = await res.json();
+                  if (!res.ok) {
+                    notify(d.error ?? 'Failed to update user', 'error');
+                    return;
+                  }
+                  notify(`Updated credentials for "${platformUserModal.name}".`);
+                  setPlatformUserModal(null);
+                  await loadPlanState();
+                } finally {
+                  setPlatformUserModal((u) => (u ? { ...u, saving: false } : u));
+                }
+              }}
+              className="p-4 space-y-3"
+            >
+              <div>
+                <label className="block font-semibold mb-1">Full Name</label>
+                <input
+                  required
+                  value={platformUserModal.name}
+                  onChange={(e) => setPlatformUserModal({ ...platformUserModal, name: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Email Used</label>
+                <input
+                  type="email"
+                  required
+                  value={platformUserModal.email}
+                  onChange={(e) => setPlatformUserModal({ ...platformUserModal, email: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-semibold mb-1">Username</label>
+                  <input
+                    value={platformUserModal.username}
+                    onChange={(e) => setPlatformUserModal({ ...platformUserModal, username: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Sales Slot</label>
+                  <input
+                    placeholder="SALES1..SALES20"
+                    value={platformUserModal.salesCode}
+                    onChange={(e) => setPlatformUserModal({ ...platformUserModal, salesCode: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Password (set on user&apos;s behalf)</label>
+                <input
+                  type="text"
+                  placeholder="Min 6 chars or leave blank"
+                  value={platformUserModal.newPassword}
+                  onChange={(e) => setPlatformUserModal({ ...platformUserModal, newPassword: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono-num"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={platformUserModal.isActive}
+                    onChange={(e) => setPlatformUserModal({ ...platformUserModal, isActive: e.target.checked })}
+                    className="h-4 w-4 accent-blue-600"
+                  />
+                  Account Active
+                </label>
+                <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={platformUserModal.markEmailVerified}
+                    onChange={(e) =>
+                      setPlatformUserModal({ ...platformUserModal, markEmailVerified: e.target.checked })
+                    }
+                    className="h-4 w-4 accent-blue-600"
+                  />
+                  Email Verified
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPlatformUserModal(null)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={platformUserModal.saving}
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-50"
+                >
+                  {platformUserModal.saving ? 'Saving...' : 'Save User'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Platform Admin Live Company Activity */}
+      {companyActivityModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 shadow-2xl overflow-hidden text-xs my-6">
+            <div className="px-4 py-3 bg-[#0f172a] text-white flex items-center justify-between font-bold">
+              <span className="flex items-center gap-2">
+                <Activity className="h-4 w-4 text-sky-400" />
+                Live Company Activity — {companyActivityModal.shopName}
+              </span>
+              <button type="button" onClick={() => setCompanyActivityModal(null)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-4 max-h-[78vh] overflow-y-auto space-y-4">
+              {companyActivityModal.loading ? (
+                <div className="py-10 text-center text-slate-500 font-semibold">Loading company activity...</div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+                      <div className="font-bold mb-2 text-slate-900 dark:text-white">Recent Documents ({companyActivityModal.recentDocs.length})</div>
+                      {companyActivityModal.recentDocs.length === 0 ? (
+                        <div className="text-slate-400">No invoices or quotes yet.</div>
+                      ) : (
+                        <div className="space-y-1 max-h-40 overflow-y-auto font-mono-num text-[11px]">
+                          {companyActivityModal.recentDocs.map((d) => (
+                            <div key={d.id} className="flex justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-1">
+                              <span>{d.docNumber} ({d.docType})</span>
+                              <strong>{d.currencyCode} {d.totalForeign.toFixed(2)}</strong>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+                      <div className="font-bold mb-2 text-slate-900 dark:text-white">Recent POS Sales ({companyActivityModal.recentPos.length})</div>
+                      {companyActivityModal.recentPos.length === 0 ? (
+                        <div className="text-slate-400">No POS sales yet.</div>
+                      ) : (
+                        <div className="space-y-1 max-h-40 overflow-y-auto font-mono-num text-[11px]">
+                          {companyActivityModal.recentPos.map((p) => (
+                            <div key={p.id} className="flex justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-1">
+                              <span>{p.receiptNumber} ({p.saleType})</span>
+                              <strong>{p.currencyCode} {p.totalForeign.toFixed(2)}</strong>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+                    <div className="font-bold mb-2 text-slate-900 dark:text-white">
+                      Audit Trail &amp; User Actions ({companyActivityModal.logs.length})
+                    </div>
+                    {companyActivityModal.logs.length === 0 ? (
+                      <div className="text-slate-400">No audit activity recorded yet.</div>
+                    ) : (
+                      <div className="space-y-1.5 max-h-60 overflow-y-auto text-[11px]">
+                        {companyActivityModal.logs.map((l) => (
+                          <div key={l.id} className="p-2 rounded bg-slate-50 dark:bg-slate-800/60 flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <strong className="text-slate-900 dark:text-white">{l.action}</strong>{' '}
+                              <span className="text-slate-500">({l.module})</span>
+                              {l.reference && <span className="ml-1.5 font-mono-num text-blue-600">{l.reference}</span>}
+                              <div className="text-[10px] text-slate-500">
+                                By {l.userName || l.username || 'System'}
+                                {l.ipAddress ? ` · IP ${l.ipAddress}` : ''}
+                              </div>
+                            </div>
+                            <span className="text-[10px] font-mono-num text-slate-400">
+                              {new Date(l.createdAt).toLocaleString()}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </AppShell>

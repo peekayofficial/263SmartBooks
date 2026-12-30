@@ -4,11 +4,13 @@ import { requireModuleAuth } from '@/lib/auth';
 import { sendAppEmail } from '@/lib/mailer';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
+import { lenientEmailSchema } from '@/lib/email-verification';
+import { resolveDocumentBrandTitle } from '@/lib/export-utils';
 
 const emailDocSchema = z
   .object({
-    to: z.string().email('Enter a valid customer email address.').optional(),
-    toEmail: z.string().email('Enter a valid customer email address.').optional(),
+    to: lenientEmailSchema.optional(),
+    toEmail: lenientEmailSchema.optional(),
     docNumber: z.string().min(2).max(60),
     docTypeLabel: z.string().min(2).max(60).optional(),
     docType: z.string().min(2).max(60).optional(),
@@ -30,7 +32,11 @@ export async function POST(req: NextRequest) {
     const body = emailDocSchema.parse(await req.json());
     const recipient = (body.to || body.toEmail || '').trim();
     const docLabel = (body.docTypeLabel || body.docType || 'DOCUMENT').replace(/_/g, ' ');
-    const companyName = ctx.company.tradingName || ctx.company.name;
+    const companyName = resolveDocumentBrandTitle({
+      name: ctx.company.name,
+      tradingName: ctx.company.tradingName,
+      invoiceTemplateJson: ctx.company.invoiceTemplateJson ?? null,
+    });
     const bodySummary =
       body.summaryText?.trim() ||
       `Dear ${body.customerName || 'Customer'},\n\nPlease find attached ${docLabel} ${body.docNumber}${

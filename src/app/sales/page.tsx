@@ -122,7 +122,7 @@ const SALES_REP_SLOTS = Array.from({ length: 20 }, (_, i) => ({
 
 export default function SalesPage() {
   const { session, notify } = useApp();
-  const [tab, setTab] = useState('ALL');
+  const [tab, setTab] = useState('TAX_INVOICE');
   const [docs, setDocs] = useState<SalesDoc[]>([]);
   const [hasQueried, setHasQueried] = useState(false);
   const [queryLoading, setQueryLoading] = useState(false);
@@ -178,7 +178,7 @@ export default function SalesPage() {
   const [sendingEmail, setSendingEmail] = useState(false);
   const gridBodyRef = React.useRef<HTMLTableSectionElement | null>(null);
 
-  const [docType, setDocType] = useState('QUOTATION');
+  const [docType, setDocType] = useState('TAX_INVOICE');
   const [nextNumbers, setNextNumbers] = useState<Record<string, string>>({});
   const [customerId, setCustomerId] = useState('');
   const [branchId, setBranchId] = useState('');

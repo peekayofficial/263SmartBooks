@@ -124,6 +124,7 @@ async function main() {
         accentColor: '#EC008C',
         secondaryColor: '#D8E4F0',
         headerStyle: 'PRINT_CIRCUIT_A4',
+        documentBrandTitle: 'Print Circuit',
         showBankDetails: false,
         footerNote:
           'A 50% partial payment is required upon the delivery of the billing statement.\nThis quote is valid for 30 days from the date of acceptance.',

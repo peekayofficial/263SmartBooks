@@ -130,6 +130,7 @@ export async function getMailTransportStatus(): Promise<ResolvedMailStatus> {
     }
     if (dbCfg.smtpUser?.trim() && dbCfg.smtpPass?.trim()) {
       const host = dbCfg.smtpHost?.trim() || 'smtp.gmail.com';
+      const defaultPort = host.includes('gmail') ? 465 : 465;
       return {
         configured: true,
         source: 'DB',
@@ -137,7 +138,7 @@ export async function getMailTransportStatus(): Promise<ResolvedMailStatus> {
         mode: dbCfg.mode,
         senderEmail: dbCfg.smtpUser.trim(),
         smtpHost: host,
-        smtpPort: dbCfg.smtpPort ?? 465,
+        smtpPort: dbCfg.smtpPort ?? defaultPort,
       };
     }
   }
@@ -239,45 +240,66 @@ export async function sendAppEmail(params: SendAppEmailParams): Promise<SendAppE
   }
 
   if (!dispatched && smtp) {
-    try {
-      const transporter = nodemailer.createTransport({
-        host: smtp.host,
-        port: smtp.port,
-        secure: smtp.secure,
-        auth: {
-          user: smtp.user,
-          pass: smtp.pass,
-        },
-      });
-      const attachments =
-        params.attachmentBase64 && params.attachmentFilename
-          ? [
-              {
-                filename: params.attachmentFilename,
-                content: Buffer.from(
-                  params.attachmentBase64.includes(',')
-                    ? params.attachmentBase64.split(',').pop() || ''
-                    : params.attachmentBase64,
-                  'base64'
-                ),
-              },
-            ]
-          : undefined;
-      await transporter.sendMail({
-        from: smtp.from,
-        to: params.to,
-        subject: params.subject,
-        text: params.text,
-        html:
-          params.html ??
-          `<pre style="font-family:sans-serif;white-space:pre-wrap">${params.text}</pre>`,
-        attachments,
-      });
-      dispatched = true;
-      provider = 'SMTP';
-      errorMsg = undefined;
-    } catch (err) {
-      errorMsg = err instanceof Error ? err.message : 'SMTP dispatch failed';
+    const attachments =
+      params.attachmentBase64 && params.attachmentFilename
+        ? [
+            {
+              filename: params.attachmentFilename,
+              content: Buffer.from(
+                params.attachmentBase64.includes(',')
+                  ? params.attachmentBase64.split(',').pop() || ''
+                  : params.attachmentBase64,
+                'base64'
+              ),
+            },
+          ]
+        : undefined;
+
+    const mailEnvelope = {
+      from: smtp.from,
+      to: params.to.trim(),
+      replyTo: '263smartbooks@gmail.com',
+      subject: params.subject,
+      text: params.text,
+      html:
+        params.html ??
+        `<pre style="font-family:sans-serif;white-space:pre-wrap">${params.text}</pre>`,
+      attachments,
+    };
+
+    const tryPorts: { port: number; secure: boolean }[] = [
+      { port: smtp.port, secure: smtp.secure },
+    ];
+    if (smtp.port === 465) {
+      tryPorts.push({ port: 587, secure: false });
+    } else if (smtp.port === 587) {
+      tryPorts.push({ port: 465, secure: true });
+    }
+
+    for (const attempt of tryPorts) {
+      try {
+        const transporter = nodemailer.createTransport({
+          host: smtp.host,
+          port: attempt.port,
+          secure: attempt.secure,
+          requireTLS: !attempt.secure,
+          connectionTimeout: 8000,
+          greetingTimeout: 8000,
+          socketTimeout: 10000,
+          tls: { rejectUnauthorized: false },
+          auth: {
+            user: smtp.user,
+            pass: smtp.pass,
+          },
+        });
+        await transporter.sendMail(mailEnvelope);
+        dispatched = true;
+        provider = 'SMTP';
+        errorMsg = undefined;
+        break;
+      } catch (err) {
+        errorMsg = err instanceof Error ? err.message : 'SMTP dispatch failed';
+      }
     }
   }
 

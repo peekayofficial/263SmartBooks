@@ -18,6 +18,11 @@ import {
   sendAppEmail,
 } from '@/lib/mailer';
 import {
+  issueAndSendVerificationEmail,
+  lenientEmailSchema,
+  resolvePublicOrigin,
+} from '@/lib/email-verification';
+import {
   getDefaultPermissionsForRole,
   getDefaultModuleMatrixForRole,
 } from '@/lib/permissions';
@@ -46,11 +51,119 @@ function makeJoinCode(name: string): string {
   return `${prefix}-${rand}`;
 }
 
-export async function GET() {
+export async function GET(req?: NextRequest) {
   try {
     const ctx = await getAuthContext();
     if (!ctx) {
       return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+    }
+
+    const activityCompanyId = req?.nextUrl?.searchParams?.get('activityCompanyId')?.trim();
+    if (activityCompanyId) {
+      if (!ctx.isPlatformAdmin) {
+        return NextResponse.json(
+          { error: 'Platform Administrator access required.' },
+          { status: 403 }
+        );
+      }
+      const [targetComp, logs, sessions, salesDocs, posSales] = await Promise.all([
+        prisma.company.findUnique({
+          where: { id: activityCompanyId },
+          select: {
+            id: true,
+            name: true,
+            tradingName: true,
+            email: true,
+            phone: true,
+            city: true,
+            address1: true,
+            planCode: true,
+            planBillingCycle: true,
+            isSuspended: true,
+          },
+        }),
+        prisma.auditLog.findMany({
+          where: { companyId: activityCompanyId },
+          orderBy: { createdAt: 'desc' },
+          take: 60,
+          select: {
+            id: true,
+            createdAt: true,
+            userName: true,
+            username: true,
+            module: true,
+            action: true,
+            entityType: true,
+            reference: true,
+            ipAddress: true,
+          },
+        }),
+        prisma.userSession.findMany({
+          where: { companyId: activityCompanyId },
+          orderBy: { lastActivityAt: 'desc' },
+          take: 25,
+          include: {
+            user: { select: { name: true, email: true, username: true } },
+          },
+        }),
+        prisma.salesDocument.findMany({
+          where: { companyId: activityCompanyId },
+          orderBy: { createdAt: 'desc' },
+          take: 15,
+          select: {
+            id: true,
+            docNumber: true,
+            docType: true,
+            status: true,
+            currencyCode: true,
+            totalForeign: true,
+            createdAt: true,
+          },
+        }),
+        prisma.posSale.findMany({
+          where: { companyId: activityCompanyId },
+          orderBy: { saleDate: 'desc' },
+          take: 15,
+          select: {
+            id: true,
+            receiptNumber: true,
+            saleType: true,
+            status: true,
+            currencyCode: true,
+            totalForeign: true,
+            saleDate: true,
+          },
+        }),
+      ]);
+      if (!targetComp) {
+        return NextResponse.json({ error: 'Company not found.' }, { status: 404 });
+      }
+      return NextResponse.json({
+        activity: {
+          company: targetComp,
+          logs: logs.map((l) => ({ ...l, createdAt: l.createdAt.toISOString() })),
+          sessions: sessions.map((s) => ({
+            id: s.id,
+            userName: s.user.name,
+            userEmail: s.user.email,
+            username: s.user.username,
+            ipAddress: s.ipAddress,
+            createdAt: s.createdAt.toISOString(),
+            lastActivityAt: s.lastActivityAt.toISOString(),
+            revokedAt: s.revokedAt?.toISOString() ?? null,
+          })),
+          recentDocs: salesDocs.map((d) => ({
+            ...d,
+            totalForeign: Number(d.totalForeign),
+            createdAt: d.createdAt.toISOString(),
+          })),
+          recentPos: posSales.map((p) => ({
+            ...p,
+            totalForeign: Number(p.totalForeign),
+            saleDate: p.saleDate.toISOString(),
+          })),
+        },
+      });
     }
 
     const [company, productsCount, usersCount, shopsCount, openSalesMonth, openQuotesMonth] =
@@ -164,6 +277,7 @@ export async function GET() {
                       id: true,
                       name: true,
                       email: true,
+                      emailVerifiedAt: true,
                       username: true,
                       salesCode: true,
                       isActive: true,
@@ -174,6 +288,19 @@ export async function GET() {
                 },
                 orderBy: { createdAt: 'asc' },
                 take: 25,
+              },
+              auditLogs: {
+                orderBy: { createdAt: 'desc' },
+                take: 5,
+                select: {
+                  id: true,
+                  createdAt: true,
+                  userName: true,
+                  username: true,
+                  module: true,
+                  action: true,
+                  reference: true,
+                },
               },
             },
             orderBy: { createdAt: 'desc' },
@@ -306,6 +433,9 @@ export async function GET() {
           name: sh.name,
           tradingName: sh.tradingName,
           companyEmail: sh.email,
+          phone: sh.phone,
+          city: sh.city,
+          address1: sh.address1,
           baseCurrencyCode: sh.baseCurrencyCode,
           planCode: eff.plan.code,
           planName: eff.plan.name,
@@ -321,6 +451,7 @@ export async function GET() {
           ownerUsername: ownerMembership?.user.username ?? null,
           ownerName: ownerMembership?.user.name ?? sh.name,
           ownerEmail: ownerMembership?.user.email ?? sh.email,
+          ownerEmailVerified: Boolean(ownerMembership?.user.emailVerifiedAt),
           ownerPassword: safeDecrypt(ownerMembership?.user.credentialVaultEncrypted),
           lastLoginAt: resolvedLastLoginAt,
           loggedInAt: sessMeta?.loggedInAt ?? resolvedLastLoginAt,
@@ -331,6 +462,14 @@ export async function GET() {
           usersCount: sh._count.companyUsers,
           salesCount: sh._count.salesDocuments + sh._count.posSales,
           createdAt: sh.createdAt.toISOString(),
+          recentActivity: sh.auditLogs.map((a) => ({
+            id: a.id,
+            createdAt: a.createdAt.toISOString(),
+            actor: a.userName || a.username || 'System',
+            module: a.module,
+            action: a.action,
+            reference: a.reference,
+          })),
           users: sh.companyUsers.map((cu) => {
             const uSess = userSessionMap.get(cu.user.id);
             return {
@@ -339,6 +478,7 @@ export async function GET() {
               name: cu.user.name,
               username: cu.user.username,
               email: cu.user.email,
+              emailVerified: Boolean(cu.user.emailVerifiedAt),
               salesCode: cu.user.salesCode,
               role: cu.role,
               isActive: cu.user.isActive,
@@ -436,12 +576,30 @@ const shopActionSchema = z.discriminatedUnion('action', [
     approvalCode: z.string().min(4).max(12),
     name: z.string().min(2).max(120).optional(),
     tradingName: z.string().max(120).optional().nullable(),
-    email: z.string().email().optional().nullable(),
+    email: lenientEmailSchema.optional().nullable(),
     phone: z.string().max(40).optional().nullable(),
     city: z.string().max(60).optional().nullable(),
     address1: z.string().max(200).optional().nullable(),
     planCode: z.enum(['FREE', 'BASIC', 'BUSINESS', 'PREMIUM']).optional(),
     billingCycle: z.enum(['MONTHLY', 'YEARLY']).optional(),
+  }),
+  z.object({
+    action: z.literal('ADMIN_CONTROL_EDIT_COMPANY'),
+    targetCompanyId: z.string().min(4),
+    name: z.string().min(2).max(120).optional(),
+    tradingName: z.string().max(120).optional().nullable(),
+    companyEmail: lenientEmailSchema.optional().nullable(),
+    phone: z.string().max(40).optional().nullable(),
+    city: z.string().max(60).optional().nullable(),
+    address1: z.string().max(200).optional().nullable(),
+    planCode: z.enum(['FREE', 'BASIC', 'BUSINESS', 'PREMIUM']).optional(),
+    billingCycle: z.enum(['MONTHLY', 'YEARLY']).optional(),
+    ownerUserId: z.string().optional().nullable(),
+    ownerName: z.string().min(2).max(120).optional(),
+    ownerEmail: lenientEmailSchema.optional(),
+    ownerUsername: z.string().min(3).max(40).optional(),
+    ownerNewPassword: z.string().min(6).max(128).optional().nullable(),
+    markEmailVerified: z.boolean().optional(),
   }),
   z.object({
     action: z.literal('ADMIN_DELETE_COMPANY_SECURED'),
@@ -452,12 +610,14 @@ const shopActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('ADMIN_MANAGE_USER'),
     targetUserId: z.string().min(4),
-    operation: z.enum(['UPDATE', 'DELETE']).default('UPDATE'),
+    operation: z.enum(['UPDATE', 'DELETE', 'RESEND_VERIFICATION']).default('UPDATE'),
     name: z.string().min(2).max(120).optional(),
+    email: lenientEmailSchema.optional(),
     username: z.string().min(3).max(40).optional(),
     salesCode: z.string().max(30).optional().nullable(),
     newPassword: z.string().min(6).max(128).optional(),
     isActive: z.boolean().optional(),
+    markEmailVerified: z.boolean().optional(),
   }),
   z.object({
     action: z.literal('REDEEM_LICENSE_KEY'),
@@ -507,7 +667,7 @@ const shopActionSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('ADMIN_TEST_MAIL'),
-    testTo: z.string().email(),
+    testTo: lenientEmailSchema,
   }),
   z.object({
     action: z.literal('SUBMIT_FEEDBACK'),
@@ -933,6 +1093,7 @@ export async function POST(req: NextRequest) {
       body.action === 'REQUEST_COMPANY_SECURITY_CODE' ||
       body.action === 'ADMIN_UPDATE_COMPANY_SECURED' ||
       body.action === 'ADMIN_DELETE_COMPANY_SECURED' ||
+      body.action === 'ADMIN_CONTROL_EDIT_COMPANY' ||
       body.action === 'ADMIN_MANAGE_USER'
     ) {
       const ctx = await getAuthContext();
@@ -944,14 +1105,136 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      if (body.action === 'ADMIN_CONTROL_EDIT_COMPANY') {
+        const target = await prisma.company.findUnique({
+          where: { id: body.targetCompanyId },
+          include: {
+            companyUsers: {
+              include: { user: true },
+              orderBy: { createdAt: 'asc' },
+            },
+          },
+        });
+        if (!target) {
+          return NextResponse.json({ error: 'Target company not found.' }, { status: 404 });
+        }
+
+        const ownerMember =
+          (body.ownerUserId
+            ? target.companyUsers.find((cu) => cu.userId === body.ownerUserId)
+            : undefined) ??
+          target.companyUsers.find((cu) => cu.role === 'BUSINESS_OWNER') ??
+          target.companyUsers[0];
+
+        if (body.ownerEmail && ownerMember && body.ownerEmail !== ownerMember.user.email) {
+          const emailTaken = await prisma.user.findUnique({ where: { email: body.ownerEmail } });
+          if (emailTaken && emailTaken.id !== ownerMember.userId) {
+            return NextResponse.json(
+              { error: `Email "${body.ownerEmail}" is already in use by another account.` },
+              { status: 409 }
+            );
+          }
+        }
+        if (body.ownerUsername && ownerMember) {
+          const normalizedUser = body.ownerUsername.toLowerCase().trim();
+          const usernameTaken = await prisma.user.findUnique({ where: { username: normalizedUser } });
+          if (usernameTaken && usernameTaken.id !== ownerMember.userId) {
+            return NextResponse.json(
+              { error: `Username "${normalizedUser}" is already taken.` },
+              { status: 409 }
+            );
+          }
+        }
+
+        const updatedShop = await prisma.company.update({
+          where: { id: target.id },
+          data: {
+            name: body.name?.trim() || undefined,
+            tradingName: body.tradingName !== undefined ? body.tradingName?.trim() || null : undefined,
+            email: body.companyEmail !== undefined ? body.companyEmail : undefined,
+            phone: body.phone !== undefined ? body.phone?.trim() || null : undefined,
+            city: body.city !== undefined ? body.city?.trim() || null : undefined,
+            address1: body.address1 !== undefined ? body.address1?.trim() || null : undefined,
+            planCode: body.planCode ?? undefined,
+            planBillingCycle: body.billingCycle ?? undefined,
+          },
+        });
+
+        if (ownerMember) {
+          const ownerUpdate: Record<string, unknown> = {};
+          if (body.ownerName) ownerUpdate.name = body.ownerName.trim();
+          if (body.ownerEmail) ownerUpdate.email = body.ownerEmail;
+          if (body.ownerUsername) ownerUpdate.username = body.ownerUsername.toLowerCase().trim();
+          if (typeof body.markEmailVerified === 'boolean') {
+            ownerUpdate.emailVerifiedAt = body.markEmailVerified ? new Date() : null;
+          }
+          if (body.ownerNewPassword && body.ownerNewPassword.trim()) {
+            const np = body.ownerNewPassword.trim();
+            ownerUpdate.passwordHash = await hashPassword(np);
+            ownerUpdate.credentialVaultEncrypted = encryptPayload(np);
+            ownerUpdate.passwordChangedAt = new Date();
+            ownerUpdate.failedLoginAttempts = 0;
+            ownerUpdate.lockedUntil = null;
+          }
+          if (Object.keys(ownerUpdate).length > 0) {
+            await prisma.user.update({
+              where: { id: ownerMember.userId },
+              data: ownerUpdate,
+            });
+          }
+        }
+
+        await recordAudit({
+          companyId: target.id,
+          userId: ctx.user.id,
+          username: ctx.user.username,
+          userName: ctx.user.name,
+          module: 'COMPANY_MANAGEMENT',
+          action: 'PLATFORM_ADMIN_CONTROL_EDIT_COMPANY',
+          entityType: 'Company',
+          entityId: target.id,
+          reference: updatedShop.tradingName || updatedShop.name,
+          details: {
+            companyEmail: updatedShop.email,
+            ownerEmail: body.ownerEmail ?? ownerMember?.user.email ?? null,
+            passwordChanged: Boolean(body.ownerNewPassword?.trim()),
+            verifiedToggle: body.markEmailVerified ?? null,
+          },
+        });
+
+        return NextResponse.json({ ok: true, shop: updatedShop });
+      }
+
       if (body.action === 'ADMIN_MANAGE_USER') {
-        const targetUser = await prisma.user.findUnique({ where: { id: body.targetUserId } });
+        const targetUser = await prisma.user.findUnique({
+          where: { id: body.targetUserId },
+          include: { companyUsers: { include: { company: true }, take: 1 } },
+        });
         if (!targetUser) {
           return NextResponse.json({ error: 'User not found.' }, { status: 404 });
         }
         const isTargetSuper =
           targetUser.username?.toLowerCase() === 'admin' ||
           targetUser.email.toLowerCase() === SUPPORT_CONTACT.email.toLowerCase();
+
+        if (body.operation === 'RESEND_VERIFICATION') {
+          const targetComp = targetUser.companyUsers[0]?.company;
+          const delivery = await issueAndSendVerificationEmail({
+            userId: targetUser.id,
+            companyId: targetComp?.id ?? ctx.company.id,
+            companyName: targetComp?.tradingName || targetComp?.name || '263 Smart Books',
+            email: targetUser.email,
+            userName: targetUser.name,
+            origin: resolvePublicOrigin(req),
+            joinCode: targetComp?.shopJoinCode,
+          });
+          return NextResponse.json({
+            ok: true,
+            dispatched: delivery.dispatched,
+            provider: delivery.provider,
+            error: delivery.error,
+          });
+        }
 
         if (body.operation === 'DELETE') {
           if (isTargetSuper) {
@@ -979,11 +1262,35 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ ok: true, deleted: true });
         }
 
+        if (body.email && body.email !== targetUser.email) {
+          const clash = await prisma.user.findUnique({ where: { email: body.email } });
+          if (clash && clash.id !== targetUser.id) {
+            return NextResponse.json(
+              { error: `Email "${body.email}" is already used by another account.` },
+              { status: 409 }
+            );
+          }
+        }
+        if (body.username) {
+          const cleanU = body.username.toLowerCase().trim();
+          const uClash = await prisma.user.findUnique({ where: { username: cleanU } });
+          if (uClash && uClash.id !== targetUser.id) {
+            return NextResponse.json(
+              { error: `Username "${cleanU}" is already taken.` },
+              { status: 409 }
+            );
+          }
+        }
+
         const updateData: Record<string, unknown> = {};
         if (body.name) updateData.name = body.name.trim();
+        if (body.email) updateData.email = body.email;
         if (body.username) updateData.username = body.username.toLowerCase().trim();
         if (body.salesCode !== undefined) updateData.salesCode = body.salesCode || null;
         if (typeof body.isActive === 'boolean') updateData.isActive = body.isActive;
+        if (typeof body.markEmailVerified === 'boolean') {
+          updateData.emailVerifiedAt = body.markEmailVerified ? new Date() : null;
+        }
         if (body.newPassword) {
           updateData.passwordHash = await hashPassword(body.newPassword);
           updateData.credentialVaultEncrypted = encryptPayload(body.newPassword);
@@ -996,7 +1303,7 @@ export async function POST(req: NextRequest) {
           data: updateData,
         });
         await recordAudit({
-          companyId: ctx.company.id,
+          companyId: targetUser.companyUsers[0]?.companyId ?? ctx.company.id,
           userId: ctx.user.id,
           username: ctx.user.username,
           userName: ctx.user.name,

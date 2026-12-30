@@ -2,7 +2,11 @@
 
 import React from 'react';
 import { formatMoney } from '@/lib/money';
-import type { PrintableCompany, PrintableSalesDoc } from '@/lib/export-utils';
+import {
+  resolveDocumentBrandTitle,
+  type PrintableCompany,
+  type PrintableSalesDoc,
+} from '@/lib/export-utils';
 
 const DOC_TITLE_MAP: Record<string, string> = {
   QUOTATION: 'Quotation',
@@ -33,7 +37,7 @@ export function A4DocumentPrintout({
         : 'A4 portrait';
   const pageMarginMm = Math.max(2, Math.min(18, Number(tpl.printMarginMm ?? 10)));
   const logoSrc = company.logoUrl || '/printcircuit-logo.png';
-  const brandTitle = company.tradingName || company.name;
+  const brandTitle = resolveDocumentBrandTitle(company);
   const docLabel = DOC_TITLE_MAP[doc.docType] ?? doc.docType.replace(/_/g, ' ');
 
   const contactParts = [company.email, company.phone].filter(Boolean).join(' | ');

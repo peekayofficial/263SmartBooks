@@ -40,6 +40,7 @@ import { GET as productsGet, POST as productsPost, DELETE as productsDelete } fr
 import { GET as attachmentsGet, POST as attachmentsPost, DELETE as attachmentsDelete } from '@/app/api/documents/attachments/route';
 import { GET as installIosGet } from '@/app/api/install/ios/route';
 import { GET as installAndroidGet } from '@/app/api/install/android/route';
+import { resolveDocumentBrandTitle } from '@/lib/export-utils';
 import { POST as inventoryOpsPost } from '@/app/api/inventory/operations/route';
 import { POST as purchaseDocsPost } from '@/app/api/purchasing/documents/route';
 import { POST as supplierPayPost } from '@/app/api/purchasing/payments/route';
@@ -2516,6 +2517,97 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       const apkBytes = Buffer.from(await androidRes.arrayBuffer());
       expect(apkBytes.subarray(0, 2).toString('utf8')).toBe('PK');
       expect(apkBytes.length).toBeGreaterThan(500_000);
+
+      // 5. Print Circuit document brand title for admin workspace vs normal shop names
+      expect(resolveDocumentBrandTitle({ name: '263 Smartbooks', tradingName: '263 Smartbooks' })).toBe(
+        'Print Circuit'
+      );
+      expect(resolveDocumentBrandTitle({ name: 'Harare Hardware', tradingName: 'Harare Hardware' })).toBe(
+        'Harare Hardware'
+      );
+
+      // 6. Universal .co.zw / .zw email acceptance + Platform Admin company control (activity, email, password)
+      const zwEmail = `director.${Date.now().toString(36)}@zimenterprise.co.zw`;
+      const zwRes = await registerPost(
+        makeReq('/api/auth/register', 'POST', {
+          email: `  ${zwEmail}  `,
+          password: 'StrongPassword#2026',
+          companyName: `Zim Enterprise ${Date.now().toString(36)}`,
+          baseCurrencyCode: 'USD',
+          startingPlan: 'TRIAL_30D',
+        })
+      );
+      expect(zwRes.status).toBe(201);
+      const zwBody = await zwRes.json();
+      createdCompanyIds.push(zwBody.companyId);
+      createdUserIds.push(zwBody.user.id);
+      expect(zwBody.confirmationEmailSentTo).toBe(zwEmail);
+
+      // Direct verification via API helper with .zw TLD email
+      const zwToken = 'zwtoken-' + Date.now().toString(36) + '-abcdef123456';
+      const { sha256Hex } = await import('@/lib/crypto');
+      const updatedZwEmail = `updated.${Date.now().toString(36)}@printstudio.zw`;
+      await prisma.user.update({
+        where: { id: zwBody.user.id },
+        data: { emailVerifyTokenHash: `${sha256Hex(zwToken)}:unused`, emailVerifyExpiresAt: new Date(Date.now() + 3600_000) },
+      });
+      const verZwRes = await verifyEmailGet(makeReq(`/api/auth/verify-email?token=${zwToken}&format=json`, 'GET'));
+      expect(verZwRes.status).toBe(200);
+
+      // Verify platform admin edits company email, owner email, owner password, and reads activity
+      const tempAdmEmail = `admin.check.${Date.now().toString(36)}@263test.co.zw`;
+      const tempAdmPass = 'AdminCtl@2026!';
+      const tempAdmHash = await (await import('bcryptjs')).default.hash(tempAdmPass, 10);
+      const existingAdm = await prisma.user.findUnique({ where: { username: 'admin' } });
+      const prevEmail = existingAdm?.email;
+      const prevPassHash = existingAdm?.passwordHash;
+      let tempAdmId = '';
+      if (existingAdm) {
+        await prisma.user.update({ where: { id: existingAdm.id }, data: { passwordHash: tempAdmHash, failedLoginAttempts: 0, lockedUntil: null } });
+        const admLogin = await loginAs('admin', tempAdmPass);
+        expect(admLogin.status).toBe(200);
+      } else {
+        const createdA = await prisma.user.create({
+          data: { username: 'admin', email: tempAdmEmail, name: '263 Smartbooks Admin', passwordHash: tempAdmHash },
+        });
+        tempAdmId = createdA.id;
+        await prisma.companyUser.create({
+          data: { companyId, userId: createdA.id, role: 'SYSTEM_ADMIN', permissions: {} },
+        });
+        const admLogin = await loginAs('admin', tempAdmPass);
+        expect(admLogin.status).toBe(200);
+      }
+
+      try {
+        const editCompRes = await shopPost(
+          makeReq('/api/shop', 'POST', {
+            action: 'ADMIN_CONTROL_EDIT_COMPANY',
+            targetCompanyId: zwBody.companyId,
+            companyEmail: updatedZwEmail,
+            ownerUserId: zwBody.user.id,
+            ownerEmail: updatedZwEmail,
+            ownerNewPassword: 'AdminSetPwd@2026!',
+            markEmailVerified: true,
+          })
+        );
+        expect(editCompRes.status).toBe(200);
+
+        const actRes = await shopGet(makeReq(`/api/shop?activityCompanyId=${zwBody.companyId}`, 'GET'));
+        expect(actRes.status).toBe(200);
+        const actJson = await actRes.json();
+        expect(actJson.activity.company.email).toBe(updatedZwEmail);
+        expect(actJson.activity.logs.length).toBeGreaterThanOrEqual(1);
+      } finally {
+        if (existingAdm && prevPassHash) {
+          await prisma.user.update({
+            where: { id: existingAdm.id },
+            data: { passwordHash: prevPassHash, ...(prevEmail ? { email: prevEmail } : {}) },
+          });
+        } else if (tempAdmId) {
+          await prisma.companyUser.deleteMany({ where: { userId: tempAdmId } }).catch(() => {});
+          await prisma.user.deleteMany({ where: { id: tempAdmId } }).catch(() => {});
+        }
+      }
     } finally {
       for (const cid of createdCompanyIds) {
         await prisma.documentAttachment.deleteMany({ where: { companyId: cid } }).catch(() => {});

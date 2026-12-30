@@ -45,7 +45,7 @@ import {
   offlineSubmit,
   queueOfflineTransaction,
 } from '@/lib/offline/sync-client';
-import { generateSalesDocumentPdf } from '@/lib/export-utils';
+import { generateSalesDocumentPdf, resolveDocumentBrandTitle } from '@/lib/export-utils';
 
 interface PosProduct {
   id: string;
@@ -763,7 +763,9 @@ export default function PosPage() {
     }
     const win = window.open('', '_blank', 'width=390,height=680');
     if (!win) return;
-    const compName = session?.company.tradingName || session?.company.name || '263 POS';
+    const compName = session?.company
+      ? resolveDocumentBrandTitle(session.company)
+      : '263 POS';
     const posPaper = tpl?.posPaperSize ?? '80mm';
     const posPrinter = tpl?.posPrinterName;
     const marginMm = Math.max(2, Math.min(12, Number(tpl?.printMarginMm ?? 4)));
@@ -3468,8 +3470,8 @@ export default function PosPage() {
                     aria-label="POS Transaction Mode"
                     className={`px-3 py-1.5 rounded border text-xs font-bold focus:outline-none focus:ring-2 focus:ring-blue-500 ${tillTheme.tabActive}`}
                   >
+                    <option value="SALES">Tax Invoice (Sales)</option>
                     <option value="QUOTATION">Quotation</option>
-                    <option value="SALES">Sales</option>
                     <option value="RETURNS">Returns / Credit Note</option>
                     <option value="SHIFTS">Shift Reports</option>
                   </select>

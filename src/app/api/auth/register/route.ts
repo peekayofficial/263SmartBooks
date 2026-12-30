@@ -12,6 +12,7 @@ import { encryptPayload } from '@/lib/crypto';
 import { sendAppEmail } from '@/lib/mailer';
 import {
   issueAndSendVerificationEmail,
+  lenientEmailSchema,
   resolvePublicOrigin,
 } from '@/lib/email-verification';
 import { defaultPrefixForCompanyDoc } from '@/lib/sequence';
@@ -34,7 +35,7 @@ const registerSchema = z
       .regex(/^[a-zA-Z0-9._-]*$/, 'Username may contain letters, numbers, dots, underscores, or hyphens.')
       .optional()
       .nullable(),
-    email: z.string().email(),
+    email: lenientEmailSchema,
     password: z.string().min(8).max(128),
     baseCurrencyCode: z.enum(['USD', 'ZIG', 'ZAR', 'GBP', 'EUR']).default('USD'),
     startingPlan: z
@@ -226,6 +227,7 @@ export async function POST(req: NextRequest) {
             accentColor: '#EC008C',
             secondaryColor: '#D8E4F0',
             headerStyle: 'PRINT_CIRCUIT_A4',
+            documentBrandTitle: compName,
             showBankDetails: false,
             footerNote:
               'A 50% partial payment is required upon acceptance.\nThis quote is valid for 30 days from issue date.',

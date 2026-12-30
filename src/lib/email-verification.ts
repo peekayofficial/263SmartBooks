@@ -1,9 +1,21 @@
 import crypto from 'node:crypto';
 import type { NextRequest } from 'next/server';
+import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { generateSecureToken, sha256Hex } from '@/lib/crypto';
 import { sendAppEmail, type SendAppEmailResult } from '@/lib/mailer';
 import { SUPPORT_CONTACT } from '@/lib/plans';
+
+/**
+ * Universal email schema accepting all valid TLDs (.com, .zw, .co.zw, .ac.zw, .org, etc.)
+ * and automatically trimming/lowercasing surrounding spaces.
+ */
+export const lenientEmailSchema = z.preprocess(
+  (v) => (typeof v === 'string' ? v.trim().toLowerCase() : v),
+  z
+    .string()
+    .regex(/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/, 'Enter a valid email address (e.g. name@company.co.zw or you@gmail.com).')
+);
 
 export function buildEmailVerificationBundle(email: string): {
   rawToken: string;

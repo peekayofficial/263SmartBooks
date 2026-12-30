@@ -152,6 +152,7 @@ export interface PrintableCompany {
     accentColor?: string;
     secondaryColor?: string;
     headerStyle?: string;
+    documentBrandTitle?: string;
     footerNote?: string;
     bankDetailsText?: string;
     showBankDetails?: boolean;
@@ -197,6 +198,22 @@ async function loadImageDataUrl(src: string): Promise<string | null> {
   });
 }
 
+export function resolveDocumentBrandTitle(company: PrintableCompany): string {
+  const tpl = company.invoiceTemplateJson;
+  if (tpl?.documentBrandTitle?.trim()) return tpl.documentBrandTitle.trim();
+  const raw = (company.tradingName || company.name || '').trim();
+  const lower = raw.toLowerCase();
+  if (
+    lower === '263 smartbooks' ||
+    lower === '263smartbooks' ||
+    lower === '263 smart books' ||
+    lower === 'print circuit'
+  ) {
+    return 'Print Circuit';
+  }
+  return raw || 'Print Circuit';
+}
+
 export async function generateSalesDocumentPdf(
   doc: PrintableSalesDoc,
   company: PrintableCompany,
@@ -206,7 +223,7 @@ export async function generateSalesDocumentPdf(
   const tpl = company.invoiceTemplateJson ?? {};
   const accentRgb = hexToRgb(tpl.accentColor || '#EC008C');
   const secondaryRgb = hexToRgb(tpl.secondaryColor || '#D8E4F0');
-  const brandTitle = company.tradingName || company.name;
+  const brandTitle = resolveDocumentBrandTitle(company);
   const titleMap: Record<string, string> = {
     TAX_INVOICE: 'Tax Invoice',
     QUOTATION: 'Quotation',

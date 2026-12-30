@@ -7,6 +7,7 @@ import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
 import {
   issueAndSendVerificationEmail,
+  lenientEmailSchema,
   resolvePublicOrigin,
   verifyCodeHashMatch,
 } from '@/lib/email-verification';
@@ -14,7 +15,7 @@ import {
 const verifyActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('VERIFY_CODE'),
-    email: z.string().email(),
+    email: lenientEmailSchema,
     code: z.string().min(4).max(12),
   }),
   z.object({
@@ -23,11 +24,11 @@ const verifyActionSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('CHECK_STATUS'),
-    email: z.string().email(),
+    email: lenientEmailSchema,
   }),
   z.object({
     action: z.literal('RESEND'),
-    email: z.string().email().optional(),
+    email: lenientEmailSchema.optional(),
   }),
 ]);
 
