@@ -77,7 +77,7 @@ export function FirstTimeGuidePointer({
   label: string;
   active?: boolean;
   placement?: 'top' | 'bottom';
-  align?: 'start' | 'center' | 'end';
+  align?: 'start' | 'center' | 'end' | 'responsive-end';
   onDismiss?: () => void;
 }) {
   const { visible, dismiss } = useFirstTimeGuide(guideId, active);
@@ -89,7 +89,9 @@ export function FirstTimeGuidePointer({
       ? 'left-0'
       : align === 'center'
         ? 'left-1/2 -translate-x-1/2'
-        : 'right-0';
+        : align === 'responsive-end'
+          ? 'left-0 sm:left-auto sm:right-0'
+          : 'right-0';
 
   const posCls = placement === 'top' ? 'bottom-full mb-2' : 'top-full mt-2';
 

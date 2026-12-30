@@ -387,7 +387,7 @@ export default function InventoryPage() {
               label="Add product"
               active={!showQuickModal && !showForm}
               placement="bottom"
-              align="end"
+              align="responsive-end"
             />
           </div>
         </div>

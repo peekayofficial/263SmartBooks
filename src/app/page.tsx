@@ -805,7 +805,7 @@ export default function WorkspacePage() {
                       guideId="home-open-stock"
                       label="Open Stock"
                       placement="bottom"
-                      align="end"
+                      align="responsive-end"
                     />
                   )}
                 </div>

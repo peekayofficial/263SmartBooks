@@ -822,7 +822,7 @@ export default function SalesPage() {
               guideId="sales-new-doc"
               label="New Invoice"
               placement="bottom"
-              align="end"
+              align="responsive-end"
             />
           </div>
           <button
