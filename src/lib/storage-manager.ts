@@ -146,14 +146,28 @@ export async function measureNeonDatabaseBytes(): Promise<{
 }
 
 export async function getOrCreateStoragePolicy(companyId: string) {
-  return prisma.storageManagementPolicy.upsert({
+  const existing = await prisma.storageManagementPolicy.findUnique({
     where: { companyId },
-    update: {},
-    create: {
-      companyId,
-      quotaLimitBytes: BigInt(DEFAULT_NEON_FREE_QUOTA_BYTES),
-    },
   });
+  if (existing) return existing;
+
+  try {
+    return await prisma.storageManagementPolicy.create({
+      data: {
+        companyId,
+        quotaLimitBytes: BigInt(DEFAULT_NEON_FREE_QUOTA_BYTES),
+      },
+    });
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'P2002') {
+      const winner = await prisma.storageManagementPolicy.findUnique({
+        where: { companyId },
+      });
+      if (winner) return winner;
+    }
+    throw err;
+  }
 }
 
 async function countEligibleRecords(params: {

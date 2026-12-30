@@ -81,8 +81,8 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    const [metrics, policy, runs, archivedRefs] = await Promise.all([
-      inspectNeonStorageUsage(ctx.company.id, { emitThresholdAlerts: true }),
+    const metrics = await inspectNeonStorageUsage(ctx.company.id, { emitThresholdAlerts: true });
+    const [policy, runs, archivedRefs] = await Promise.all([
       getOrCreateStoragePolicy(ctx.company.id),
       prisma.storageCleanupRun.findMany({
         where: { companyId: ctx.company.id },
