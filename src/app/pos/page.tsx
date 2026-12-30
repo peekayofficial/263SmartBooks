@@ -893,6 +893,10 @@ export default function PosPage() {
       return;
     }
     const total = Number(cartTotals.total.toFixed(2));
+    if (total <= 0) {
+      notify('Enter a unit price above 0 (or click Save as Quotation).', 'error');
+      return;
+    }
     if (totalTenderedEntered + 0.01 < total) {
       notify(
         `Entered amount (${formatMoney(totalTenderedEntered, session?.company.baseCurrencyCode ?? 'USD')}) is less than Total Due (${formatMoney(total, session?.company.baseCurrencyCode ?? 'USD')}).`,
@@ -1028,6 +1032,10 @@ export default function PosPage() {
       }
 
       const total = Number(cartTotals.total.toFixed(2));
+    if (total <= 0) {
+      notify('Enter a unit price above 0 (or click Save as Quotation).', 'error');
+      return;
+    }
 
       if (mode === 'RETURNS') {
         const res = await fetch('/api/pos', {
@@ -1493,6 +1501,10 @@ export default function PosPage() {
       }
 
       const total = Number(cartTotals.total.toFixed(2));
+    if (total <= 0) {
+      notify('Enter a unit price above 0 (or click Save as Quotation).', 'error');
+      return;
+    }
       const existingVal = Number(tenderAmounts[method] || 0);
 
       // Cash MUST be entered manually — never auto-fill Cash
@@ -1664,6 +1676,10 @@ export default function PosPage() {
       return;
     }
     const total = Number(cartTotals.total.toFixed(2));
+    if (total <= 0) {
+      notify('Enter a unit price above 0 (or click Save as Quotation).', 'error');
+      return;
+    }
     const givenNum =
       quickPayMethod === 'CASH'
         ? Number(quickCashGiven || 0) || total
@@ -3015,7 +3031,7 @@ export default function PosPage() {
                           {p.name}
                         </div>
                         <div className="text-xs text-slate-500 font-mono-num">
-                          {formatMoney(price, baseCurr)}
+                          {price > 0 ? formatMoney(price, baseCurr) : 'Quote · Custom price'}
                           {!p.isService && ` · ${p.totalOnHand} left`}
                         </div>
                       </div>
@@ -3135,8 +3151,28 @@ export default function PosPage() {
                       <div key={c.productId} className="px-3 py-2 flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="font-bold truncate">{c.name}</div>
-                          <div className="text-[11px] text-slate-500 font-mono-num">
-                            {c.qty} × {formatMoney(c.price, baseCurr)}
+                          <div className="text-[11px] text-slate-500 font-mono-num flex items-center gap-1 mt-0.5">
+                            <span>{c.qty} ×</span>
+                            {canOverridePriceOrDiscount ? (
+                              <input
+                                type="number"
+                                step="0.01"
+                                min={0}
+                                aria-label={`Price for ${c.name}`}
+                                value={c.price}
+                                onChange={(e) => {
+                                  const val = Math.max(0, Number(e.target.value) || 0);
+                                  setCart((prev) =>
+                                    prev.map((x) =>
+                                      x.productId === c.productId ? { ...x, price: val } : x
+                                    )
+                                  );
+                                }}
+                                className="w-16 px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-mono-num text-[11px] font-bold text-slate-900 dark:text-white"
+                              />
+                            ) : (
+                              <span>{c.price > 0 ? formatMoney(c.price, baseCurr) : 'Quote'}</span>
+                            )}
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">

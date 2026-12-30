@@ -267,6 +267,7 @@ const updateProductSchema = z.object({
   costingMethod: z.nativeEnum(CostingMethod).optional(),
   taxCodeId: z.string().optional().nullable(),
   imageUrl: z.string().optional().nullable(),
+  isService: z.boolean().optional(),
   isActive: z.boolean().optional(),
   priceChangeReason: z.string().optional(),
 });
@@ -364,6 +365,7 @@ export async function PATCH(req: NextRequest) {
           costingMethod: body.costingMethod,
           taxCodeId: body.taxCodeId,
           imageUrl: body.imageUrl,
+          isService: body.isService,
           isActive: body.isActive,
         },
       });

@@ -60,6 +60,7 @@ import { GET as integrationsGet, POST as integrationsPost } from '@/app/api/inte
 import { GET as syncGet, POST as syncPost } from '@/app/api/sync/route';
 import { GET as devicesGet, POST as devicesPost, PATCH as devicesPatch } from '@/app/api/devices/route';
 import { GET as fyGet, POST as fyPost } from '@/app/api/fiscal-years/route';
+import { POST as importPost } from '@/app/api/import/route';
 
 function makeReq(path: string, method = 'GET', body?: unknown): NextRequest {
   return new NextRequest(`http://localhost:3000${path}`, {
@@ -2314,4 +2315,51 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     expect(bakBody.moduleStats.some((m: { file: string }) => m.file === 'ACCACCT.DAT')).toBe(true);
     expect(bakBody.moduleStats.some((m: { file: string }) => m.file === 'ACCIMG.DAT')).toBe(false);
   }, 30000);
+
+  it('Loads full PrintCircuit catalogue (86 website products/prices + CV Making + Plagiarism Checking)', async () => {
+    await loginAs(ownerUsername, ownerPassword, companyId);
+
+    const syncRes = await importPost(
+      makeReq('/api/import', 'POST', {
+        action: 'SYNC_PRINTCIRCUIT_CATALOG',
+        updatePrices: true,
+      })
+    );
+    expect(syncRes.status).toBe(200);
+    const syncBody = await syncRes.json();
+    expect(syncBody.synced).toBe(true);
+    expect(syncBody.categoriesCount).toBe(6);
+    expect(syncBody.total).toBe(88);
+    expect(syncBody.created).toBe(88);
+
+    // Idempotent second run updates cleanly without creating duplicates
+    const secondRes = await importPost(
+      makeReq('/api/import', 'POST', {
+        action: 'SYNC_PRINTCIRCUIT_CATALOG',
+        updatePrices: true,
+      })
+    );
+    expect(secondRes.status).toBe(200);
+    const secondBody = await secondRes.json();
+    expect(secondBody.created).toBe(0);
+    expect(secondBody.updated).toBe(88);
+
+    const invRes = await productsGet(makeReq('/api/inventory/products', 'GET'));
+    expect(invRes.status).toBe(200);
+    const invBody = await invRes.json();
+    const byName = new Map<string, { sellingPrice: number; isService: boolean; category: { code: string } | null }>(
+      (invBody.products as Array<{ name: string; sellingPrice: number; isService: boolean; category: { code: string } | null }>).map((p) => [p.name, p])
+    );
+
+    expect(byName.get('Business Cards')?.sellingPrice).toBe(15);
+    expect(byName.get('Logo Design')?.sellingPrice).toBe(50);
+    expect(byName.get('Roll-up Banners')?.sellingPrice).toBe(55);
+    expect(byName.get('Branded Event Gazebos')?.sellingPrice).toBe(950);
+    expect(byName.get('Letterheads')?.sellingPrice).toBe(10);
+    expect(byName.get('Business Websites')?.category?.code).toBe('WEBDEV');
+    expect(byName.get('CV Making')?.category?.code).toBe('CVDOC');
+    expect(byName.get('Plagiarism Checking')?.category?.code).toBe('CVDOC');
+    expect(byName.get('CV Making')?.isService).toBe(true);
+    expect(byName.get('Plagiarism Checking')?.isService).toBe(true);
+  }, 45000);
 });

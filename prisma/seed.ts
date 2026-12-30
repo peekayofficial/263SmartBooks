@@ -8,6 +8,7 @@ import { createOrPostSalesDocument, postCustomerReceipt } from '../src/lib/accou
 import { createOrPostPurchaseDocument } from '../src/lib/accounting/purchasing-posting';
 import { calculateZimbabwePayroll, DEFAULT_ZIMBABWE_USD_TAX_BANDS } from '../src/lib/accounting/payroll';
 import { round2 } from '../src/lib/money';
+import { syncPrintCircuitCatalogForCompany } from '../src/lib/printcircuit-catalog';
 
 const prisma = new PrismaClient();
 
@@ -86,7 +87,10 @@ async function main() {
         lastName: 'Admin',
       },
     });
-    console.log('Seed data already exists for zambezi-hardware. Synced 263 Smartbooks admin credentials & company profile.');
+    await syncPrintCircuitCatalogForCompany(prisma, existingCompany.id, {
+      updateExistingPrices: false,
+    });
+    console.log('Seed data already exists for zambezi-hardware. Synced 263 Smartbooks admin credentials, PrintCircuit catalogue & company profile.');
     return;
   }
 
@@ -1102,6 +1106,9 @@ async function main() {
       },
     });
   }
+
+  // Also populate all 86 www.printcircuit.co.zw products/prices + CV Making & Plagiarism Checking
+  await syncPrintCircuitCatalogForCompany(prisma, company.id, { updateExistingPrices: true });
 
   console.log('Seed completed successfully! Company:', company.name);
 }
