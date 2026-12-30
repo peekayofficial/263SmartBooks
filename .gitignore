@@ -34,8 +34,10 @@ yarn-error.log*
 .env*
 !.env.example
 
-# local embedded postgresql data
+# local embedded postgresql data & external test archives
 /.postgres-data
+/.sb263-external-storage
+/.sb263-test-archives
 
 # vercel
 .vercel

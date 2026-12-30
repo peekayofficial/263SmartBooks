@@ -493,6 +493,8 @@ model UserSession {
 
   @@index([companyId, userId])
   @@index([tokenId])
+  @@index([expiresAt])
+  @@index([revokedAt])
 }
 
 model PasswordResetToken {
@@ -1081,6 +1083,7 @@ model SalesDocument {
   @@unique([companyId, docNumber])
   @@unique([companyId, clientTxId])
   @@index([companyId, docType, docDate])
+  @@index([companyId, docType, expiryDate])
   @@index([companyId, branchId, docDate])
   @@index([companyId, customerId])
 }
@@ -1554,21 +1557,26 @@ model LeaveRequest {
 }
 
 model DocumentAttachment {
-  id           String   @id @default(cuid())
-  companyId    String
-  entityType   String
-  entityId     String
-  fileName     String
-  mimeType     String
-  fileSize     Int
-  dataUrl      String
-  uploadedById String?
-  createdAt    DateTime @default(now())
+  id                 String    @id @default(cuid())
+  companyId          String
+  entityType         String
+  entityId           String
+  fileName           String
+  mimeType           String
+  fileSize           Int
+  dataUrl            String    @default("")
+  externalBucket     String?
+  externalStorageKey String?
+  checksumSha256     String?
+  offloadedAt        DateTime?
+  uploadedById       String?
+  createdAt          DateTime  @default(now())
 
   company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
   uploadedBy User?   @relation(fields: [uploadedById], references: [id])
 
   @@index([companyId, entityType, entityId])
+  @@index([companyId, offloadedAt, createdAt])
 }
 
 // ============================================================================
@@ -1622,22 +1630,26 @@ model ApprovalRequest {
 }
 
 model CompanyBackup {
-  id               String    @id @default(cuid())
-  companyId        String
-  version          Int
-  label            String
-  databaseName     String?
-  fiscalYear       Int?
-  backupScope      String    @default("YEAR") // YEAR | ALL_YEARS
-  backupType       String    @default("MANUAL") // MANUAL | AUTO_DAILY | AUTO_WEEKLY | AUTO_MONTHLY
-  checksumSha256   String
-  encryptedPayload String    @db.Text
-  recordCountsJson Json
-  sizeBytes        Int
-  createdById      String?
-  createdByName    String?
-  createdAt        DateTime  @default(now())
-  restoredAt       DateTime?
+  id                 String    @id @default(cuid())
+  companyId          String
+  version            Int
+  label              String
+  databaseName       String?
+  fiscalYear         Int?
+  backupScope        String    @default("YEAR") // YEAR | ALL_YEARS
+  backupType         String    @default("MANUAL") // MANUAL | AUTO_DAILY | AUTO_WEEKLY | AUTO_MONTHLY | AUTO_CLEANUP
+  checksumSha256     String
+  encryptedPayload   String    @db.Text
+  externalStorageKey String?
+  externalVerifiedAt DateTime?
+  verificationStatus String    @default("PENDING") // PENDING | VERIFIED | FAILED
+  restorableVerified Boolean   @default(false)
+  recordCountsJson   Json
+  sizeBytes          Int
+  createdById        String?
+  createdByName      String?
+  createdAt          DateTime  @default(now())
+  restoredAt         DateTime?
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
@@ -1887,4 +1899,82 @@ model CompanySecurityApproval {
   createdAt         DateTime  @default(now())
 
   @@index([targetCompanyId, operation, expiresAt])
+}
+
+// ============================================================================
+// NEON STORAGE MONITORING, ARCHIVING & AUTOMATIC SPACE RECOVERY
+// ============================================================================
+
+model StorageManagementPolicy {
+  id                        String    @id @default(cuid())
+  companyId                 String    @unique
+  autoCleanupEnabled        Boolean   @default(true)
+  quotaLimitBytes           BigInt    @default(536870912) // 512 MB Neon Free Plan
+  quotationRetentionDays    Int       @default(90)
+  attachmentOffloadDays     Int       @default(30)
+  tempRetentionDays         Int       @default(7)
+  lastCheckedAt             DateTime?
+  lastCleanupAt             DateTime?
+  lastStorageBytes          BigInt?
+  previousStorageBytes      BigInt?
+  lastSpaceRecoveredBytes   BigInt    @default(0)
+  lastCleanupStatus         String    @default("IDLE") // IDLE | RUNNING | COMPLETED | SKIPPED | FAILED | BLOCKED_BACKUP
+  lastBackupId              String?
+  lastBackupAt              DateTime?
+  lastBackupVerifyStatus    String    @default("PENDING") // PENDING | VERIFIED | FAILED
+  totalQuotationsArchived   Int       @default(0)
+  totalTempRecordsCleared   Int       @default(0)
+  totalAttachmentsOffloaded Int       @default(0)
+  lockToken                 String?
+  lockAcquiredAt            DateTime?
+  updatedAt                 DateTime  @updatedAt
+
+  @@index([companyId, lastCheckedAt])
+}
+
+model StorageCleanupRun {
+  id                   String    @id @default(cuid())
+  companyId            String
+  triggerType          String    @default("MANUAL") // CRON | AUTO_THRESHOLD | MANUAL
+  status               String    @default("RUNNING") // RUNNING | COMPLETED | SKIPPED | FAILED | BLOCKED_BACKUP
+  warningLevel         String    @default("OK") // OK | WARN_60 | RECOMMEND_BACKUP_75 | IDENTIFY_ARCHIVE_85 | AUTO_CLEANUP_90 | CRITICAL_95
+  beforeBytes          BigInt
+  afterBytes           BigInt?
+  recoveredBytes       BigInt    @default(0)
+  quotaBytes           BigInt
+  usagePct             Decimal   @db.Decimal(5, 2)
+  backupId             String?
+  backupExternalKey    String?
+  backupChecksum       String?
+  backupVerified       Boolean   @default(false)
+  tempRecordsCleared   Int       @default(0)
+  quotationsArchived   Int       @default(0)
+  attachmentsOffloaded Int       @default(0)
+  vacuumExecuted       Boolean   @default(false)
+  errorMessage         String?
+  detailsJson          Json?
+  startedAt            DateTime  @default(now())
+  completedAt          DateTime?
+
+  @@index([companyId, startedAt])
+}
+
+model ArchivedRecordRef {
+  id                 String   @id @default(cuid())
+  companyId          String
+  recordType         String   // QUOTATION | ATTACHMENT
+  originalId         String
+  docNumber          String
+  recordDate         DateTime
+  customerId         String?
+  customerName       String?
+  totalBase          Decimal  @default(0) @db.Decimal(18, 2)
+  externalBucket     String?
+  externalStorageKey String
+  checksumSha256     String
+  verifiedAt         DateTime @default(now())
+  archivedAt         DateTime @default(now())
+
+  @@unique([companyId, recordType, originalId])
+  @@index([companyId, recordType, recordDate])
 }

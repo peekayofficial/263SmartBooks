@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireModuleAuth } from '@/lib/auth';
 import { decryptPayload, encryptPayload, sha256Hex } from '@/lib/crypto';
+import { buildYearDataset, resolveBackupEncryptedPayload } from '@/lib/backup-service';
 import { recordAudit } from '@/lib/audit';
 import { createNotification } from '@/lib/security';
 import { handleApiError } from '@/lib/api-utils';
@@ -24,128 +25,6 @@ function isBackupDue(schedule: BackupScheduleConfig | null, latestBackupAt?: Dat
   if (freq === 'WEEKLY') return hours >= 24 * 7;
   if (freq === 'MONTHLY') return hours >= 24 * 30;
   return false;
-}
-
-async function buildYearDataset(companyId: string) {
-  const [
-    company,
-    branches,
-    warehouses,
-    currencies,
-    exchangeRates,
-    taxCodes,
-    accounts,
-    bankAccounts,
-    fiscalPeriods,
-    documentSequences,
-    categories,
-    products,
-    stockLevels,
-    priceHistory,
-    customers,
-    suppliers,
-    employees,
-    payrollRuns,
-    salesDocuments,
-    posSales,
-    posShifts,
-    customerPayments,
-    purchaseDocuments,
-    supplierPayments,
-    journalEntries,
-    expenses,
-    fixedAssets,
-    approvalRules,
-    memberships,
-    customRoles,
-    attachments,
-  ] = await Promise.all([
-    prisma.company.findUnique({ where: { id: companyId } }),
-    prisma.branch.findMany({ where: { companyId } }),
-    prisma.warehouse.findMany({ where: { companyId } }),
-    prisma.currency.findMany({ where: { companyId } }),
-    prisma.exchangeRate.findMany({ where: { companyId } }),
-    prisma.taxCode.findMany({ where: { companyId } }),
-    prisma.account.findMany({ where: { companyId } }),
-    prisma.bankAccount.findMany({ where: { companyId } }),
-    prisma.fiscalPeriod.findMany({ where: { companyId } }),
-    prisma.documentSequence.findMany({ where: { companyId } }),
-    prisma.category.findMany({ where: { companyId } }),
-    prisma.product.findMany({ where: { companyId } }),
-    prisma.stockLevel.findMany({ where: { companyId } }),
-    prisma.productPriceHistory.findMany({ where: { product: { companyId } } }),
-    prisma.customer.findMany({ where: { companyId } }),
-    prisma.supplier.findMany({ where: { companyId } }),
-    prisma.employee.findMany({ where: { companyId } }),
-    prisma.payrollRun.findMany({ where: { companyId }, include: { payslips: true } }),
-    prisma.salesDocument.findMany({ where: { companyId }, include: { lines: true } }),
-    prisma.posSale.findMany({ where: { companyId }, include: { lines: true, payments: true } }),
-    prisma.posShift.findMany({ where: { companyId } }),
-    prisma.customerPayment.findMany({ where: { companyId }, include: { allocations: true } }),
-    prisma.purchaseDocument.findMany({ where: { companyId }, include: { lines: true } }),
-    prisma.supplierPayment.findMany({ where: { companyId }, include: { allocations: true } }),
-    prisma.journalEntry.findMany({ where: { companyId }, include: { lines: true } }),
-    prisma.expense.findMany({ where: { companyId } }),
-    prisma.fixedAsset.findMany({ where: { companyId } }),
-    prisma.approvalRule.findMany({ where: { companyId } }),
-    prisma.companyUser.findMany({
-      where: { companyId },
-      include: { user: { select: { id: true, username: true, name: true, email: true, isActive: true } } },
-    }),
-    prisma.customRole.findMany({ where: { companyId } }),
-    prisma.documentAttachment.findMany({ where: { companyId } }),
-  ]);
-
-  return {
-    companyId,
-    databaseName: company?.databaseName ?? company?.name ?? 'SmartBooks',
-    fiscalYear: company?.fiscalYear ?? new Date().getFullYear(),
-    company,
-    branches,
-    warehouses,
-    currencies,
-    exchangeRates,
-    taxCodes,
-    accounts,
-    bankAccounts,
-    fiscalPeriods,
-    documentSequences,
-    categories,
-    products,
-    stockLevels,
-    priceHistory,
-    customers,
-    suppliers,
-    employees,
-    payrollRuns,
-    salesDocuments,
-    posSales,
-    posShifts,
-    customerPayments,
-    purchaseDocuments,
-    supplierPayments,
-    journalEntries,
-    expenses,
-    fixedAssets,
-    approvalRules,
-    memberships,
-    customRoles,
-    attachments,
-    counts: {
-      branches: branches.length,
-      accounts: accounts.length,
-      products: products.length,
-      customers: customers.length,
-      suppliers: suppliers.length,
-      employees: employees.length,
-      salesDocsCount: salesDocuments.length,
-      posSalesCount: posSales.length,
-      receiptsCount: customerPayments.length,
-      purchasesCount: purchaseDocuments.length,
-      journalCount: journalEntries.length,
-      attachmentsCount: attachments.length,
-    },
-  };
 }
 
 export async function GET() {
@@ -777,6 +656,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (body.action === 'EXPORT') {
+      const resolvedEncrypted = await resolveBackupEncryptedPayload(backupRow);
       const safeName = (backupRow.databaseName ?? ctx.company.name)
         .replace(/[^A-Za-z0-9_-]+/g, '_')
         .slice(0, 40);
@@ -794,7 +674,7 @@ export async function POST(req: NextRequest) {
         label: backupRow.label,
         checksumSha256: backupRow.checksumSha256,
         recordCounts: backupRow.recordCountsJson,
-        encryptedPayload: JSON.parse(backupRow.encryptedPayload),
+        encryptedPayload: JSON.parse(resolvedEncrypted),
       };
 
       await recordAudit({
@@ -828,7 +708,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const plaintext = decryptPayload(backupRow.encryptedPayload);
+    const resolvedEncrypted = await resolveBackupEncryptedPayload(backupRow);
+    const plaintext = decryptPayload(resolvedEncrypted);
     const computedHash = sha256Hex(plaintext);
     if (computedHash !== backupRow.checksumSha256) {
       return NextResponse.json(

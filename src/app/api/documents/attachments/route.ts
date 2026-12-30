@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { hasModulePermission, requireModuleAuth } from '@/lib/auth';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
+import { getExternalObject } from '@/lib/external-storage';
 
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
@@ -37,6 +38,39 @@ export async function GET(req: NextRequest) {
       ctx.role !== 'BUSINESS_OWNER'
     ) {
       return NextResponse.json({ error: 'Access denied to document attachments.' }, { status: 403 });
+    }
+
+    const id = req.nextUrl.searchParams.get('id')?.trim();
+    if (id) {
+      const att = await prisma.documentAttachment.findFirst({
+        where: { id, companyId: ctx.company.id },
+      });
+      if (!att) {
+        return NextResponse.json({ error: 'Attachment not found.' }, { status: 404 });
+      }
+      let resolvedDataUrl = att.dataUrl;
+      if ((!resolvedDataUrl || resolvedDataUrl === '') && att.externalStorageKey) {
+        const ext = await getExternalObject({
+          key: att.externalStorageKey,
+          bucket: att.externalBucket,
+        });
+        resolvedDataUrl = ext.body.toString('utf8');
+      }
+      return NextResponse.json({
+        attachment: {
+          id: att.id,
+          entityType: att.entityType,
+          entityId: att.entityId,
+          fileName: att.fileName,
+          mimeType: att.mimeType,
+          fileSize: att.fileSize,
+          dataUrl: resolvedDataUrl,
+          offloaded: Boolean(att.offloadedAt),
+          externalStorageKey: att.externalStorageKey,
+          checksumSha256: att.checksumSha256,
+          createdAt: att.createdAt,
+        },
+      });
     }
 
     const entityType = req.nextUrl.searchParams.get('entityType')?.trim();

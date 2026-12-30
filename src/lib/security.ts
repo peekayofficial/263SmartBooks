@@ -550,6 +550,14 @@ export async function evaluateOperationalAlerts(
     }
   }
 
+  // Throttled 6-hour Neon storage threshold check (silent when < 60%, alerts/auto-clean at >= 60-95%)
+  try {
+    const { maybeEvaluateStorageThresholds } = await import('@/lib/storage-manager');
+    await maybeEvaluateStorageThresholds(companyId);
+  } catch {
+    // Non-blocking storage check
+  }
+
   if (setting.enableApprovals) {
     const pendingCount = await prisma.approvalRequest.count({
       where: { companyId, status: 'PENDING' },

@@ -14,6 +14,9 @@ import {
   Image as ImageIcon,
   ShieldCheck,
   Upload,
+  Database,
+  RefreshCw,
+  Sparkles,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
@@ -60,6 +63,55 @@ interface ModuleStat {
   compressedBytes: number;
   savedPct: number;
   count: number;
+}
+
+interface StorageDashboardState {
+  metrics: {
+    databaseBytes: number;
+    quotaBytes: number;
+    usagePct: number;
+    warningLevel: string;
+    externalDriver: string;
+    eligibleCandidates: {
+      expiredTempCount: number;
+      oldQuotationCount: number;
+      offloadableAttachmentCount: number;
+    };
+  };
+  policy: {
+    autoCleanupEnabled: boolean;
+    quotationRetentionDays: number;
+    attachmentOffloadDays: number;
+    tempRetentionDays: number;
+    lastCleanupAt: string | null;
+    previousStorageBytes: number | null;
+    lastSpaceRecoveredBytes: number;
+    lastCleanupStatus: string;
+    lastBackupAt: string | null;
+    lastBackupVerifyStatus: string;
+    totalQuotationsArchived: number;
+    totalTempRecordsCleared: number;
+    totalAttachmentsOffloaded: number;
+  };
+  runs: {
+    id: string;
+    status: string;
+    warningLevel: string;
+    beforeBytes: number;
+    afterBytes: number | null;
+    recoveredBytes: number;
+    quotationsArchived: number;
+    tempRecordsCleared: number;
+    attachmentsOffloaded: number;
+    backupVerified: boolean;
+    startedAt: string;
+    errorMessage?: string | null;
+  }[];
+}
+
+function fmtMb(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined) return '—';
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 type DriveTarget = 'EXTERNAL_USB' | 'LOCAL_DOWNLOADS' | 'MOBILE_SHARE';
@@ -111,9 +163,11 @@ export default function BackupRestorePage() {
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const abortedRef = useRef(false);
 
-  // Hidden extra panels (Restore, Schedule, History) — kept closed by default
+  // Hidden extra panels (Restore, Schedule, History, Storage) — kept closed by default
   const [showMoreOptions, setShowMoreOptions] = useState(false);
-  const [moreSection, setMoreSection] = useState<'RESTORE' | 'HISTORY' | 'SCHEDULE'>('RESTORE');
+  const [moreSection, setMoreSection] = useState<'RESTORE' | 'HISTORY' | 'SCHEDULE' | 'STORAGE'>('RESTORE');
+  const [storageState, setStorageState] = useState<StorageDashboardState | null>(null);
+  const [storageBusy, setStorageBusy] = useState(false);
   const [confirmRestoreId, setConfirmRestoreId] = useState<string | null>(null);
   const [confirmAck, setConfirmAck] = useState(false);
   const [externalPreview, setExternalPreview] = useState<ExternalVerifyPreview | null>(null);
@@ -131,15 +185,61 @@ export default function BackupRestorePage() {
     setBackupDue(Boolean(d.backupDue));
   }, []);
 
+  const loadStorageState = useCallback(async () => {
+    const res = await fetch('/api/storage', { cache: 'no-store' });
+    if (!res.ok) return;
+    const d = (await res.json()) as StorageDashboardState;
+    setStorageState(d);
+  }, []);
+
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
-      if (active) void loadBackups();
+      if (active) {
+        void loadBackups();
+        void loadStorageState();
+      }
     });
     return () => {
       active = false;
     };
-  }, [loadBackups]);
+  }, [loadBackups, loadStorageState]);
+
+  const handleStorageAction = async (
+    action: 'CHECK_STORAGE' | 'RUN_CLEANUP' | 'UPDATE_POLICY',
+    extra?: Record<string, unknown>
+  ) => {
+    setStorageBusy(true);
+    try {
+      const res = await fetch('/api/storage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, ...(extra ?? {}) }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        notify(d.error ?? 'Storage operation failed', 'error');
+        return;
+      }
+      if (action === 'RUN_CLEANUP') {
+        const st = d.result?.status;
+        if (st === 'COMPLETED') {
+          notify(`Cleanup done • Recovered ${fmtMb(d.result.recoveredBytes)}`);
+        } else if (st === 'BLOCKED_BACKUP') {
+          notify(d.result?.errorMessage ?? 'Cleanup stopped: backup verification failed', 'error');
+        } else {
+          notify(d.result?.reason ?? 'Cleanup skipped');
+        }
+      } else if (action === 'UPDATE_POLICY') {
+        notify('Storage policy updated.');
+      } else {
+        notify(`Neon storage: ${d.metrics?.usagePct?.toFixed?.(1) ?? 0}%`);
+      }
+      await Promise.all([loadStorageState(), loadBackups()]);
+    } finally {
+      setStorageBusy(false);
+    }
+  };
 
   const pickExternalDriveFolder = async () => {
     if (typeof window !== 'undefined' && 'showDirectoryPicker' in window) {
@@ -490,6 +590,27 @@ export default function BackupRestorePage() {
         </button>
       }
     >
+      {storageState && storageState.metrics.usagePct >= 60 && (
+        <div className="mb-3 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 font-bold text-amber-800 dark:text-amber-200">
+            <Database className="h-3.5 w-3.5" />
+            <span>
+              Neon Storage: {storageState.metrics.usagePct.toFixed(1)}% ({fmtMb(storageState.metrics.databaseBytes)} / {fmtMb(storageState.metrics.quotaBytes)})
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setShowMoreOptions(true);
+              setMoreSection('STORAGE');
+            }}
+            className="px-2.5 py-1 rounded bg-amber-600 text-white font-bold"
+          >
+            Storage
+          </button>
+        </div>
+      )}
+
       {backupDue && (
         <div className="mb-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 text-amber-800 dark:text-amber-200 font-semibold">
@@ -782,7 +903,7 @@ export default function BackupRestorePage() {
               <select
                 value={moreSection}
                 onChange={(e) =>
-                  setMoreSection(e.target.value as 'RESTORE' | 'HISTORY' | 'SCHEDULE')
+                  setMoreSection(e.target.value as 'RESTORE' | 'HISTORY' | 'SCHEDULE' | 'STORAGE')
                 }
                 aria-label="Backup Tool Section"
                 className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
@@ -790,9 +911,114 @@ export default function BackupRestorePage() {
                 <option value="RESTORE">Restore from External File</option>
                 <option value="HISTORY">Saved Snapshots &amp; Audit Trail ({backups.length})</option>
                 <option value="SCHEDULE">Automatic Backup Schedule</option>
+                <option value="STORAGE">Storage &amp; Auto-Cleanup</option>
               </select>
             </label>
           </div>
+
+          {moreSection === 'STORAGE' && (
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold text-sm">
+                  <Database className="h-4 w-4 text-blue-600" />
+                  <span>Neon Storage</span>
+                  {storageState && (
+                    <span className="px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-mono-num text-[11px]">
+                      {storageState.metrics.usagePct.toFixed(1)}% · {storageState.metrics.warningLevel}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={storageBusy}
+                    onClick={() => void handleStorageAction('CHECK_STORAGE')}
+                    className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 font-semibold inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className="h-3 w-3" /> Check
+                  </button>
+                  <button
+                    type="button"
+                    disabled={storageBusy}
+                    onClick={() => void handleStorageAction('RUN_CLEANUP', { force: true })}
+                    className="px-3 py-1 rounded bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-1"
+                  >
+                    <Sparkles className="h-3 w-3" /> Auto-Clean
+                  </button>
+                </div>
+              </div>
+
+              {storageState && (
+                <>
+                  <div className="h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                    <div
+                      className={`h-full transition-all ${
+                        storageState.metrics.usagePct >= 90
+                          ? 'bg-rose-600'
+                          : storageState.metrics.usagePct >= 75
+                            ? 'bg-amber-500'
+                            : 'bg-blue-600'
+                      }`}
+                      style={{ width: `${Math.min(100, Math.max(2, storageState.metrics.usagePct))}%` }}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">
+                    <div className="p-2 rounded border border-slate-200 dark:border-slate-800">
+                      <div className="text-slate-500">Current Usage</div>
+                      <div className="font-mono-num font-bold">{fmtMb(storageState.metrics.databaseBytes)}</div>
+                    </div>
+                    <div className="p-2 rounded border border-slate-200 dark:border-slate-800">
+                      <div className="text-slate-500">Usage %</div>
+                      <div className="font-mono-num font-bold">{storageState.metrics.usagePct.toFixed(1)}%</div>
+                    </div>
+                    <div className="p-2 rounded border border-slate-200 dark:border-slate-800">
+                      <div className="text-slate-500">Previous Usage</div>
+                      <div className="font-mono-num font-bold">{fmtMb(storageState.policy.previousStorageBytes)}</div>
+                    </div>
+                    <div className="p-2 rounded border border-slate-200 dark:border-slate-800">
+                      <div className="text-slate-500">Space Recovered</div>
+                      <div className="font-mono-num font-bold text-emerald-600">
+                        {fmtMb(storageState.policy.lastSpaceRecoveredBytes)}
+                      </div>
+                    </div>
+                    <div className="p-2 rounded border border-slate-200 dark:border-slate-800">
+                      <div className="text-slate-500">Cleanup Status</div>
+                      <div className="font-bold">{storageState.policy.lastCleanupStatus}</div>
+                    </div>
+                    <div className="p-2 rounded border border-slate-200 dark:border-slate-800">
+                      <div className="text-slate-500">Quotes Archived</div>
+                      <div className="font-mono-num font-bold">{storageState.policy.totalQuotationsArchived}</div>
+                    </div>
+                    <div className="p-2 rounded border border-slate-200 dark:border-slate-800">
+                      <div className="text-slate-500">Temp Cleared</div>
+                      <div className="font-mono-num font-bold">{storageState.policy.totalTempRecordsCleared}</div>
+                    </div>
+                    <div className="p-2 rounded border border-slate-200 dark:border-slate-800">
+                      <div className="text-slate-500">Backup Verify</div>
+                      <div className="font-bold">{storageState.policy.lastBackupVerifyStatus}</div>
+                    </div>
+                    <div className="p-2 rounded border border-slate-200 dark:border-slate-800">
+                      <div className="text-slate-500">Last Backup</div>
+                      <div className="font-mono-num font-bold">
+                        {storageState.policy.lastBackupAt
+                          ? new Date(storageState.policy.lastBackupAt).toLocaleDateString()
+                          : '—'}
+                      </div>
+                    </div>
+                    <div className="p-2 rounded border border-slate-200 dark:border-slate-800">
+                      <div className="text-slate-500">Last Cleanup</div>
+                      <div className="font-mono-num font-bold">
+                        {storageState.policy.lastCleanupAt
+                          ? new Date(storageState.policy.lastCleanupAt).toLocaleDateString()
+                          : '—'}
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
 
           {moreSection === 'RESTORE' && (
             <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-3">
