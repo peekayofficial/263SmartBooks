@@ -255,7 +255,7 @@ export default function SalesPage() {
                     qty: 1,
                     unitPriceForeign: prods[0].sellingPrice,
                     discountPct: 0,
-                    taxRate: prods[0].taxCode?.rate ?? 15,
+                    taxRate: 0,
                   },
                 ]
           );
@@ -289,7 +289,7 @@ export default function SalesPage() {
                   qty: 1,
                   unitPriceForeign: prods[0].sellingPrice,
                   discountPct: 0,
-                  taxRate: 15,
+                  taxRate: 0,
                 },
               ]
         );
@@ -402,7 +402,7 @@ export default function SalesPage() {
           qty: 1,
           unitPriceForeign: p.sellingPrice,
           discountPct: 0,
-          taxRate: p.taxCode?.rate ?? 15,
+          taxRate: 0,
         },
       ]);
     } else {
@@ -453,7 +453,7 @@ export default function SalesPage() {
               description: p.name,
               unit: p.unit,
               unitPriceForeign: Number((p.sellingPrice * currRate).toFixed(2)),
-              taxRate: p.taxCode?.rate ?? 15,
+              taxRate: l.taxRate ?? 0,
             }
           : l
       )
@@ -552,7 +552,7 @@ export default function SalesPage() {
             qty: 1,
             unitPriceForeign: p?.sellingPrice ?? 0,
             discountPct: 0,
-            taxRate: p?.taxCode?.rate ?? 15,
+            taxRate: 0,
           },
         ]);
       }
@@ -582,7 +582,7 @@ export default function SalesPage() {
         qty: 1,
         unitPriceForeign: found.sellingPrice,
         discountPct: 0,
-        taxRate: found.taxCode?.rate ?? 15,
+        taxRate: 0,
       };
       if (typeof targetLineIdx === 'number') {
         setLines((prev) => prev.map((x, i) => (i === targetLineIdx ? newLine : x)));
@@ -637,7 +637,7 @@ export default function SalesPage() {
           qty: 1,
           unitPriceForeign: Number(data.product.sellingPrice) || Number(quickStockForm.sellingPrice) || 0,
           discountPct: 0,
-          taxRate: data.product.taxCode?.rate ?? 15,
+          taxRate: 0,
         },
       ]);
       setQuickStockForm({ code: '', barcode: '', name: '', buyingPrice: 0, sellingPrice: 0, initialQty: 0 });
@@ -1575,8 +1575,8 @@ export default function SalesPage() {
                             }
                             className="w-full px-1 py-1 bg-transparent font-mono-num focus:outline-none"
                           >
-                            <option value={15}>01 (15%)</option>
                             <option value={0}>00 (0%)</option>
+                            <option value={15}>01 (15%)</option>
                           </select>
                         </td>
                         <td className="p-1">
@@ -1708,7 +1708,7 @@ export default function SalesPage() {
                           qty: 1,
                           unitPriceForeign: p?.sellingPrice ?? 0,
                           discountPct: 0,
-                          taxRate: p?.taxCode?.rate ?? 15,
+                          taxRate: 0,
                         },
                       ]);
                     }}
@@ -2024,7 +2024,7 @@ export default function SalesPage() {
               qty: 1,
               unitPriceForeign: p.sellingPrice,
               discountPct: 0,
-              taxRate: p.taxCode?.rate ?? 15,
+              taxRate: 0,
             },
           ]);
           setShowItemSearchModal(false);

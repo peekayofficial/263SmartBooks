@@ -2423,6 +2423,51 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       const inv2 = await invRes2.json();
       expect(inv2.products).toHaveLength(0);
 
+      // 2b. Default Quotation & Tax Invoice have 0% VAT unless explicitly added
+      const custRes = await customersPost(
+        makeReq('/api/sales/customers', 'POST', { code: `CVAT_${suffix}`, name: 'Walk-In VAT Test' })
+      );
+      expect(custRes.status).toBe(201);
+      const testCustId = (await custRes.json()).customer.id;
+      const sampleBranch = await prisma.branch.findFirst({ where: { companyId: genericBody.companyId } });
+      const sampleWh = await prisma.warehouse.findFirst({ where: { companyId: genericBody.companyId } });
+
+      const defaultQtRes = await salesDocsPost(
+        makeReq('/api/sales/documents', 'POST', {
+          docType: 'QUOTATION',
+          docDate: '2026-12-30',
+          branchId: sampleBranch!.id,
+          warehouseId: sampleWh!.id,
+          customerId: testCustId,
+          currencyCode: 'USD',
+          pricingMode: 'EXCLUSIVE',
+          postImmediately: false,
+          lines: [{ itemCode: 'SVC-01', description: 'Consulting', qty: 1, unitPriceForeign: 100 }],
+        })
+      );
+      expect(defaultQtRes.status).toBe(201);
+      const defaultQt = (await defaultQtRes.json()).document;
+      expect(Number(defaultQt.taxForeign)).toBe(0);
+      expect(Number(defaultQt.totalForeign)).toBe(100);
+
+      const defaultInvRes = await salesDocsPost(
+        makeReq('/api/sales/documents', 'POST', {
+          docType: 'TAX_INVOICE',
+          docDate: '2026-12-30',
+          branchId: sampleBranch!.id,
+          warehouseId: sampleWh!.id,
+          customerId: testCustId,
+          currencyCode: 'USD',
+          pricingMode: 'EXCLUSIVE',
+          postImmediately: true,
+          lines: [{ itemCode: 'SVC-01', description: 'Consulting', qty: 1, unitPriceForeign: 100 }],
+        })
+      );
+      expect(defaultInvRes.status).toBe(201);
+      const defaultInv = (await defaultInvRes.json()).document;
+      expect(Number(defaultInv.taxForeign)).toBe(0);
+      expect(Number(defaultInv.totalForeign)).toBe(100);
+
       // 3. Document attachments API
       const attPost = await attachmentsPost(
         makeReq('/api/documents/attachments', 'POST', {
@@ -2474,6 +2519,11 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     } finally {
       for (const cid of createdCompanyIds) {
         await prisma.documentAttachment.deleteMany({ where: { companyId: cid } }).catch(() => {});
+        await prisma.salesDocumentLine.deleteMany({ where: { salesDocument: { companyId: cid } } }).catch(() => {});
+        await prisma.salesDocument.deleteMany({ where: { companyId: cid } }).catch(() => {});
+        await prisma.journalLine.deleteMany({ where: { journalEntry: { companyId: cid } } }).catch(() => {});
+        await prisma.journalEntry.deleteMany({ where: { companyId: cid } }).catch(() => {});
+        await prisma.customer.deleteMany({ where: { companyId: cid } }).catch(() => {});
         await prisma.stockLevel.deleteMany({ where: { companyId: cid } }).catch(() => {});
         await prisma.product.deleteMany({ where: { companyId: cid } }).catch(() => {});
         await prisma.companyUser.deleteMany({ where: { companyId: cid } }).catch(() => {});

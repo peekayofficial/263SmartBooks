@@ -298,7 +298,7 @@ const posActionSchema = z.discriminatedUnion('action', [
           qty: z.number().positive(),
           unitPriceForeign: z.number().min(0),
           discountPct: z.number().min(0).max(100).default(0),
-          taxRate: z.number().min(0).max(100).default(15),
+          taxRate: z.number().min(0).max(100).default(0),
         })
       )
       .min(1),

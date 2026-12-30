@@ -259,7 +259,7 @@ const createSalesSchema = z.object({
         unitPriceForeign: z.number().min(0),
         discountPct: z.number().min(0).max(100).default(0),
         taxCodeId: z.string().optional().nullable(),
-        taxRate: z.number().min(0).max(100).default(15),
+        taxRate: z.number().min(0).max(100).default(0),
         warehouseId: z.string().optional().nullable(),
       })
     )
@@ -631,7 +631,7 @@ export async function PATCH(req: NextRequest) {
       let totalForeign = 0;
 
       const computedLines = body.lines.map((line, index) => {
-        const effectiveTax = ctx.company.vatEnabled ? Number(line.taxRate ?? 15) : 0;
+        const effectiveTax = ctx.company.vatEnabled ? Number(line.taxRate ?? 0) : 0;
         const calc = calculateDocumentLine({
           qty: Number(line.qty),
           unitPrice: Number(line.unitPriceForeign),

@@ -801,7 +801,7 @@ async function processSingleSyncItem(
               unitPriceForeign: Number(l.unitPriceForeign ?? 0),
               discountPct: Number(l.discountPct ?? 0),
               taxCodeId: l.taxCodeId ? String(l.taxCodeId) : null,
-              taxRate: Number(l.taxRate ?? 15),
+              taxRate: Number(l.taxRate ?? 0),
               warehouseId: l.warehouseId ? String(l.warehouseId) : null,
             }))
           : [];
@@ -963,7 +963,7 @@ async function processSingleSyncItem(
                   unitCostForeign: Number(l.unitCostForeign ?? 0),
                   discountPct: Number(l.discountPct ?? 0),
                   taxCodeId: l.taxCodeId ? String(l.taxCodeId) : null,
-                  taxRate: Number(l.taxRate ?? 15),
+                  taxRate: Number(l.taxRate ?? 0),
                 }))
               : [],
           })

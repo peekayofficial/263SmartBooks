@@ -292,6 +292,7 @@ export default function PosPage() {
   const [sendingDocEmail, setSendingDocEmail] = useState(false);
   const [showItemSearchModal, setShowItemSearchModal] = useState(false);
   const [overallDiscountPct, setOverallDiscountPct] = useState(0);
+  const [includeVat, setIncludeVat] = useState(false);
   const [revealHistory, setRevealHistory] = useState(false);
   const [showRecallReceipts, setShowRecallReceipts] = useState(false);
   const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
@@ -651,13 +652,18 @@ export default function PosPage() {
             qty: 1,
             price: getProductPriceForCustomer(prod, selectedCustomer),
             discountPct: 0,
-            taxRate: prod.taxCode?.rate ?? 15,
+            taxRate: includeVat ? (prod.taxCode?.rate || 15) : 0,
           },
         ];
       });
     },
-    [activeRestrictedIds, salesmanCode, notify, getProductPriceForCustomer, selectedCustomer]
+    [activeRestrictedIds, salesmanCode, notify, getProductPriceForCustomer, selectedCustomer, includeVat]
   );
+
+  const toggleIncludeVat = useCallback((enabled: boolean) => {
+    setIncludeVat(enabled);
+    setCart((prev) => prev.map((c) => ({ ...c, taxRate: enabled ? 15 : 0 })));
+  }, []);
 
   // Only reveal search matches while typing a search query (never expose open product list)
   const searchMatches = useMemo(() => {
@@ -795,7 +801,7 @@ export default function PosPage() {
         <div>Customer: ${sale.customer?.name ?? 'CASH / Walk-In'}</div>
         ${sale.salesmanCode ? `<div>Salesman: ${sale.salesmanCode} ${sale.salesmanName ?? ''}</div>` : ''}
         <div style="border-top:1px dashed #000;border-bottom:1px dashed #000;padding:6px 0;margin:6px 0;">${linesHtml}</div>
-        ${showTax ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>Subtotal Excl VAT</span><span>${formatMoney(sale.subtotalForeign, sale.currencyCode)}</span></div><div style="display:flex;justify-content:space-between;font-size:11px;"><span>VAT</span><span>${formatMoney(sale.taxForeign, sale.currencyCode)}</span></div>` : ''}
+        ${showTax && sale.taxForeign > 0 ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>Subtotal Excl VAT</span><span>${formatMoney(sale.subtotalForeign, sale.currencyCode)}</span></div><div style="display:flex;justify-content:space-between;font-size:11px;"><span>VAT</span><span>${formatMoney(sale.taxForeign, sale.currencyCode)}</span></div>` : ''}
         <div style="display:flex;justify-content:space-between;font-weight:bold;font-size:14px;margin-top:2px;"><span>TOTAL</span><span>${formatMoney(sale.totalForeign, sale.currencyCode)}</span></div>
         <div style="font-size:11px;margin-top:4px;">${paysHtml}</div>
         <div style="display:flex;justify-content:space-between;margin-top:4px;"><span>Tendered:</span><span>${formatMoney(sale.tenderedForeign, sale.currencyCode)}</span></div>
@@ -1315,7 +1321,7 @@ export default function PosPage() {
             qtyLeft: Number(l.qty),
             unitPriceForeign: Number(l.unitPriceForeign),
             discountPct: Number(l.discountPct ?? 0),
-            taxRate: Number(l.taxRate ?? 15),
+            taxRate: Number(l.taxRate ?? 0),
             lineSubtotalForeign: Number(l.lineSubtotalForeign ?? l.qty * l.unitPriceForeign),
             lineTaxForeign: Number(l.lineTaxForeign ?? 0),
             lineTotalForeign: Number(l.lineTotalForeign ?? l.qty * l.unitPriceForeign),
@@ -1358,7 +1364,7 @@ export default function PosPage() {
         customer: s.customer,
         rawPosSale: s,
         lines: s.lines.map((l) => {
-          const rate = l.taxRate ?? 15;
+          const rate = l.taxRate ?? 0;
           const excl = rate > 0 ? Number((l.lineTotalForeign / (1 + rate / 100)).toFixed(2)) : l.lineTotalForeign;
           return {
             productId: l.productId ?? null,
@@ -3305,6 +3311,20 @@ export default function PosPage() {
                     </div>
                   )}
 
+                  {session?.company.vatEnabled && (
+                    <label className="flex items-center justify-between px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 cursor-pointer">
+                      <span className="font-semibold text-slate-700 dark:text-slate-200">
+                        Add 15% VAT to this {mode === 'QUOTATION' ? 'quotation' : 'invoice'}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={includeVat}
+                        onChange={(e) => toggleIncludeVat(e.target.checked)}
+                        className="h-4 w-4 accent-blue-600"
+                      />
+                    </label>
+                  )}
+
                   {mode === 'SALES' ? (
                     <>
                       {/* Payment Method Pills */}
@@ -4220,7 +4240,7 @@ export default function PosPage() {
                             name: 'Walk-In POS Customer',
                           },
                           lines: lastReceipt.lines.map((l) => {
-                            const rate = l.taxRate ?? 15;
+                            const rate = l.taxRate ?? 0;
                             const excl =
                               rate > 0
                                 ? Number((l.lineTotalForeign / (1 + rate / 100)).toFixed(2))
@@ -4247,9 +4267,22 @@ export default function PosPage() {
                   </span>
                 )}
               </div>
-              <div className="font-mono-num">
-                <span className="text-slate-600 dark:text-slate-300 mr-2">Total Tax:</span>
-                <strong className="text-black dark:text-white">{formatMoney(cartTotals.tax, baseCurr)}</strong>
+              <div className="flex items-center gap-3 font-mono-num">
+                {session?.company.vatEnabled && (
+                  <label className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-sans font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeVat}
+                      onChange={(e) => toggleIncludeVat(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-blue-600"
+                    />
+                    <span>Add 15% VAT</span>
+                  </label>
+                )}
+                <div>
+                  <span className="text-slate-600 dark:text-slate-300 mr-2">Total Tax:</span>
+                  <strong className="text-black dark:text-white">{formatMoney(cartTotals.tax, baseCurr)}</strong>
+                </div>
               </div>
             </div>
           </div>
