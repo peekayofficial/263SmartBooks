@@ -129,8 +129,8 @@ export function AppShell({
           if (reg && typeof reg.showNotification === 'function') {
             await reg.showNotification(title, {
               body: bodyText,
-              icon: '/icons/icon-192.png',
-              badge: '/icons/icon-192.png',
+              icon: '/icons/icon-192.png?v=4',
+              badge: '/icons/icon-192.png?v=4',
               tag: 'sb263-daily-sales',
             });
             return;
@@ -138,7 +138,7 @@ export function AppShell({
         }
         new window.Notification(title, {
           body: bodyText,
-          icon: '/icons/icon-192.png',
+          icon: '/icons/icon-192.png?v=4',
         });
       } catch {}
     },
@@ -309,7 +309,7 @@ export function AppShell({
         try {
           new window.Notification('Daily Sales Summary', {
             body: `${d.txCount} sale(s) • Total ${session?.company.baseCurrencyCode ?? 'USD'} ${Number(d.dailyTotal ?? 0).toFixed(2)}`,
-            icon: '/icons/icon-192.png',
+            icon: '/icons/icon-192.png?v=4',
           });
         } catch {}
       }

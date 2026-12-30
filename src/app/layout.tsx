@@ -26,12 +26,12 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [
-      { url: '/favicon.ico', sizes: 'any', type: 'image/x-icon' },
-      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
-      { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+      { url: '/favicon.ico?v=4', sizes: 'any', type: 'image/x-icon' },
+      { url: '/icons/icon-192.png?v=4', sizes: '192x192', type: 'image/png' },
+      { url: '/icons/icon-512.png?v=4', sizes: '512x512', type: 'image/png' },
     ],
-    shortcut: [{ url: '/favicon.ico', type: 'image/x-icon' }],
-    apple: [{ url: '/icons/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+    shortcut: [{ url: '/favicon.ico?v=4', type: 'image/x-icon' }],
+    apple: [{ url: '/icons/apple-touch-icon.png?v=4', sizes: '180x180', type: 'image/png' }],
   },
 };
 
@@ -39,7 +39,7 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
-  themeColor: '#0f172a',
+  themeColor: '#1d4ed8',
 };
 
 export default function RootLayout({ children }: LayoutProps<'/'>) {
@@ -67,7 +67,18 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
                   window.dispatchEvent(new Event('sb263-app-installed'));
                 });
                 if ('serviceWorker' in navigator) {
-                  navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function() {});
+                  var hadSwController = Boolean(navigator.serviceWorker.controller);
+                  navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(function(reg) {
+                    if (reg) {
+                      reg.update().catch(function() {});
+                    }
+                  }).catch(function() {});
+                  navigator.serviceWorker.addEventListener('controllerchange', function() {
+                    if (hadSwController) {
+                      window.dispatchEvent(new Event('sb263-sw-updated'));
+                    }
+                    hadSwController = true;
+                  });
                 }
               })();
             `,

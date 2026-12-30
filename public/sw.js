@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sb263-shell-v12';
+const CACHE_NAME = 'sb263-shell-v13';
 const CORE_SHELL = [
   '/',
   '/login',
@@ -28,15 +28,16 @@ const CORE_SHELL = [
   '/plan',
   '/terms',
   '/manifest.webmanifest',
-  '/263smartbooks-logo.png',
-  '/263smartbooks-logo-dark.png',
-  '/263smartbooks-mark.png',
+  '/263smartbooks-logo.png?v=4',
+  '/263smartbooks-logo-dark.png?v=4',
+  '/263smartbooks-mark.png?v=4',
   '/printcircuit-logo.png',
-  '/favicon.ico',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
-  '/icons/apple-touch-icon.png',
-  '/icons/icon-maskable-512.png',
+  '/favicon.ico?v=4',
+  '/icon.png',
+  '/icons/icon-192.png?v=4',
+  '/icons/icon-512.png?v=4',
+  '/icons/apple-touch-icon.png?v=4',
+  '/icons/icon-maskable-512.png?v=4',
 ];
 
 self.addEventListener('install', (event) => {
@@ -44,7 +45,7 @@ self.addEventListener('install', (event) => {
     caches.open(CACHE_NAME).then((cache) => {
       return Promise.allSettled(
         CORE_SHELL.map((url) =>
-          fetch(url, { credentials: 'same-origin' })
+          fetch(url, { credentials: 'same-origin', cache: 'reload' })
             .then((res) => {
               if (res && res.ok) {
                 return cache.put(url, res);
@@ -142,10 +143,17 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never serve stale /favicon.ico or /manifest.webmanifest -> Network First with Cache Fallback
-  if (url.pathname === '/favicon.ico' || url.pathname === '/manifest.webmanifest') {
+  // Always refresh app icons, logos, favicon & manifest from network when online so devices update automatically
+  const isMutableBrandAsset =
+    url.pathname === '/favicon.ico' ||
+    url.pathname === '/icon.png' ||
+    url.pathname === '/manifest.webmanifest' ||
+    url.pathname.startsWith('/icons/') ||
+    url.pathname.startsWith('/263smartbooks-');
+
+  if (isMutableBrandAsset) {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-cache' })
         .then((res) => {
           if (res && res.status === 200) {
             const copy = res.clone();
@@ -153,15 +161,14 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(request))
+        .catch(async () => (await caches.match(request)) || caches.match(url.pathname))
     );
     return;
   }
 
-  // Next.js static chunks, images & fonts -> Cache First with background update
+  // Next.js static hashed bundles & fonts -> Cache First with background update
   const isImmutableAsset =
     url.pathname.startsWith('/_next/static/') ||
-    url.pathname.startsWith('/icons/') ||
     /\.(?:png|jpg|jpeg|svg|webp|css|js|woff2?)$/i.test(url.pathname);
 
   if (isImmutableAsset) {

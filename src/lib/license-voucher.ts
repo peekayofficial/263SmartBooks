@@ -98,9 +98,9 @@ function loadBrandLogo(): Promise<HTMLImageElement | null> {
       mark.crossOrigin = 'anonymous';
       mark.onload = () => resolve(mark);
       mark.onerror = () => resolve(null);
-      mark.src = '/263smartbooks-mark.png';
+      mark.src = '/263smartbooks-mark.png?v=4';
     };
-    img.src = '/263smartbooks-logo.png';
+    img.src = '/263smartbooks-logo.png?v=4';
   });
 }
 

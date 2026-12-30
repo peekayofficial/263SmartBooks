@@ -96,7 +96,7 @@ export function LicenseVoucherCard({
           <div className="flex items-center gap-2.5">
             <div className="h-10 w-12 rounded-xl bg-white p-1 flex items-center justify-center shrink-0 shadow-xs">
               <Image
-                src="/263smartbooks-logo.png"
+                src="/263smartbooks-logo.png?v=4"
                 alt="263 Smart Books"
                 width={40}
                 height={32}
