@@ -43,6 +43,10 @@ const nextConfig: NextConfig = {
         source: '/263smartbooks-mark.png',
         headers: [{ key: 'Cache-Control', value: 'public, max-age=0, must-revalidate' }],
       },
+      {
+        source: '/og-image.png',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=3600, must-revalidate' }],
+      },
     ];
   },
   turbopack: {

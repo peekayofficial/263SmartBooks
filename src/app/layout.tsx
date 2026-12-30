@@ -13,11 +13,117 @@ const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin'],
 });
 
+const SITE_URL = 'https://www.263smartbooks.co.zw';
+
+const SOFTWARE_STRUCTURED_DATA = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'Organization',
+      name: '263 Smartbooks',
+      url: SITE_URL,
+      logo: `${SITE_URL}/icons/icon-512.png?v=4`,
+      email: '263smartbooks@gmail.com',
+      telephone: '+263717761048',
+      address: {
+        '@type': 'PostalAddress',
+        addressLocality: 'Harare',
+        addressCountry: 'ZW',
+      },
+      sameAs: [SITE_URL],
+    },
+    {
+      '@type': 'SoftwareApplication',
+      name: '263 Smartbooks — 263 Accounts & POS Suite',
+      alternateName: '263smartbooks',
+      applicationCategory: 'BusinessApplication',
+      operatingSystem: 'Windows, macOS, Android, iOS, Web',
+      url: SITE_URL,
+      image: `${SITE_URL}/og-image.png?v=4`,
+      description:
+        'Offline-first business accounting, 263 POS point-of-sale billing, ZIMRA VAT tax invoices, quotations, multi-currency USD & ZiG, EcoCash/InnBucks/ZIPIT payments, inventory valuation & Zimbabwe PAYE payroll.',
+      offers: {
+        '@type': 'AggregateOffer',
+        priceCurrency: 'USD',
+        lowPrice: '0',
+        highPrice: '9.50',
+        offerCount: '4',
+      },
+      publisher: {
+        '@type': 'Organization',
+        name: '263 Smartbooks',
+      },
+    },
+  ],
+};
+
 export const metadata: Metadata = {
-  title: '263smartbooks — 263 Accounts & POS Suite',
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: '263 Smartbooks — 263 POS & Accounting Software Zimbabwe (USD & ZiG)',
+    template: '%s | 263 Smartbooks',
+  },
   applicationName: '263smartbooks',
   description:
-    'Centralised double-entry accounting, multi-warehouse inventory, POS, multi-currency, and Zimbabwe statutory payroll platform.',
+    'Fast offline-first Point of Sale (263 POS) & complete accounting package (263 Accounts) built for Zimbabwean businesses. Manage tax invoices, quotations, USD & ZiG multi-currency, EcoCash, InnBucks, ZIPIT, inventory & ZIMRA payroll on Android, iPhone, Windows & Mac.',
+  keywords: [
+    '263 Smartbooks',
+    '263smartbooks',
+    '263 POS',
+    '263 Accounts',
+    'accounting software Zimbabwe',
+    'POS software Zimbabwe',
+    'offline POS Zimbabwe',
+    'USD ZiG accounting software',
+    'EcoCash POS system',
+    'InnBucks ZIPIT POS',
+    'ZIMRA VAT tax invoice software',
+    'Zimbabwe payroll software PAYE NSSA',
+    'small business bookkeeping Harare Bulawayo',
+    'multi-branch inventory software Zimbabwe',
+  ],
+  authors: [{ name: '263 Smartbooks', url: SITE_URL }],
+  creator: '263 Smartbooks',
+  publisher: '263 Smartbooks',
+  category: 'business',
+  alternates: {
+    canonical: '/',
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      'max-snippet': -1,
+      'max-image-preview': 'large',
+      'max-video-preview': -1,
+    },
+  },
+  openGraph: {
+    type: 'website',
+    locale: 'en_ZW',
+    url: SITE_URL,
+    siteName: '263 Smartbooks',
+    title: '263 Smartbooks — 263 POS & Accounting Software (USD & ZiG)',
+    description:
+      'Run 263 POS, tax invoices, quotations, EcoCash/InnBucks/ZIPIT payments, multi-branch stock & ZIMRA payroll online or offline. Start your 30-day free Premium trial.',
+    images: [
+      {
+        url: '/og-image.png?v=4',
+        width: 1200,
+        height: 630,
+        alt: '263 Smartbooks — 263 POS & 263 Accounts Suite',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: '263 Smartbooks — 263 POS & Accounting Software Zimbabwe',
+    description:
+      'Offline-first 263 POS, Tax Invoices, Quotations, USD & ZiG multi-currency, inventory & ZIMRA payroll for Android, iPhone, Windows & Mac.',
+    images: ['/og-image.png?v=4'],
+  },
   manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,
@@ -50,6 +156,10 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
       className={`${jakartaSans.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <head>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(SOFTWARE_STRUCTURED_DATA) }}
+        />
         <script
           dangerouslySetInnerHTML={{
             __html: `
