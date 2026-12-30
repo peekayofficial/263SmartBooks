@@ -33,6 +33,7 @@ import {
 import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
+import { FirstTimeGuidePointer, markGuideSeen } from '@/components/FirstTimeGuidePointer';
 import type { ModuleKey } from '@/lib/permissions';
 
 interface DashboardData {
@@ -763,9 +764,9 @@ export default function WorkspacePage() {
         <div
           className={`${
             canViewFin ? 'lg:col-span-7' : 'lg:col-span-12'
-          } bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs overflow-hidden`}
+          } bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs`}
         >
-          <div className="bg-[#0f172a] text-white px-4 py-2.5 text-xs font-bold tracking-wide flex items-center justify-between">
+          <div className="bg-[#0f172a] text-white px-4 py-2.5 text-xs font-bold tracking-wide flex items-center justify-between rounded-t-xl">
             <span>Workspace</span>
             {secondaryActions.length > 0 && (
               <button
@@ -781,20 +782,33 @@ export default function WorkspacePage() {
           <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {primaryActions.map((act) => {
               const Icon = act.icon;
+              const isInventoryCard = act.href === '/inventory';
               return (
-                <Link
-                  key={act.href}
-                  href={act.href}
-                  className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-blue-600 hover:bg-blue-50/40 dark:hover:bg-slate-800/50 transition-colors flex items-start gap-2.5"
-                >
-                  <div className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${act.badgeCls}`}>
-                    <Icon className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{act.label}</div>
-                    <div className="text-[11px] text-slate-500 leading-tight mt-0.5 truncate">{act.desc}</div>
-                  </div>
-                </Link>
+                <div key={act.href} className="relative">
+                  <Link
+                    href={act.href}
+                    onClick={() => {
+                      if (isInventoryCard) markGuideSeen('home-open-stock');
+                    }}
+                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-blue-600 hover:bg-blue-50/40 dark:hover:bg-slate-800/50 transition-colors flex items-start gap-2.5"
+                  >
+                    <div className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${act.badgeCls}`}>
+                      <Icon className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{act.label}</div>
+                      <div className="text-[11px] text-slate-500 leading-tight mt-0.5 truncate">{act.desc}</div>
+                    </div>
+                  </Link>
+                  {isInventoryCard && (
+                    <FirstTimeGuidePointer
+                      guideId="home-open-stock"
+                      label="Open Stock"
+                      placement="bottom"
+                      align="end"
+                    />
+                  )}
+                </div>
               );
             })}
           </div>

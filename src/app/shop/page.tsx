@@ -37,9 +37,13 @@ import {
   Copy,
   X,
   Scale,
+  Radio,
+  MousePointerClick,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useApp, type AppearanceMode } from '@/components/AppContext';
+import { WirelessPrinterModal } from '@/components/WirelessPrinterModal';
+import { resetAllGuides } from '@/components/FirstTimeGuidePointer';
 import { SUPPORT_CONTACT, type PlanDefinition } from '@/lib/plans';
 
 interface ShopHubData {
@@ -118,6 +122,7 @@ export default function ShopHubPage() {
   } = useApp();
 
   const [hub, setHub] = useState<ShopHubData | null>(null);
+  const [showPrinterScanner, setShowPrinterScanner] = useState(false);
   const [modal, setModal] = useState<ActiveModal>(null);
   const [busy, setBusy] = useState(false);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
@@ -594,6 +599,27 @@ export default function ShopHubPage() {
           </button>
           {openGroup === 'device' && (
             <div className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setShowPrinterScanner(true)}
+              className="w-full flex items-center justify-between px-4 py-3 hover:bg-blue-50/40 dark:hover:bg-slate-800/60 text-left"
+            >
+              <div className="flex items-center gap-3">
+                <div className="h-9 w-9 rounded-xl bg-blue-600 text-white flex items-center justify-center">
+                  <Radio className="h-4.5 w-4.5" />
+                </div>
+                <div>
+                  <div className="text-xs sm:text-sm font-bold text-blue-700 dark:text-blue-300">
+                    Scan Wireless Printers Nearby
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Bluetooth, Wi-Fi / mDNS &amp; USB printers
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 text-blue-600" />
+            </button>
+
             <Link
               href="/settings#printers"
               className="flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60"
@@ -942,6 +968,23 @@ export default function ShopHubPage() {
                   <Star className="h-4.5 w-4.5" />
                 </div>
                 <span className="text-xs sm:text-sm font-bold">Rate 263 Smart Books</span>
+              </div>
+              <ChevronRight className="h-4 w-4 text-slate-400" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                resetAllGuides();
+                notify('First-time cursor guides re-enabled on Home, Stock, Sales, and 263 POS.');
+              }}
+              className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-left"
+            >
+              <div className="flex items-center gap-3">
+                <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
+                  <MousePointerClick className="h-4.5 w-4.5" />
+                </div>
+                <span className="text-xs sm:text-sm font-bold">Replay first-time guides</span>
               </div>
               <ChevronRight className="h-4 w-4 text-slate-400" />
             </button>
@@ -1675,6 +1718,12 @@ export default function ShopHubPage() {
           </div>
         </div>
       )}
+
+      <WirelessPrinterModal
+        open={showPrinterScanner}
+        onClose={() => setShowPrinterScanner(false)}
+        defaultRole="POS"
+      />
     </AppShell>
   );
 }

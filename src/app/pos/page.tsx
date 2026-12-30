@@ -29,12 +29,16 @@ import {
   Mail,
   Package,
   ShoppingBag,
+  Radio,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { A4DocumentPrintout } from '@/components/A4DocumentPrintout';
 import { SystematicSearchModal } from '@/components/SystematicSearchModal';
+import { WirelessPrinterModal } from '@/components/WirelessPrinterModal';
+import { FirstTimeGuidePointer, markGuideSeen } from '@/components/FirstTimeGuidePointer';
 import { useApp } from '@/components/AppContext';
 import { calculateDocumentLine, formatMoney } from '@/lib/money';
+import { sendEscPosOverBluetooth } from '@/lib/printer-wireless';
 import {
   allocateSharedOfflineDocNumber,
   getOfflineSnapshotData,
@@ -293,6 +297,7 @@ export default function PosPage() {
   const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
   const [savingCustomer, setSavingCustomer] = useState(false);
   const [quotePreview, setQuotePreview] = useState<Parameters<typeof A4DocumentPrintout>[0]['doc'] | null>(null);
+  const [showWirelessPrinterModal, setShowWirelessPrinterModal] = useState(false);
 
   const [cart, setCart] = useState<
     { productId: string; code: string; name: string; qty: number; price: number; discountPct: number; taxRate: number }[]
@@ -631,6 +636,7 @@ export default function PosPage() {
         );
         return;
       }
+      markGuideSeen('pos-add-item');
       setCart((prev) => {
         const existing = prev.find((i) => i.productId === prod.id);
         if (existing) {
@@ -731,10 +737,27 @@ export default function PosPage() {
   }, []);
 
   const printThermalReceipt = useCallback((sale: PosSaleRow) => {
+    const tpl = session?.company.invoiceTemplateJson;
+    const defaultPosProfile = tpl?.printers?.find((p) => p.role === 'POS' && p.isDefaultPos);
+    if (defaultPosProfile?.connection === 'BLUETOOTH') {
+      const compTitle = session?.company.tradingName || session?.company.name || '263 POS';
+      void sendEscPosOverBluetooth([
+        compTitle,
+        `${sale.saleType === 'REFUND' ? 'CREDIT NOTE / RETURN' : 'TAX INVOICE RECEIPT'}`,
+        `No: ${sale.receiptNumber}  ${new Date(sale.saleDate).toLocaleString()}`,
+        `Customer: ${sale.customer?.name ?? 'CASH / Walk-In'}`,
+        '--------------------------------',
+        ...sale.lines.map((l) => `${l.qty}x ${l.description}  ${formatMoney(l.lineTotalForeign, sale.currencyCode)}`),
+        '--------------------------------',
+        `TOTAL: ${formatMoney(sale.totalForeign, sale.currencyCode)}`,
+        ...sale.payments.map((p) => `${p.paymentMethod}: ${formatMoney(p.amountForeign, sale.currencyCode)}`),
+        `Tendered: ${formatMoney(sale.tenderedForeign, sale.currencyCode)} | Change: ${formatMoney(sale.changeForeign, sale.currencyCode)}`,
+        'Thank you for supporting local business!',
+      ]);
+    }
     const win = window.open('', '_blank', 'width=390,height=680');
     if (!win) return;
     const compName = session?.company.tradingName || session?.company.name || '263 POS';
-    const tpl = session?.company.invoiceTemplateJson;
     const posPaper = tpl?.posPaperSize ?? '80mm';
     const posPrinter = tpl?.posPrinterName;
     const marginMm = Math.max(2, Math.min(12, Number(tpl?.printMarginMm ?? 4)));
@@ -2118,6 +2141,16 @@ export default function PosPage() {
                 >
                   <Pencil className="h-3.5 w-3.5 text-indigo-600" /> Edit / Select Document
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowWirelessPrinterModal(true);
+                    setShowActionsDropdown(false);
+                  }}
+                  className="w-full px-3.5 py-2 text-left flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold"
+                >
+                  <Radio className="h-3.5 w-3.5 text-blue-600" /> Scan Wireless Printers
+                </button>
                 <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
                 {canConfigureRestrictions && (
                   <button
@@ -3030,13 +3063,13 @@ export default function PosPage() {
           </div>
 
           {/* Clean Product List Cards (No Clutter) */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden shadow-xs">
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 shadow-xs">
             {quickFilteredProducts.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500">
                 No products match your search.
               </div>
             ) : (
-              quickFilteredProducts.map((p) => {
+              quickFilteredProducts.map((p, idx) => {
                 const inCart = cart.find((c) => c.productId === p.id);
                 const price = getProductPriceForCustomer(p, selectedCustomer);
                 return (
@@ -3091,14 +3124,25 @@ export default function PosPage() {
                         </button>
                       </div>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => addToCart(p)}
-                        aria-label={`Add ${p.name}`}
-                        className="h-9 w-9 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shrink-0 shadow-xs transition-colors"
-                      >
-                        <Plus className="h-4.5 w-4.5" />
-                      </button>
+                      <div className="relative inline-flex shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => addToCart(p)}
+                          aria-label={`Add ${p.name}`}
+                          className="h-9 w-9 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shrink-0 shadow-xs transition-colors"
+                        >
+                          <Plus className="h-4.5 w-4.5" />
+                        </button>
+                        {idx === 0 && (
+                          <FirstTimeGuidePointer
+                            guideId="pos-add-item"
+                            label="Tap + to sell"
+                            active={cart.length === 0}
+                            placement="bottom"
+                            align="end"
+                          />
+                        )}
+                      </div>
                     )}
                   </div>
                 );
@@ -4607,6 +4651,12 @@ export default function PosPage() {
           setShowItemSearchModal(false);
         }}
         onClose={() => setShowItemSearchModal(false)}
+      />
+
+      <WirelessPrinterModal
+        open={showWirelessPrinterModal}
+        onClose={() => setShowWirelessPrinterModal(false)}
+        defaultRole="POS"
       />
     </AppShell>
   );

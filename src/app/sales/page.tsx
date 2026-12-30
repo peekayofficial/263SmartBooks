@@ -19,6 +19,7 @@ import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
 import { A4DocumentPrintout } from '@/components/A4DocumentPrintout';
 import { SystematicSearchModal } from '@/components/SystematicSearchModal';
+import { FirstTimeGuidePointer, markGuideSeen } from '@/components/FirstTimeGuidePointer';
 import { calculateDocumentLine, formatMoney } from '@/lib/money';
 import { generateSalesDocumentPdf } from '@/lib/export-utils';
 import {
@@ -375,6 +376,7 @@ export default function SalesPage() {
   };
 
   const openNewDoc = (type: string) => {
+    markGuideSeen('sales-new-doc');
     setDocType(type);
     setSourceDocumentId(null);
     setReason('');
@@ -808,13 +810,21 @@ export default function SalesPage() {
           >
             + Quote
           </button>
-          <button
-            type="button"
-            onClick={() => openNewDoc('TAX_INVOICE')}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#0f768a] text-white hover:bg-[#0c6070]"
-          >
-            <Plus className="h-3.5 w-3.5" /> Tax Invoice
-          </button>
+          <div className="relative inline-flex">
+            <button
+              type="button"
+              onClick={() => openNewDoc('TAX_INVOICE')}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#0f768a] text-white hover:bg-[#0c6070]"
+            >
+              <Plus className="h-3.5 w-3.5" /> Tax Invoice
+            </button>
+            <FirstTimeGuidePointer
+              guideId="sales-new-doc"
+              label="New Invoice"
+              placement="bottom"
+              align="end"
+            />
+          </div>
           <button
             type="button"
             onClick={() => openNewDoc('CREDIT_NOTE')}

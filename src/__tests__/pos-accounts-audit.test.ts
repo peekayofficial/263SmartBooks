@@ -2451,9 +2451,19 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       const iosRes = await installIosGet(makeReq('/api/install/ios', 'GET'));
       expect(iosRes.status).toBe(200);
       expect(iosRes.headers.get('content-type')).toContain('x-apple-aspen-config');
+      expect(iosRes.headers.get('content-disposition')).toContain('inline');
       const iosText = await iosRes.text();
       expect(iosText).toContain('com.apple.webClip.managed');
+      expect(iosText).not.toContain('IgnoreManifestScope');
       expect(iosText.toLowerCase()).not.toContain('safari');
+      const uuidMatches = Array.from(
+        iosText.matchAll(/<key>PayloadUUID<\/key>\s*<string>([^<]+)<\/string>/g),
+        (m) => m[1]
+      );
+      expect(uuidMatches.length).toBeGreaterThanOrEqual(2);
+      for (const uuid of uuidMatches) {
+        expect(uuid).toMatch(/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i);
+      }
 
       const androidRes = await installAndroidGet();
       expect(androidRes.status).toBe(200);

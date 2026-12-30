@@ -14,8 +14,14 @@ function resolveSafeOrigin(req: NextRequest): string {
 
 function getAppleTouchIconBase64(): string {
   try {
-    const buf = fs.readFileSync(path.join(process.cwd(), 'public', 'icons', 'apple-touch-icon.png'));
-    return buf.toString('base64');
+    const iconPath = path.join(
+      /*turbopackIgnore: true*/ process.cwd(),
+      'public',
+      'icons',
+      'apple-touch-icon.png'
+    );
+    const buf = fs.readFileSync(iconPath);
+    return buf.length > 0 ? buf.toString('base64') : '';
   } catch {
     return '';
   }
@@ -31,6 +37,14 @@ export async function GET(req: NextRequest) {
   const appUrl = `${origin}/`;
   const iconB64 = getAppleTouchIconBase64();
 
+  const iconEntry = iconB64
+    ? `      <key>Icon</key>
+      <data>
+${wrapBase64(iconB64)}
+      </data>`
+    : '';
+
+  // Strictly RFC-4122 valid uppercase hexadecimal UUIDs required by Apple iOS/iPadOS profile parser
   const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -40,26 +54,20 @@ export async function GET(req: NextRequest) {
     <dict>
       <key>FullScreen</key>
       <true/>
-      <key>Icon</key>
-      <data>
-${wrapBase64(iconB64)}
-      </data>
-      <key>IgnoreManifestScope</key>
-      <false/>
-      <key>IsRemovable</key>
+${iconEntry ? `${iconEntry}\n` : ''}      <key>IsRemovable</key>
       <true/>
       <key>Label</key>
       <string>263smartbooks</string>
       <key>PayloadDescription</key>
-      <string>Installs 263smartbooks app shortcut on Home Screen</string>
+      <string>Adds 263smartbooks to your Home Screen</string>
       <key>PayloadDisplayName</key>
-      <string>263smartbooks App</string>
+      <string>263smartbooks</string>
       <key>PayloadIdentifier</key>
-      <string>zw.co.smartbooks263.webclip</string>
+      <string>zw.co.smartbooks263.webclip.app</string>
       <key>PayloadType</key>
       <string>com.apple.webClip.managed</string>
       <key>PayloadUUID</key>
-      <string>263A7B1C-4D2E-48F1-9A63-263SMARTBOOK</string>
+      <string>D2630002-4D2E-48F1-9A63-000000263002</string>
       <key>PayloadVersion</key>
       <integer>1</integer>
       <key>Precomposed</key>
@@ -81,7 +89,7 @@ ${wrapBase64(iconB64)}
   <key>PayloadType</key>
   <string>Configuration</string>
   <key>PayloadUUID</key>
-  <string>263F9E4A-8C12-4A01-B7C2-263PROFILE01</string>
+  <string>D2630001-8C12-4A01-97C2-000000263001</string>
   <key>PayloadVersion</key>
   <integer>1</integer>
 </dict>
@@ -91,8 +99,9 @@ ${wrapBase64(iconB64)}
   return new NextResponse(plist, {
     status: 200,
     headers: {
-      'Content-Type': 'application/x-apple-aspen-config; charset=utf-8',
-      'Content-Disposition': 'attachment; filename="263smartbooks.mobileconfig"',
+      'Content-Type': 'application/x-apple-aspen-config',
+      'Content-Disposition': 'inline; filename="263smartbooks.mobileconfig"',
+      'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-store',
     },
   });

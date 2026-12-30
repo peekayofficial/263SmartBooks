@@ -36,6 +36,13 @@ import {
   copyLicenseVoucherText,
   type LicenseVoucherPayload,
 } from '@/lib/license-voucher';
+import {
+  scanBluetoothPrinters,
+  scanSerialWirelessPrinter,
+  scanUsbPrinters,
+  scanNearbyWifiPrinters,
+  sendEscPosOverBluetooth,
+} from '@/lib/printer-wireless';
 import type { UserRole } from '@prisma/client';
 import { AppShell } from '@/components/AppShell';
 import { useApp, type PrinterProfile } from '@/components/AppContext';
@@ -593,165 +600,80 @@ export default function SettingsPage() {
   };
 
   const handleScanBluetoothPrinter = async () => {
-    const nav = navigator as Navigator & {
-      bluetooth?: {
-        requestDevice: (opts: {
-          acceptAllDevices?: boolean;
-          optionalServices?: (string | number)[];
-        }) => Promise<{ id: string; name?: string }>;
-      };
-    };
-    if (!nav.bluetooth || typeof nav.bluetooth.requestDevice !== 'function') {
-      setScanNote(
-        'Web Bluetooth is not supported in this browser. Open in Chrome/Edge (Android, Windows or macOS) or add by Wi-Fi IP below.'
-      );
-      notify('Use Chrome/Edge for Bluetooth printer pairing, or scan Wi-Fi IP.', 'info');
-      return;
-    }
     setScanningWireless(true);
-    setScanNote('Opening Bluetooth printer chooser...');
+    setScanNote('Scanning nearby Bluetooth wireless printers...');
     try {
-      const device = await nav.bluetooth.requestDevice({
-        acceptAllDevices: true,
-        optionalServices: [
-          '000018f0-0000-1000-8000-00805f9b34fb',
-          'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
-          '49535343-fe7d-4ae5-8fa9-9fafd205e455',
-        ],
-      });
-      const devName = device.name?.trim() || `Bluetooth Printer (${device.id.slice(0, 6)})`;
-      setDiscoveredPrinters((prev) => {
-        const next = prev.filter((p) => p.address !== `BT:${device.id}`);
-        return [
-          {
-            id: `bt-${device.id}`,
-            name: devName,
-            connection: 'BLUETOOTH',
-            address: `BT:${device.id}`,
-            suggestedRole: 'POS',
-            suggestedPaper: '80mm',
-            detail: 'Bluetooth Wireless Printer (Paired)',
-          },
-          ...next,
-        ];
-      });
-      setScanNote(`Found Bluetooth printer: ${devName}. Click Connect & Save below.`);
-      notify(`Paired Bluetooth device "${devName}".`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Cancelled';
-      setScanNote(`Bluetooth scan closed: ${msg}`);
+      const res = await scanBluetoothPrinters();
+      const discovered = res.printer;
+      if (discovered) {
+        setDiscoveredPrinters((prev) => [
+          discovered,
+          ...prev.filter((p) => p.address !== discovered.address),
+        ]);
+        notify(`Found Bluetooth printer "${discovered.name}".`);
+      }
+      setScanNote(res.message);
+    } finally {
+      setScanningWireless(false);
+    }
+  };
+
+  const handleScanSerialPrinter = async () => {
+    setScanningWireless(true);
+    setScanNote('Scanning Bluetooth COM / serial wireless ports...');
+    try {
+      const res = await scanSerialWirelessPrinter();
+      const discovered = res.printer;
+      if (discovered) {
+        setDiscoveredPrinters((prev) => [
+          discovered,
+          ...prev.filter((p) => p.address !== discovered.address),
+        ]);
+        notify(`Detected wireless serial printer "${discovered.name}".`);
+      }
+      setScanNote(res.message);
     } finally {
       setScanningWireless(false);
     }
   };
 
   const handleScanUsbPrinter = async () => {
-    const nav = navigator as Navigator & {
-      usb?: {
-        requestDevice: (opts: { filters: Record<string, unknown>[] }) => Promise<{
-          productName?: string;
-          manufacturerName?: string;
-          vendorId: number;
-          productId: number;
-        }>;
-      };
-    };
-    if (!nav.usb || typeof nav.usb.requestDevice !== 'function') {
-      setScanNote('WebUSB requires Chrome/Edge on Desktop or Android.');
-      return;
-    }
     setScanningWireless(true);
     try {
-      const dev = await nav.usb.requestDevice({ filters: [] });
-      const label =
-        [dev.manufacturerName, dev.productName].filter(Boolean).join(' ') ||
-        `USB Printer (${dev.vendorId.toString(16)}:${dev.productId.toString(16)})`;
-      setDiscoveredPrinters((prev) => [
-        {
-          id: `usb-${dev.vendorId}-${dev.productId}`,
-          name: label,
-          connection: 'USB_SYSTEM',
-          address: `USB:${dev.vendorId.toString(16)}:${dev.productId.toString(16)}`,
-          suggestedRole: 'POS',
-          suggestedPaper: '80mm',
-          detail: 'USB / OTG Receipt or Office Printer',
-        },
-        ...prev.filter((p) => p.id !== `usb-${dev.vendorId}-${dev.productId}`),
-      ]);
-      notify(`Detected USB printer "${label}".`);
-    } catch {
-      setScanNote('USB chooser cancelled.');
+      const res = await scanUsbPrinters();
+      const discovered = res.printer;
+      if (discovered) {
+        setDiscoveredPrinters((prev) => [
+          discovered,
+          ...prev.filter((p) => p.id !== discovered.id),
+        ]);
+        notify(`Detected USB printer "${discovered.name}".`);
+      }
+      setScanNote(res.message);
     } finally {
       setScanningWireless(false);
     }
   };
 
-  const probeHost = async (ip: string, port: string): Promise<boolean> => {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 550);
-    try {
-      await fetch(`http://${ip}:${port}/`, { mode: 'no-cors', signal: ctrl.signal });
-      return true;
-    } catch (e) {
-      // TypeError/network failure quickly vs AbortError timeout
-      return e instanceof Error && e.name !== 'AbortError' && false;
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
   const handleScanWifiPrinters = async () => {
     setScanningWireless(true);
-    setScanNote(`Scanning local Wi-Fi / LAN (${scanSubnet}.x on port ${scanPort})...`);
-    const found: typeof discoveredPrinters = [];
-    const customIp = scanManualIp.trim();
-    const commonSuffixes = [100, 101, 102, 105, 110, 150, 200, 201, 202, 220, 250, 2, 10, 20, 50];
-    const candidates = customIp
-      ? [customIp]
-      : commonSuffixes.map((s) => `${scanSubnet.trim()}.${s}`);
-
-    // Note: HTTPS pages may block private HTTP probes on some browsers cleanly; manual IP connect always works.
-    await Promise.all(
-      candidates.map(async (ip) => {
-        const alive = await probeHost(ip, scanPort);
-        if (alive) {
-          found.push({
-            id: `wifi-${ip}-${scanPort}`,
-            name: `Wi-Fi Printer (${ip})`,
-            connection: 'NETWORK_IP',
-            address: `${ip}:${scanPort}`,
-            suggestedRole: scanPort === '9100' ? 'POS' : 'A4',
-            suggestedPaper: scanPort === '9100' ? '80mm' : 'A4',
-            detail: `LAN / Wi-Fi IP ${ip}:${scanPort}`,
-          });
-        }
-      })
-    );
-
-    if (customIp && found.length === 0) {
-      found.push({
-        id: `wifi-${customIp}-${scanPort}`,
-        name: `Wireless Printer (${customIp})`,
-        connection: 'NETWORK_IP',
-        address: `${customIp}:${scanPort}`,
-        suggestedRole: scanPort === '9100' ? 'POS' : 'A4',
-        suggestedPaper: scanPort === '9100' ? '80mm' : 'A4',
-        detail: `Ready to save Wi-Fi printer endpoint ${customIp}:${scanPort}`,
+    setScanNote(`Scanning nearby Wi-Fi, mDNS (.local) & LAN (${scanSubnet}.x on port ${scanPort})...`);
+    try {
+      const res = await scanNearbyWifiPrinters({
+        subnet: scanSubnet,
+        manualIp: scanManualIp,
+        port: scanPort,
       });
+      if (res.found.length > 0) {
+        setDiscoveredPrinters((prev) => [
+          ...res.found,
+          ...prev.filter((old) => !res.found.some((f) => f.id === old.id)),
+        ]);
+      }
+      setScanNote(res.note);
+    } finally {
+      setScanningWireless(false);
     }
-
-    if (found.length > 0) {
-      setDiscoveredPrinters((prev) => [
-        ...found,
-        ...prev.filter((old) => !found.some((f) => f.id === old.id)),
-      ]);
-      setScanNote(`Found ${found.length} wireless endpoint(s). Click Connect & Save to add.`);
-    } else {
-      setScanNote(
-        `No automatic LAN reply from HTTPS browser sandbox on ${scanSubnet}.x. Enter your printer's Wi-Fi IP above (e.g. 192.168.1.100) to add it directly, or pair via Bluetooth.`
-      );
-    }
-    setScanningWireless(false);
   };
 
   const handleConnectDiscoveredPrinter = async (item: (typeof discoveredPrinters)[number]) => {
@@ -948,6 +870,18 @@ export default function SettingsPage() {
 
   const handleTestReceiptPrint = (printerOverride?: PrinterProfile) => {
     const targetName = printerOverride?.name ?? company.posPrinterName;
+    if (printerOverride?.connection === 'BLUETOOTH') {
+      void sendEscPosOverBluetooth([
+        company.tradingName || company.name || '263 Smart Books',
+        'WIRELESS BLUETOOTH TEST',
+        `Printer: ${targetName}`,
+        new Date().toLocaleString(),
+        '--------------------------------',
+        '263 POS Printer Ready',
+      ]).then((sent) => {
+        if (sent) notify(`Printed wireless Bluetooth test slip on ${targetName}.`);
+      });
+    }
     const paper = printerOverride?.paperSize ?? company.posPaperSize;
     const copies = printerOverride?.copies ?? company.printCopies;
     const widthMm = paper === '58mm' ? '52mm' : paper === 'A4' ? '190mm' : '72mm';
@@ -1790,6 +1724,14 @@ export default function SettingsPage() {
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] disabled:opacity-60"
                       >
                         <Bluetooth className="h-3.5 w-3.5" /> Scan Bluetooth Printer
+                      </button>
+                      <button
+                        type="button"
+                        disabled={scanningWireless}
+                        onClick={() => void handleScanSerialPrinter()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 font-bold text-[11px] text-blue-700 dark:text-blue-200 hover:bg-blue-100 disabled:opacity-60"
+                      >
+                        <Radio className="h-3.5 w-3.5" /> Bluetooth Serial / COM
                       </button>
                       <button
                         type="button"

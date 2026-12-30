@@ -6,6 +6,7 @@ import { Plus, Upload, Download, AlertTriangle, ArrowLeftRight, Pencil, Search, 
 import { AppShell } from '@/components/AppShell';
 import { QueryPanel } from '@/components/QueryPanel';
 import { SystematicSearchModal } from '@/components/SystematicSearchModal';
+import { FirstTimeGuidePointer, markGuideSeen } from '@/components/FirstTimeGuidePointer';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 import { exportToExcel, exportTableToPdf } from '@/lib/export-utils';
@@ -367,18 +368,28 @@ export default function InventoryPage() {
             Import CSV
             <input type="file" accept=".csv" onChange={handleCsvImport} className="hidden" />
           </label>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingId(null);
-              setShowQuickModal(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 shadow-xs"
-            title="Add Product"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Add</span>
-          </button>
+          <div className="relative inline-flex">
+            <button
+              type="button"
+              onClick={() => {
+                markGuideSeen('inventory-add-product');
+                setEditingId(null);
+                setShowQuickModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 shadow-xs"
+              title="Add Product"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add</span>
+            </button>
+            <FirstTimeGuidePointer
+              guideId="inventory-add-product"
+              label="Add product"
+              active={!showQuickModal && !showForm}
+              placement="bottom"
+              align="end"
+            />
+          </div>
         </div>
       }
     >

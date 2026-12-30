@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, Monitor, Smartphone, CheckCircle2, X } from 'lucide-react';
+import { Download, Monitor, Smartphone, Share2, PlusSquare, CheckCircle2, X } from 'lucide-react';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -65,11 +65,8 @@ function startAndroidApkDownload() {
 
 function startIosProfileDownload() {
   if (typeof window === 'undefined') return;
-  const a = document.createElement('a');
-  a.href = '/api/install/ios';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
+  // Open inline configuration profile without a.download so iOS hands it to Settings installer
+  window.open('/api/install/ios', '_self');
 }
 
 export function PwaInstallControl({
@@ -165,21 +162,22 @@ export function PwaInstallControl({
           return;
         }
       } catch {
-        // Fallback to direct OS installer download below
+        // Fallback to direct installer modal below
       } finally {
         setInstalling(false);
       }
     }
 
+    // For Desktop & Android (without PWA prompt), start direct download automatically;
+    // on iOS show the modal with both instant Home Screen install AND Profile download so any iOS browser works error-free.
     if (detected === 'android') {
       startAndroidApkDownload();
       setDownloadStarted('android');
-    } else if (detected === 'ios') {
-      startIosProfileDownload();
-      setDownloadStarted('ios');
-    } else {
+    } else if (detected === 'desktop') {
       startDesktopInstallerDownload();
       setDownloadStarted('desktop');
+    } else {
+      setDownloadStarted(null);
     }
 
     setShowGuide(true);
@@ -278,13 +276,28 @@ export function PwaInstallControl({
                 )}
                 {downloadStarted === 'ios' && (
                   <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-300 dark:border-blue-800 text-blue-900 dark:text-blue-100">
-                    <strong>iOS Profile downloaded:</strong> Tap <strong>Allow</strong>, then open{' '}
-                    <strong>Settings → Profile Downloaded → Install</strong>.
+                    Tap <strong>Allow</strong>, then open <strong>Settings → Profile Downloaded → Install</strong>.
                   </div>
                 )}
                 {downloadStarted === 'desktop' && (
                   <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-300 dark:border-blue-800 text-blue-900 dark:text-blue-100">
-                    <strong>Download started:</strong> Run <code className="font-mono-num font-bold">Install-263smartbooks</code> to add the desktop app icon.
+                    Run <code className="font-mono-num font-bold">Install-263smartbooks</code> from Downloads.
+                  </div>
+                )}
+
+                {platform === 'ios' && (
+                  <div className="p-3 rounded-xl bg-blue-50/90 dark:bg-blue-950/40 border border-blue-300 dark:border-blue-800 space-y-1.5">
+                    <div className="font-bold text-blue-900 dark:text-blue-100">
+                      iPhone &amp; iPad Quick Install
+                    </div>
+                    <div className="text-slate-700 dark:text-slate-200 flex items-center gap-1 flex-wrap">
+                      1. Tap <Share2 className="h-3.5 w-3.5 text-blue-600 inline" /> <strong>Share</strong> →{' '}
+                      <PlusSquare className="h-3.5 w-3.5 text-blue-600 inline" /> <strong>Add to Home Screen</strong> →{' '}
+                      <strong>Add</strong>
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      2. Or tap <strong>iPhone / iPad App Profile</strong> below → <strong>Allow</strong> → Settings → Install.
+                    </div>
                   </div>
                 )}
 
@@ -343,13 +356,6 @@ export function PwaInstallControl({
                     <Download className="h-4 w-4" />
                   </button>
                 </div>
-
-                {platform === 'ios' && (
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    On iPhone/iPad: tap <strong>Allow</strong> when prompted, then open{' '}
-                    <strong>Settings → Profile Downloaded → Install</strong>.
-                  </p>
-                )}
 
                 <div className="flex justify-end pt-1">
                   <button
