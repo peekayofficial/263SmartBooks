@@ -265,8 +265,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       navigator.serviceWorker.addEventListener('message', onSwMessage);
     }
 
+    let lastVisibleSyncAt = Date.now();
     const onOnline = () => {
       setNetworkStatus('ONLINE');
+      lastVisibleSyncAt = Date.now();
       void triggerSync(false);
     };
     const onOffline = () => {
@@ -274,6 +276,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
     const onVisible = () => {
       if (document.visibilityState === 'visible' && navigator.onLine) {
+        const now = Date.now();
+        if (now - lastVisibleSyncAt < 120_000) return;
+        lastVisibleSyncAt = now;
         void triggerSync(true);
       }
     };

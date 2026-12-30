@@ -213,11 +213,19 @@ export function AppShell({
     if (!session) return;
     let active = true;
     Promise.resolve().then(() => {
-      if (active) void syncNotifications(true);
+      if (active && (typeof navigator === 'undefined' || navigator.onLine)) {
+        void syncNotifications(true);
+      }
     });
     const timer = setInterval(() => {
-      if (active) void syncNotifications(true);
-    }, 60_000);
+      if (
+        active &&
+        (typeof document === 'undefined' || document.visibilityState === 'visible') &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        void syncNotifications(false);
+      }
+    }, 180_000);
     return () => {
       active = false;
       clearInterval(timer);

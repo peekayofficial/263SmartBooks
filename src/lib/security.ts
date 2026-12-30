@@ -468,7 +468,27 @@ export async function checkPlanExpiryWarning(companyId: string) {
   }
 }
 
-export async function evaluateOperationalAlerts(companyId: string) {
+const ALERT_EVAL_COOLDOWN_MS = 120_000;
+const globalAlertCooldown = globalThis as unknown as {
+  sb263AlertEvalAt?: Map<string, number>;
+};
+const lastAlertEvalByCompany =
+  globalAlertCooldown.sb263AlertEvalAt ?? new Map<string, number>();
+if (!globalAlertCooldown.sb263AlertEvalAt) {
+  globalAlertCooldown.sb263AlertEvalAt = lastAlertEvalByCompany;
+}
+
+export async function evaluateOperationalAlerts(
+  companyId: string,
+  options?: { force?: boolean }
+) {
+  const now = Date.now();
+  const lastRun = lastAlertEvalByCompany.get(companyId) ?? 0;
+  if (!options?.force && now - lastRun < ALERT_EVAL_COOLDOWN_MS) {
+    return;
+  }
+  lastAlertEvalByCompany.set(companyId, now);
+
   const setting = await getNotificationSetting(companyId);
   const todayKey = new Date().toISOString().slice(0, 10);
 
