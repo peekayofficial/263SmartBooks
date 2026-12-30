@@ -15,6 +15,7 @@ import {
   resolvePublicOrigin,
 } from '@/lib/email-verification';
 import { defaultPrefixForCompanyDoc } from '@/lib/sequence';
+import { seedStarterSampleProduct } from '@/lib/accounting/seed-company';
 
 const registerSchema = z
   .object({
@@ -241,7 +242,7 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      await tx.warehouse.create({
+      const warehouse = await tx.warehouse.create({
         data: {
           companyId: company.id,
           branchId: branch.id,
@@ -399,6 +400,11 @@ export async function POST(req: NextRequest) {
           currencyCode: baseCurr,
           paymentTermsDays: 0,
         },
+      });
+
+      await seedStarterSampleProduct(tx, company.id, {
+        companyName: compName,
+        warehouseId: warehouse.id,
       });
 
       const user = await tx.user.create({

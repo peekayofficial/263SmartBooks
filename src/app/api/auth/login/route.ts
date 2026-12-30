@@ -9,7 +9,27 @@ import { normalizeSecuritySettings, logSecurityEvent, createNotification, evalua
 import { sendAppEmail } from '@/lib/mailer';
 import { SUPPORT_CONTACT } from '@/lib/plans';
 import { recordAudit } from '@/lib/audit';
-import { handleApiError } from '@/lib/api-utils';
+import { handleApiError, recordSystemError } from '@/lib/api-utils';
+
+const ipFailedAttempts = new Map<string, number[]>();
+const IP_WINDOW_MS = 5 * 60_000;
+const IP_MAX_FAILURES = 40;
+
+function checkIpRateLimited(ip?: string | null): boolean {
+  if (!ip) return false;
+  const now = Date.now();
+  const recent = (ipFailedAttempts.get(ip) ?? []).filter((ts) => now - ts < IP_WINDOW_MS);
+  ipFailedAttempts.set(ip, recent);
+  return recent.length >= IP_MAX_FAILURES;
+}
+
+function recordIpFailure(ip?: string | null) {
+  if (!ip) return;
+  const now = Date.now();
+  const recent = (ipFailedAttempts.get(ip) ?? []).filter((ts) => now - ts < IP_WINDOW_MS);
+  recent.push(now);
+  ipFailedAttempts.set(ip, recent);
+}
 
 const loginSchema = z.object({
   identifier: z.string().optional(),
@@ -28,6 +48,19 @@ export async function POST(req: NextRequest) {
     const lookup = (body.identifier || body.email || '').toLowerCase().trim();
     const { ipAddress } = await getRequestMetadata();
     const now = new Date();
+
+    if (checkIpRateLimited(ipAddress)) {
+      void recordSystemError({
+        route: '/api/auth/login',
+        severity: 'SECURITY',
+        message: 'IP brute-force login throttle triggered',
+        ipAddress,
+      });
+      return NextResponse.json(
+        { error: 'Too many failed attempts. Wait 5 minutes and try again.' },
+        { status: 429 }
+      );
+    }
 
     let user = lookup
       ? await prisma.user.findFirst({
@@ -77,6 +110,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (!user) {
+        recordIpFailure(ipAddress);
         await logSecurityEvent({
           route: '/api/auth/login',
           message: 'Failed password-only login attempt',
@@ -90,6 +124,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (!user) {
+      recordIpFailure(ipAddress);
       await logSecurityEvent({
         route: '/api/auth/login',
         message: `Failed login for unknown account "${lookup}"`,
@@ -444,6 +479,6 @@ export async function POST(req: NextRequest) {
       role: membership.role,
     });
   } catch (err) {
-    return handleApiError(err);
+    return handleApiError(err, '/api/auth/login');
   }
 }

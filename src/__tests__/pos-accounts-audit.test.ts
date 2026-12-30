@@ -36,7 +36,10 @@ import { POST as bankingPost } from '@/app/api/accounting/banking/route';
 import { POST as customersPost, DELETE as customersDelete } from '@/app/api/sales/customers/route';
 import { POST as emailDocPost } from '@/app/api/documents/email/route';
 import { POST as suppliersPost } from '@/app/api/purchasing/suppliers/route';
-import { GET as productsGet, POST as productsPost } from '@/app/api/inventory/products/route';
+import { GET as productsGet, POST as productsPost, DELETE as productsDelete } from '@/app/api/inventory/products/route';
+import { GET as attachmentsGet, POST as attachmentsPost, DELETE as attachmentsDelete } from '@/app/api/documents/attachments/route';
+import { GET as installIosGet } from '@/app/api/install/ios/route';
+import { GET as installAndroidGet } from '@/app/api/install/android/route';
 import { POST as inventoryOpsPost } from '@/app/api/inventory/operations/route';
 import { POST as purchaseDocsPost } from '@/app/api/purchasing/documents/route';
 import { POST as supplierPayPost } from '@/app/api/purchasing/payments/route';
@@ -2361,5 +2364,114 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     expect(byName.get('Plagiarism Checking')?.category?.code).toBe('CVDOC');
     expect(byName.get('CV Making')?.isService).toBe(true);
     expect(byName.get('Plagiarism Checking')?.isService).toBe(true);
+  }, 45000);
+
+  it('Seeds business-matched or Water Bottle sample product (deletable), supports document attachments, iOS profile & Android APK', async () => {
+    const uniq = Date.now().toString(36);
+    const createdCompanyIds: string[] = [];
+    const createdUserIds: string[] = [];
+    try {
+      // 1. Business with recognizable keyword -> salon product
+      const salonEmail = `salon_${uniq}@example.com`;
+      const salonRes = await registerPost(
+        makeReq('/api/auth/register', 'POST', {
+          companyName: 'Glamour Hair Salon',
+          email: salonEmail,
+          password: 'StrongPassword#2026',
+        })
+      );
+      expect(salonRes.status).toBe(201);
+      const salonBody = await salonRes.json();
+      createdCompanyIds.push(salonBody.companyId);
+      createdUserIds.push(salonBody.user.id);
+      const salonProd = await prisma.product.findFirst({ where: { companyId: salonBody.companyId } });
+      expect(salonProd?.name).toBe('Hair Styling Service');
+
+      // 2. Unclear / generic business name -> defaults to Water Bottle & is deletable
+      const genericEmail = `generic_${uniq}@example.com`;
+      const genericRes = await registerPost(
+        makeReq('/api/auth/register', 'POST', {
+          companyName: 'Xyz123 Ventures',
+          email: genericEmail,
+          password: 'StrongPassword#2026',
+        })
+      );
+      expect(genericRes.status).toBe(201);
+      const genericBody = await genericRes.json();
+      createdCompanyIds.push(genericBody.companyId);
+      createdUserIds.push(genericBody.user.id);
+
+      await prisma.user.update({
+        where: { id: genericBody.user.id },
+        data: { emailVerifiedAt: new Date() },
+      });
+      await loginAs(genericEmail, 'StrongPassword#2026', genericBody.companyId);
+
+      const invRes1 = await productsGet(makeReq('/api/inventory/products', 'GET'));
+      const inv1 = await invRes1.json();
+      expect(inv1.products).toHaveLength(1);
+      expect(inv1.products[0].name).toBe('Water Bottle');
+
+      const delRes = await productsDelete(
+        makeReq(`/api/inventory/products?id=${inv1.products[0].id}`, 'DELETE')
+      );
+      expect(delRes.status).toBe(200);
+      const delBody = await delRes.json();
+      expect(delBody.hardDeleted).toBe(true);
+
+      const invRes2 = await productsGet(makeReq('/api/inventory/products', 'GET'));
+      const inv2 = await invRes2.json();
+      expect(inv2.products).toHaveLength(0);
+
+      // 3. Document attachments API
+      const attPost = await attachmentsPost(
+        makeReq('/api/documents/attachments', 'POST', {
+          entityType: 'SALES_DOCUMENT',
+          entityId: 'doc_test_1',
+          fileName: 'pop-receipt.png',
+          mimeType: 'image/png',
+          fileSize: 64,
+          dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        })
+      );
+      expect(attPost.status).toBe(201);
+      const attCreated = await attPost.json();
+      const attList = await attachmentsGet(
+        makeReq('/api/documents/attachments?entityType=SALES_DOCUMENT&entityId=doc_test_1', 'GET')
+      );
+      expect(attList.status).toBe(200);
+      const attListBody = await attList.json();
+      expect(attListBody.attachments).toHaveLength(1);
+      const attDel = await attachmentsDelete(
+        makeReq(`/api/documents/attachments?id=${attCreated.attachment.id}`, 'DELETE')
+      );
+      expect(attDel.status).toBe(200);
+
+      // 4. iOS mobileconfig & Android APK endpoints
+      const iosRes = await installIosGet(makeReq('/api/install/ios', 'GET'));
+      expect(iosRes.status).toBe(200);
+      expect(iosRes.headers.get('content-type')).toContain('x-apple-aspen-config');
+      const iosText = await iosRes.text();
+      expect(iosText).toContain('com.apple.webClip.managed');
+      expect(iosText.toLowerCase()).not.toContain('safari');
+
+      const androidRes = await installAndroidGet();
+      expect(androidRes.status).toBe(200);
+      expect(androidRes.headers.get('content-type')).toContain('vnd.android.package-archive');
+      const apkBytes = Buffer.from(await androidRes.arrayBuffer());
+      expect(apkBytes.subarray(0, 2).toString('utf8')).toBe('PK');
+      expect(apkBytes.length).toBeGreaterThan(500_000);
+    } finally {
+      for (const cid of createdCompanyIds) {
+        await prisma.documentAttachment.deleteMany({ where: { companyId: cid } }).catch(() => {});
+        await prisma.stockLevel.deleteMany({ where: { companyId: cid } }).catch(() => {});
+        await prisma.product.deleteMany({ where: { companyId: cid } }).catch(() => {});
+        await prisma.companyUser.deleteMany({ where: { companyId: cid } }).catch(() => {});
+        await prisma.company.deleteMany({ where: { id: cid } }).catch(() => {});
+      }
+      for (const uid of createdUserIds) {
+        await prisma.user.deleteMany({ where: { id: uid } }).catch(() => {});
+      }
+    }
   }, 45000);
 });

@@ -871,6 +871,7 @@ export default function PosPage() {
     }
     notify(`Quotation ${outcome.data.document.docNumber} ${editingDocId ? 'updated' : 'saved'} by ${repLabel}.`);
     setQuotePreview(outcome.data.document);
+    setQuickPayOpen(false);
     setCart([]);
     setOrderNumber('');
     setRecalledQuoteId(null);
@@ -2012,12 +2013,7 @@ export default function PosPage() {
 
   return (
     <AppShell
-      title={posLayout === 'QUICK' && mode === 'SALES' ? 'New Sale' : '263 POS'}
-      subtitle={
-        posLayout === 'QUICK' && mode === 'SALES'
-          ? 'Quick sale for counter & mobile'
-          : 'Everyday POS Till • Shared 263 Accounts & POS Suite Sequence (QT / INV / CN)'
-      }
+      title={posLayout === 'QUICK' && (mode === 'SALES' || mode === 'QUOTATION') ? 'Quick Sale' : '263 POS'}
       actions={
         <div className="flex flex-wrap items-center gap-2 no-print relative">
           <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-xs font-bold">
@@ -2025,10 +2021,12 @@ export default function PosPage() {
               type="button"
               onClick={() => {
                 setPosLayout('QUICK');
-                setMode('SALES');
+                if (mode !== 'SALES' && mode !== 'QUOTATION') {
+                  setMode('SALES');
+                }
               }}
               className={`px-2.5 py-1 rounded-md transition-colors ${
-                posLayout === 'QUICK' && mode === 'SALES'
+                posLayout === 'QUICK' && (mode === 'SALES' || mode === 'QUOTATION')
                   ? 'bg-blue-600 text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
               }`}
@@ -2039,7 +2037,7 @@ export default function PosPage() {
               type="button"
               onClick={() => setPosLayout('TILL')}
               className={`px-2.5 py-1 rounded-md transition-colors ${
-                posLayout === 'TILL' || mode !== 'SALES'
+                posLayout === 'TILL' || (mode !== 'SALES' && mode !== 'QUOTATION')
                   ? 'bg-[#0f172a] text-white dark:bg-blue-600 shadow-xs'
                   : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
               }`}
@@ -2943,8 +2941,41 @@ export default function PosPage() {
       )}
 
       {/* QUICK SALE SIMPLE VIEW (Default Clean Customer Layout) OR FULL TILL */}
-      {posLayout === 'QUICK' && mode === 'SALES' ? (
-        <div className="max-w-2xl mx-auto pb-36 md:pb-28 space-y-3.5 no-print">
+      {posLayout === 'QUICK' && (mode === 'SALES' || mode === 'QUOTATION') ? (
+        <div className="max-w-2xl mx-auto pb-36 md:pb-28 space-y-3 no-print">
+          {/* Top Document Switcher: Tax Invoice | Quotation */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="inline-flex rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-1 shadow-xs">
+              <button
+                type="button"
+                onClick={() => setMode('SALES')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                  mode === 'SALES'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                }`}
+              >
+                Tax Invoice
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('QUOTATION')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                  mode === 'QUOTATION'
+                    ? 'bg-[#0f172a] dark:bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                }`}
+              >
+                Quotation
+              </button>
+            </div>
+            <span className="text-[11px] font-mono-num font-bold text-slate-500">
+              {mode === 'QUOTATION'
+                ? nextNumbers.QUOTATION || 'QT-Auto'
+                : nextNumbers.TAX_INVOICE || 'INV-Auto'}
+            </span>
+          </div>
+
           {/* Clean Search Bar */}
           <div className="relative">
             <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -3125,7 +3156,7 @@ export default function PosPage() {
                     }}
                     className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-extrabold shadow-md"
                   >
-                    Pay →
+                    {mode === 'QUOTATION' ? 'Quote →' : 'Pay →'}
                   </button>
                 </div>
               </div>
@@ -3138,7 +3169,8 @@ export default function PosPage() {
               <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden text-xs">
                 <div className="px-4 py-3 bg-[#0f172a] text-white flex items-center justify-between">
                   <span className="font-bold text-sm">
-                    Complete Sale · {formatMoney(cartTotals.total, baseCurr)}
+                    {mode === 'QUOTATION' ? 'Quotation' : 'Tax Invoice'} ·{' '}
+                    {formatMoney(cartTotals.total, baseCurr)}
                   </span>
                   <button type="button" onClick={() => setQuickPayOpen(false)}>
                     <X className="h-4 w-4" />
@@ -3217,103 +3249,126 @@ export default function PosPage() {
                     </select>
                   </div>
 
-                  {/* Payment Method Pills */}
-                  <div>
-                    <div className="font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
-                      Payment Method
-                    </div>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {(
-                        [
-                          { id: 'CASH', label: 'Cash' },
-                          { id: 'ECOCASH', label: 'EcoCash' },
-                          { id: 'CARD', label: 'Card' },
-                          { id: 'BANK_TRANSFER', label: 'Bank Trans' },
-                          { id: 'INNBUCKS', label: 'InnBucks' },
-                          { id: 'CREDIT_ACCOUNT', label: 'On Account' },
-                        ] as { id: TenderMethod; label: string }[]
-                      ).map((pm) => (
-                        <button
-                          key={pm.id}
-                          type="button"
-                          onClick={() => setQuickPayMethod(pm.id)}
-                          className={`py-2 px-2 rounded-xl border font-bold transition-colors ${
-                            quickPayMethod === pm.id
-                              ? 'bg-blue-600 border-blue-600 text-white'
-                              : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200'
-                          }`}
-                        >
-                          {pm.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {quickPayMethod === 'CASH' && (
-                    <div className="flex items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
-                      <div className="flex-1">
-                        <label className="block font-semibold mb-1">Cash Received</label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min={0}
-                          placeholder={cartTotals.total.toFixed(2)}
-                          value={quickCashGiven}
-                          onChange={(e) => setQuickCashGiven(e.target.value)}
-                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-mono-num font-bold text-sm"
-                        />
-                      </div>
-                      <div className="text-right">
-                        <div className="text-[11px] text-slate-500">Change</div>
-                        <div className="text-sm font-extrabold font-mono-num text-emerald-600">
-                          {formatMoney(
-                            Math.max(
-                              0,
-                              (Number(quickCashGiven || 0) || cartTotals.total) - cartTotals.total
-                            ),
-                            baseCurr
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {quickPayMethod === 'CARD' && (
+                  {mode === 'QUOTATION' && !customerId && (
                     <div>
-                      <label className="block font-semibold mb-1">
-                        EcoCash / Swipe Receipt Ref *
-                      </label>
                       <input
-                        value={cardSwipeRef}
-                        onChange={(e) => setCardSwipeRef(e.target.value)}
-                        placeholder="Enter receipt or ref #"
-                        className="w-full px-3 py-2 rounded-xl border border-amber-400 bg-amber-50/50 dark:bg-slate-800 font-mono-num font-bold"
+                        type="text"
+                        placeholder="Client Name (Optional)"
+                        value={custDetails.name}
+                        onChange={(e) => setCustDetails((p) => ({ ...p, name: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
                       />
                     </div>
                   )}
 
-                  <button
-                    type="button"
-                    disabled={quickSubmitting}
-                    onClick={() => void submitQuickCheckout()}
-                    className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-extrabold shadow-md"
-                  >
-                    {quickSubmitting
-                      ? 'Completing...'
-                      : `Complete Sale · ${formatMoney(cartTotals.total, baseCurr)}`}
-                  </button>
+                  {mode === 'SALES' ? (
+                    <>
+                      {/* Payment Method Pills */}
+                      <div>
+                        <div className="font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                          Payment
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(
+                            [
+                              { id: 'CASH', label: 'Cash' },
+                              { id: 'ECOCASH', label: 'EcoCash' },
+                              { id: 'CARD', label: 'Card' },
+                              { id: 'BANK_TRANSFER', label: 'Bank Trans' },
+                              { id: 'INNBUCKS', label: 'InnBucks' },
+                              { id: 'CREDIT_ACCOUNT', label: 'On Account' },
+                            ] as { id: TenderMethod; label: string }[]
+                          ).map((pm) => (
+                            <button
+                              key={pm.id}
+                              type="button"
+                              onClick={() => setQuickPayMethod(pm.id)}
+                              className={`py-2 px-2 rounded-xl border font-bold transition-colors ${
+                                quickPayMethod === pm.id
+                                  ? 'bg-blue-600 border-blue-600 text-white'
+                                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                              }`}
+                            >
+                              {pm.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {quickPayMethod === 'CASH' && (
+                        <div className="flex items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
+                          <div className="flex-1">
+                            <label className="block font-semibold mb-1">Cash Received</label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={0}
+                              placeholder={cartTotals.total.toFixed(2)}
+                              value={quickCashGiven}
+                              onChange={(e) => setQuickCashGiven(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-mono-num font-bold text-sm"
+                            />
+                          </div>
+                          <div className="text-right">
+                            <div className="text-[11px] text-slate-500">Change</div>
+                            <div className="text-sm font-extrabold font-mono-num text-emerald-600">
+                              {formatMoney(
+                                Math.max(
+                                  0,
+                                  (Number(quickCashGiven || 0) || cartTotals.total) - cartTotals.total
+                                ),
+                                baseCurr
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {quickPayMethod === 'CARD' && (
+                        <div>
+                          <label className="block font-semibold mb-1">
+                            Receipt Ref *
+                          </label>
+                          <input
+                            value={cardSwipeRef}
+                            onChange={(e) => setCardSwipeRef(e.target.value)}
+                            placeholder="Ref #"
+                            className="w-full px-3 py-2 rounded-xl border border-amber-400 bg-amber-50/50 dark:bg-slate-800 font-mono-num font-bold"
+                          />
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={quickSubmitting}
+                        onClick={() => void submitQuickCheckout()}
+                        className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-extrabold shadow-md"
+                      >
+                        {quickSubmitting
+                          ? 'Saving...'
+                          : `Complete Sale · ${formatMoney(cartTotals.total, baseCurr)}`}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={quickSubmitting}
+                      onClick={() => void savePosQuotation()}
+                      className="w-full py-3 rounded-xl bg-[#0f172a] hover:bg-slate-800 dark:bg-blue-600 disabled:opacity-50 text-white text-sm font-extrabold shadow-md"
+                    >
+                      Save &amp; Print Quotation · {formatMoney(cartTotals.total, baseCurr)}
+                    </button>
+                  )}
 
                   <div className="flex items-center justify-between pt-1 text-[11px] text-slate-500">
                     <button
                       type="button"
                       onClick={() => {
-                        setQuickPayOpen(false);
-                        setMode('QUOTATION');
-                        setPosLayout('TILL');
+                        setMode(mode === 'SALES' ? 'QUOTATION' : 'SALES');
                       }}
                       className="text-blue-600 font-semibold hover:underline"
                     >
-                      Save as Quotation
+                      {mode === 'SALES' ? 'Switch to Quotation' : 'Switch to Tax Invoice'}
                     </button>
                     <button
                       type="button"
@@ -3323,7 +3378,7 @@ export default function PosPage() {
                       }}
                       className="text-slate-600 dark:text-slate-300 font-semibold hover:underline"
                     >
-                      Open Full Till Options
+                      Full Till
                     </button>
                   </div>
                 </div>

@@ -1,0 +1,12 @@
+﻿[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "zw.co.smartbooks263.twa",
+      "sha256_cert_fingerprints": [
+        "78:11:23:E4:C2:57:3B:1E:0B:3A:37:10:C4:5C:EE:B5:AC:54:7D:18:1C:82:C7:6D:8A:9F:24:2E:B2:15:FA:13"
+      ]
+    }
+  }
+]

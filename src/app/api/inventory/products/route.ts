@@ -31,11 +31,13 @@ export async function GET(req: NextRequest) {
     const q = req.nextUrl.searchParams.get('q')?.trim();
     const warehouseId = req.nextUrl.searchParams.get('warehouseId');
     const categoryId = req.nextUrl.searchParams.get('categoryId');
+    const includeInactive = req.nextUrl.searchParams.get('includeInactive') === '1';
 
     const [products, categories, warehouses] = await Promise.all([
       prisma.product.findMany({
         where: {
           companyId: ctx.company.id,
+          ...(!includeInactive ? { isActive: true } : {}),
           ...(categoryId ? { categoryId } : {}),
           ...(q
             ? {
@@ -384,6 +386,72 @@ export async function PATCH(req: NextRequest) {
 
     return NextResponse.json({ product: updated });
   } catch (err) {
-    return handleApiError(err);
+    return handleApiError(err, '/api/inventory/products');
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const ctx = await requireModuleAuth('INVENTORY', 'DELETE');
+    const id = req.nextUrl.searchParams.get('id')?.trim();
+    if (!id) {
+      return NextResponse.json({ error: 'Product ID is required.' }, { status: 400 });
+    }
+
+    const existing = await prisma.product.findFirst({
+      where: { id, companyId: ctx.company.id },
+      include: {
+        _count: {
+          select: {
+            salesLines: true,
+            purchaseLines: true,
+            posLines: true,
+          },
+        },
+      },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: 'Product not found.' }, { status: 404 });
+    }
+
+    const usedInTransactions =
+      existing._count.salesLines + existing._count.purchaseLines + existing._count.posLines > 0;
+
+    if (usedInTransactions) {
+      await prisma.product.update({
+        where: { id: existing.id },
+        data: { isActive: false },
+      });
+    } else {
+      await prisma.$transaction(async (tx) => {
+        await tx.stockLevel.deleteMany({ where: { productId: existing.id } });
+        await tx.fifoLayer.deleteMany({ where: { productId: existing.id } });
+        await tx.stockMovement.deleteMany({ where: { productId: existing.id } });
+        await tx.stockOperationLine.deleteMany({ where: { productId: existing.id } });
+        await tx.productPriceHistory.deleteMany({ where: { productId: existing.id } });
+        await tx.product.delete({ where: { id: existing.id } });
+      });
+    }
+
+    await recordAudit({
+      companyId: ctx.company.id,
+      userId: ctx.user.id,
+      username: ctx.user.username,
+      userName: ctx.user.name,
+      module: 'INVENTORY',
+      action: usedInTransactions ? 'ARCHIVE_PRODUCT' : 'DELETE_PRODUCT',
+      entityType: 'Product',
+      entityId: existing.id,
+      reference: existing.code,
+      details: { name: existing.name, hardDeleted: !usedInTransactions },
+    });
+
+    return NextResponse.json({
+      deleted: true,
+      hardDeleted: !usedInTransactions,
+      archived: usedInTransactions,
+    });
+  } catch (err) {
+    return handleApiError(err, '/api/inventory/products');
   }
 }

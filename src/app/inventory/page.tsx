@@ -2,7 +2,7 @@
 
 import React, { useCallback, useState } from 'react';
 import Link from 'next/link';
-import { Plus, Upload, Download, AlertTriangle, ArrowLeftRight, Pencil, Search, X } from 'lucide-react';
+import { Plus, Upload, Download, AlertTriangle, ArrowLeftRight, Pencil, Search, Trash2, X } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { QueryPanel } from '@/components/QueryPanel';
 import { SystematicSearchModal } from '@/components/SystematicSearchModal';
@@ -299,6 +299,20 @@ export default function InventoryPage() {
     setShowForm(true);
   };
 
+  const handleDeleteProduct = async (p: ProductRow) => {
+    if (!window.confirm(`Delete "${p.name}" (${p.code})?`)) return;
+    const res = await fetch(`/api/inventory/products?id=${encodeURIComponent(p.id)}`, {
+      method: 'DELETE',
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      notify(d.error ?? 'Could not delete item', 'error');
+      return;
+    }
+    notify(d.archived ? `${p.code} archived (has transaction history).` : `Deleted ${p.name}.`);
+    await loadProducts();
+  };
+
   const handleCsvImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -330,12 +344,7 @@ export default function InventoryPage() {
 
   return (
     <AppShell
-      title="Inventory Items & Valuation"
-      subtitle={
-        hasQueried
-          ? `Multi-warehouse stock control, FIFO & Weighted Average costing • Total Valuation: ${formatMoney(totalValuation, baseCurr)}`
-          : 'Multi-warehouse stock control, FIFO & Weighted Average costing • Stock valuations hidden until queried'
-      }
+      title="Inventory"
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -344,14 +353,14 @@ export default function InventoryPage() {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100"
           >
             <Search className="h-3.5 w-3.5" />
-            Search Items (A–Z)
+            Search A–Z
           </button>
           <Link
             href="/inventory/operations"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
           >
             <ArrowLeftRight className="h-3.5 w-3.5" />
-            Transfers & Stock Take
+            Transfers
           </Link>
           <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer">
             <Upload className="h-3.5 w-3.5" />
@@ -365,10 +374,10 @@ export default function InventoryPage() {
               setShowQuickModal(true);
             }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 shadow-xs"
-            title="Add New Stock Item"
+            title="Add Product"
           >
             <Plus className="h-4 w-4" />
-            <span>Add Stock</span>
+            <span>Add</span>
           </button>
         </div>
       }
@@ -676,7 +685,7 @@ export default function InventoryPage() {
       )}
 
       <QueryPanel
-        title="Query Inventory Stock & Valuation"
+        title="Query Inventory"
         hasQueried={hasQueried}
         loading={queryLoading}
         onQuery={() => void loadProducts()}
@@ -684,13 +693,13 @@ export default function InventoryPage() {
           setHasQueried(false);
           setProducts([]);
         }}
-        emptyMessage="Stock quantities, buying/selling prices, and inventory valuation are hidden until queried."
+        emptyMessage="Stock and prices are hidden until queried."
       >
         <input
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Filter by item code, barcode or description..."
+          placeholder="Search code, barcode or name..."
           className="w-full sm:w-auto sm:flex-1 min-w-0 px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
         />
         <button
@@ -826,13 +835,24 @@ export default function InventoryPage() {
                         {formatMoney(p.totalValuation, baseCurr)}
                       </td>
                       <td className="p-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => startEdit(p)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px]"
-                        >
-                          <Pencil className="h-3 w-3" /> Edit
-                        </button>
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => startEdit(p)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px]"
+                          >
+                            <Pencil className="h-3 w-3" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteProduct(p)}
+                            title={`Delete ${p.name}`}
+                            aria-label={`Delete ${p.name}`}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-rose-200 dark:border-rose-900/60 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-[11px]"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

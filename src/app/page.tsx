@@ -346,7 +346,7 @@ export default function WorkspacePage() {
   const quickActions = [
     {
       label: '263 POS',
-      desc: 'Everyday Till — Quotes, Sales & Returns',
+      desc: 'Quick Sale & Till',
       href: '/pos',
       icon: ShoppingCart,
       badgeCls: blueTileCls,
@@ -355,7 +355,7 @@ export default function WorkspacePage() {
     },
     {
       label: '263 Accounts',
-      desc: 'Quotes, Tax Invoices & Credit Notes',
+      desc: 'Quotes & Invoices',
       href: '/sales',
       icon: FileText,
       badgeCls: blueTileCls,
@@ -364,7 +364,7 @@ export default function WorkspacePage() {
     },
     {
       label: 'Inventory',
-      desc: 'Stock levels, FIFO/WAC & transfers',
+      desc: 'Stock & Prices',
       href: '/inventory',
       icon: Package,
       badgeCls: blueTileCls,
@@ -372,8 +372,8 @@ export default function WorkspacePage() {
       show: canViewMod('INVENTORY'),
     },
     {
-      label: 'Shop Hub & Plans',
-      desc: 'Settings, Printers, Plans & Help',
+      label: 'Shop & Plans',
+      desc: 'Settings & Printers',
       href: '/shop',
       icon: Store,
       badgeCls: blueTileCls,
@@ -462,7 +462,6 @@ export default function WorkspacePage() {
   return (
     <AppShell
       title="Home"
-      subtitle="Quick workspace & live sales summary"
       actions={
         <div className="flex items-center gap-1.5">
           <button
@@ -767,14 +766,14 @@ export default function WorkspacePage() {
           } bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs overflow-hidden`}
         >
           <div className="bg-[#0f172a] text-white px-4 py-2.5 text-xs font-bold tracking-wide flex items-center justify-between">
-            <span>Quick Workspace</span>
+            <span>Workspace</span>
             {secondaryActions.length > 0 && (
               <button
                 type="button"
                 onClick={() => setShowMoreModules((v) => !v)}
                 className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-[11px] font-semibold"
               >
-                <span>{showMoreModules ? 'Hide Extra Modules' : `More Modules (${secondaryActions.length})`}</span>
+                <span>{showMoreModules ? 'Less' : `More (${secondaryActions.length})`}</span>
                 <ChevronDown className={`h-3 w-3 transition-transform ${showMoreModules ? 'rotate-180' : ''}`} />
               </button>
             )}
@@ -836,26 +835,23 @@ export default function WorkspacePage() {
           >
             <span className="font-bold tracking-wide flex items-center gap-1.5">
               <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
-              Query Financial Figures
+              Query Figures
             </span>
             <span className="inline-flex items-center gap-1.5 text-[11px] text-blue-200 font-semibold">
-              {showQueryCard ? 'Collapse' : 'Expand'}
+              {showQueryCard ? 'Hide' : 'Open'}
               <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showQueryCard ? 'rotate-180' : ''}`} />
             </span>
           </button>
 
           {showQueryCard && (
           <div className="p-4 space-y-2.5">
-            <div className="text-[11px] font-semibold text-slate-500">
-              Select figures to reveal ({baseCurr}):
-            </div>
             <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
                 checked={showSalesProfit}
                 onChange={(e) => setShowSalesProfit(e.target.checked)}
               />
-              <span>Gross Profit, Purchases, Expenses &amp; Net Profit</span>
+              <span>Profit &amp; Expenses ({baseCurr})</span>
             </label>
             <label className="flex items-center gap-2 cursor-pointer">
               <input
@@ -863,7 +859,7 @@ export default function WorkspacePage() {
                 checked={showBalances}
                 onChange={(e) => setShowBalances(e.target.checked)}
               />
-              <span>Cash, Bank, Debtors, Creditors &amp; Stock Valuation</span>
+              <span>Balances &amp; Stock</span>
             </label>
             <label className="flex items-center gap-2 cursor-pointer">
               <input
@@ -871,7 +867,7 @@ export default function WorkspacePage() {
                 checked={showTransactions}
                 onChange={(e) => setShowTransactions(e.target.checked)}
               />
-              <span>Recent General Ledger Journals</span>
+              <span>Ledger Journals</span>
             </label>
             <label className="flex items-center gap-2 cursor-pointer">
               <input
@@ -879,7 +875,7 @@ export default function WorkspacePage() {
                 checked={showStockAlerts}
                 onChange={(e) => setShowStockAlerts(e.target.checked)}
               />
-              <span>Bank Account Breakdown</span>
+              <span>Bank Accounts</span>
             </label>
 
             <div className="flex items-center justify-end gap-2 pt-2">
@@ -889,7 +885,7 @@ export default function WorkspacePage() {
                   onClick={() => setShowDetailedPanel(false)}
                   className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
-                  Hide Financials
+                  Hide
                 </button>
               )}
               <button
@@ -898,7 +894,7 @@ export default function WorkspacePage() {
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-60 shadow-xs"
               >
                 <Search className="h-3.5 w-3.5" />
-                {querying ? 'Querying...' : 'OK — Query Figures'}
+                {querying ? 'Loading...' : 'OK — Query'}
               </button>
             </div>
           </div>

@@ -63,7 +63,7 @@ interface MenuGroup {
 
 export function AppShell({
   title,
-  subtitle,
+  subtitle: _subtitle,
   actions,
   children,
 }: {
@@ -72,6 +72,7 @@ export function AppShell({
   actions?: React.ReactNode;
   children: React.ReactNode;
 }) {
+  void _subtitle;
   const pathname = usePathname();
   const router = useRouter();
   const {
@@ -785,17 +786,17 @@ export function AppShell({
               }`}
             >
               <RefreshCw className={`h-3 w-3 ${updatingApp ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">{hasAppUpdate ? 'Update Ready!' : 'Update App'}</span>
+              <span className="hidden sm:inline">{hasAppUpdate ? 'Update Ready' : 'Update'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => void handleLogout()}
-              title="Log Out / Exit System"
+              title="Log Out"
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-600/90 hover:bg-rose-600 text-white text-[11px] font-semibold transition-colors shadow-xs"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Log Out / Exit</span>
+              <span className="hidden sm:inline">Log Out</span>
             </button>
           </div>
         </div>
@@ -932,8 +933,8 @@ export function AppShell({
             className="relative w-72 h-full bg-[#0f172a] text-slate-100 p-3 overflow-y-auto space-y-3 border-r border-slate-800 shadow-2xl"
           >
             <div className="flex items-center justify-between px-2 pb-2 border-b border-slate-800">
-              <span className="text-[11px] font-bold text-sky-300 tracking-wide">
-                Swipe left to close curtain ←
+              <span className="text-xs font-bold text-sky-300 tracking-wide">
+                Menu
               </span>
               <button
                 type="button"
@@ -1117,9 +1118,6 @@ export function AppShell({
               <h1 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
                 {title}
               </h1>
-              {subtitle && (
-                <p className="text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>
-              )}
             </div>
           </div>
         </div>

@@ -15,7 +15,6 @@ import {
   Moon,
   Send,
   Sparkles,
-  Store,
   Sun,
   Wifi,
   WifiOff,
@@ -53,7 +52,7 @@ function evaluatePasswordStrength(pwd: string): {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { session, darkMode, toggleDarkMode, refreshSession, notify, networkStatus, deviceIdentity } =
+  const { session, darkMode, toggleDarkMode, refreshSession, notify, networkStatus } =
     useApp();
 
   const [mode, setMode] = useState<'signin' | 'register' | 'forgot'>('signin');
@@ -522,12 +521,9 @@ export default function LoginPage() {
         <div className="absolute -bottom-40 -right-40 h-96 w-96 rounded-full bg-sky-500/15 blur-3xl" />
       </div>
 
-      {/* Minimal Clean Header (No DB exposure) */}
+      {/* Minimal Clean Header */}
       <header className="relative z-10 bg-[#0f172a] text-white px-4 sm:px-6 h-12 flex items-center justify-between border-b border-slate-800 shadow-sm">
-        <div className="flex items-center gap-2.5">
-          <BrandLogo />
-          <span className="text-xs text-blue-200 hidden sm:inline">• 263 Smart Books</span>
-        </div>
+        <BrandLogo />
         <div className="flex items-center gap-2">
           <span
             className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
@@ -539,7 +535,6 @@ export default function LoginPage() {
             {networkStatus === 'OFFLINE' ? <WifiOff className="h-3 w-3" /> : <Wifi className="h-3 w-3" />}
             {networkStatus === 'OFFLINE' ? 'OFFLINE' : 'ONLINE'}
           </span>
-          <span className="hidden md:inline text-[10px] text-slate-400">{deviceIdentity.deviceName}</span>
           <button
             type="button"
             onClick={toggleDarkMode}
@@ -593,21 +588,18 @@ export default function LoginPage() {
           <div className="bg-gradient-to-r from-[#0b1736] via-[#122b66] to-[#1d4ed8] px-4 pt-3.5 pb-3 text-white border-b border-blue-900/50">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="h-9 w-9 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0 shadow-xs">
-                  <BrandLogo compact className="!h-7 !w-7 rounded-lg" />
+                <div className="h-8 w-8 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0 shadow-xs">
+                  <BrandLogo compact className="!h-6 !w-6 rounded-lg" />
                 </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-extrabold tracking-tight text-white truncate">
-                    263 Smartbooks
-                  </div>
-                  <div className="text-[11px] text-blue-100/85 truncate">
-                    263 Accounts &amp; POS Suite
-                  </div>
+                <div className="text-sm font-extrabold tracking-tight text-white truncate">
+                  263 Smartbooks
                 </div>
               </div>
-              <span className="shrink-0 px-2.5 py-0.5 rounded-full bg-white/12 border border-white/20 text-[10px] font-bold text-blue-100">
-                {mode === 'register' ? `New Shop · Step ${regStep}/3` : mode === 'forgot' ? 'Reset Access' : 'Workspace Access'}
-              </span>
+              {mode === 'register' && (
+                <span className="shrink-0 px-2 py-0.5 rounded-full bg-white/12 border border-white/20 text-[10px] font-bold text-blue-100">
+                  {regStep}/3
+                </span>
+              )}
             </div>
 
             {mode !== 'forgot' && !(mode === 'register' && regStep === 3) && (
@@ -646,20 +638,12 @@ export default function LoginPage() {
             )}
           </div>
 
-          {/* SIGN IN (Clean Password-Only Entry — Company/FY/Databases hidden) */}
+          {/* SIGN IN (Minimal Clean Entry) */}
           {mode === 'signin' && (
-            <form onSubmit={handleSignIn} autoComplete="off" className="p-6 sm:p-7 space-y-5">
-              <div className="flex items-center gap-3">
-                <BrandLogo compact className="!h-11 !w-11 rounded-xl shadow-xs" />
-                <div>
-                  <h1 className="text-lg font-extrabold text-slate-900 dark:text-white leading-tight">
-                    Sign in to 263smartbooks
-                  </h1>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Enter your password to open your workspace
-                  </p>
-                </div>
-              </div>
+            <form onSubmit={handleSignIn} autoComplete="off" className="p-6 space-y-4">
+              <h1 className="text-lg font-extrabold text-slate-900 dark:text-white leading-tight">
+                Sign In
+              </h1>
 
               {error && (
                 <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300">
@@ -680,7 +664,7 @@ export default function LoginPage() {
                     onClick={() => setShowEmailLogin((v) => !v)}
                     className="text-[11px] font-bold text-blue-600 hover:underline"
                   >
-                    {showEmailLogin ? 'Use Password Only' : 'Sign in with Shop Email + Password'}
+                    {showEmailLogin ? 'Password Only' : 'Use Email'}
                   </button>
                 </div>
 
@@ -691,7 +675,7 @@ export default function LoginPage() {
                       name="email"
                       type="email"
                       autoComplete="email"
-                      placeholder="Shop account email (e.g. you@example.com)"
+                      placeholder="Email"
                       value={loginEmail}
                       onChange={(e) => setLoginEmail(e.target.value)}
                       className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
@@ -707,7 +691,7 @@ export default function LoginPage() {
                     required
                     autoFocus
                     autoComplete="current-password"
-                    placeholder="Enter staff or admin password"
+                    placeholder="Password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="w-full px-3.5 py-2.5 pr-10 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
@@ -729,20 +713,14 @@ export default function LoginPage() {
                 disabled={submitting}
                 className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[#0f172a] hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-700 text-white text-sm font-bold shadow-md disabled:opacity-60 transition-all"
               >
-                {submitting ? 'Opening...' : 'Sign In'}
+                {submitting ? 'Signing in...' : 'Sign In'}
                 <ArrowRight className="h-4 w-4" />
               </button>
 
-              {/* Highlighted Create Your Shop Callout */}
-              <div className="p-3.5 rounded-xl bg-gradient-to-r from-blue-50 to-sky-50 dark:from-blue-950/50 dark:to-slate-900 border-2 border-blue-400/70 dark:border-blue-600/70 flex items-center justify-between gap-3">
-                <div className="text-xs">
-                  <div className="font-extrabold text-blue-900 dark:text-blue-100">
-                    New business or shop?
-                  </div>
-                  <div className="text-[11px] text-blue-700 dark:text-blue-300">
-                    Free to start · 30-day Premium trial
-                  </div>
-                </div>
+              <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 flex items-center justify-between gap-3">
+                <span className="text-xs font-bold text-blue-900 dark:text-blue-100">
+                  New shop?
+                </span>
                 <button
                   type="button"
                   onClick={() => {
@@ -750,13 +728,13 @@ export default function LoginPage() {
                     setRegStep(1);
                     setError(null);
                   }}
-                  className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-extrabold shadow-sm"
+                  className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-xs"
                 >
                   Create your shop <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>
 
-              <div className="flex items-center justify-between text-xs pt-1">
+              <div className="flex items-center justify-between text-xs">
                 <button
                   type="button"
                   onClick={() => {
@@ -768,7 +746,7 @@ export default function LoginPage() {
                   Forgot password?
                 </button>
                 <Link href="/terms" className="text-[11px] text-blue-600 hover:underline font-semibold">
-                  Terms &amp; Conditions
+                  Terms
                 </Link>
               </div>
             </form>
@@ -807,17 +785,12 @@ export default function LoginPage() {
                 </div>
               )}
 
-              {/* STEP 1: Create your shop (Email + Password Strength) */}
+              {/* STEP 1: Create your shop */}
               {regStep === 1 && (
-                <form onSubmit={handleStep1Continue} autoComplete="on" className="space-y-4">
-                  <div>
-                    <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">
-                      Create your shop
-                    </h1>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Free to start · Includes 30-day free Premium trial.
-                    </p>
-                  </div>
+                <form onSubmit={handleStep1Continue} autoComplete="on" className="space-y-3.5">
+                  <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                    Create your shop
+                  </h1>
 
                   <button
                     type="button"
@@ -827,12 +800,12 @@ export default function LoginPage() {
                     <span className="h-4 w-4 rounded-full bg-blue-600 text-white text-[10px] font-black flex items-center justify-center">
                       G
                     </span>
-                    Sign up with Google / Autofill Email
+                    Continue with Google
                   </button>
 
                   <div className="flex items-center gap-3 text-[11px] text-slate-400">
                     <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800" />
-                    <span>or sign up with email</span>
+                    <span>or</span>
                     <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800" />
                   </div>
 
@@ -865,7 +838,7 @@ export default function LoginPage() {
                         required
                         minLength={8}
                         autoComplete="new-password"
-                        placeholder="At least 8 characters (A-z, 0-9, !@#)"
+                        placeholder="8+ chars (A-z, 0-9, !@#)"
                         value={regForm.password}
                         onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
                         className="w-full px-3.5 py-2.5 pr-10 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
@@ -880,7 +853,6 @@ export default function LoginPage() {
                         {showRegPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
                     </div>
-                    {/* 4-segment Password Strength Meter */}
                     <div className="grid grid-cols-4 gap-1.5 mt-2">
                       {[1, 2, 3, 4].map((bar) => (
                         <div
@@ -899,33 +871,27 @@ export default function LoginPage() {
                         />
                       ))}
                     </div>
-                    <div className="flex items-center justify-between text-[11px] mt-1">
-                      <span className="text-slate-500">
-                        {strength.label ? `Password strength: ${strength.label}` : strength.hint}
-                      </span>
-                      {strength.label && !strength.valid && (
-                        <span className="text-amber-600 font-medium">{strength.hint}</span>
-                      )}
-                    </div>
+                    {strength.label && (
+                      <div className="flex items-center justify-between text-[11px] mt-1">
+                        <span className="text-slate-500">{strength.label}</span>
+                        {!strength.valid && (
+                          <span className="text-amber-600 font-medium">{strength.hint}</span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <button
                     type="submit"
                     className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-md transition-colors"
                   >
-                    Create account
+                    Next
                   </button>
 
-                  <p className="text-center text-[11px] text-slate-500">
-                    By creating an account you agree to the{' '}
-                    <Link href="/terms" className="text-blue-600 underline font-semibold">
-                      Terms and Conditions
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
+                    <Link href="/terms" className="text-blue-600 hover:underline font-semibold">
+                      Terms
                     </Link>
-                    .
-                  </p>
-
-                  <div className="text-center text-xs text-slate-600 dark:text-slate-400">
-                    Already have an account?{' '}
                     <button
                       type="button"
                       onClick={() => {
@@ -934,103 +900,90 @@ export default function LoginPage() {
                       }}
                       className="font-bold text-blue-600 hover:underline"
                     >
-                      Sign in
+                      Have an account? Sign in
                     </button>
                   </div>
                 </form>
               )}
 
-              {/* STEP 2: What's your shop called? (or Join existing shop with a code) */}
+              {/* STEP 2: Shop details or Join code */}
               {regStep === 2 && (
                 <form onSubmit={handleCreateShopSubmit} className="space-y-4">
-                  <div>
-                    <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">
-                      {useJoinCode ? 'Enter your shop code' : "What's your shop called?"}
-                    </h1>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      {useJoinCode
-                        ? 'Ask your shop owner or manager for their Shop Hub join code.'
-                        : 'You can change it later in Shop Hub.'}
-                    </p>
-                  </div>
+                  <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                    {useJoinCode ? 'Enter shop code' : 'Shop name'}
+                  </h1>
 
                   {!useJoinCode ? (
                     <>
                       <div>
                         <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                          Business name
+                          Shop name
                         </label>
                         <input
                           required
                           autoFocus
-                          placeholder="e.g. Acme Trading"
+                          placeholder="Business name"
                           value={regForm.companyName}
                           onChange={(e) => setRegForm({ ...regForm, companyName: e.target.value })}
                           className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
                         />
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                          Your main money
-                        </label>
-                        <select
-                          value={regForm.baseCurrencyCode}
-                          onChange={(e) =>
-                            setRegForm({
-                              ...regForm,
-                              baseCurrencyCode: e.target.value as typeof regForm.baseCurrencyCode,
-                            })
-                          }
-                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
-                        >
-                          <option value="USD">US Dollar (USD)</option>
-                          <option value="ZIG">Zimbabwe Gold (ZiG)</option>
-                          <option value="ZAR">South African Rand (ZAR)</option>
-                          <option value="GBP">British Pound (GBP)</option>
-                          <option value="EUR">Euro (EUR)</option>
-                        </select>
-                        <p className="text-[11px] text-slate-500 mt-1">
-                          You can add more currencies later.
-                        </p>
-                      </div>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                            Currency
+                          </label>
+                          <select
+                            value={regForm.baseCurrencyCode}
+                            onChange={(e) =>
+                              setRegForm({
+                                ...regForm,
+                                baseCurrencyCode: e.target.value as typeof regForm.baseCurrencyCode,
+                              })
+                            }
+                            className="w-full px-3 py-2.5 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                          >
+                            <option value="USD">USD</option>
+                            <option value="ZIG">ZiG</option>
+                            <option value="ZAR">ZAR</option>
+                            <option value="GBP">GBP</option>
+                            <option value="EUR">EUR</option>
+                          </select>
+                        </div>
 
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                          Choose starting plan
-                        </label>
-                        <select
-                          value={regForm.startingPlan}
-                          onChange={(e) =>
-                            setRegForm({
-                              ...regForm,
-                              startingPlan: e.target.value as typeof regForm.startingPlan,
-                            })
-                          }
-                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-blue-400 dark:border-blue-700 bg-blue-50/50 dark:bg-slate-800 font-bold"
-                        >
-                          <option value="TRIAL_30D">
-                            30-Day Free Premium Trial (Recommended — Full Access)
-                          </option>
-                          <option value="FREE">Free Plan ($0 — 10 items, 1 user)</option>
-                          <option value="BASIC">Basic Plan ($1.50/mo or $18/yr — after 30d trial or PIN)</option>
-                          <option value="BUSINESS">Business Plan ($4.50/mo or $45/yr — after 30d trial or PIN)</option>
-                          <option value="PREMIUM">Premium Plan ($9.50/mo or $95/yr — Unlimited)</option>
-                        </select>
-                        <p className="text-[11px] text-slate-500 mt-1">
-                          Start free on the 30-day Premium trial or pick your plan anytime; paid PIN days stack after your trial ends.
-                        </p>
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                            Plan
+                          </label>
+                          <select
+                            value={regForm.startingPlan}
+                            onChange={(e) =>
+                              setRegForm({
+                                ...regForm,
+                                startingPlan: e.target.value as typeof regForm.startingPlan,
+                              })
+                            }
+                            className="w-full px-3 py-2.5 text-xs rounded-xl border border-blue-400 dark:border-blue-700 bg-blue-50/50 dark:bg-slate-800 font-bold"
+                          >
+                            <option value="TRIAL_30D">30-Day Trial</option>
+                            <option value="FREE">Free ($0)</option>
+                            <option value="BASIC">Basic ($1.50/mo)</option>
+                            <option value="BUSINESS">Business ($4.50/mo)</option>
+                            <option value="PREMIUM">Premium ($9.50/mo)</option>
+                          </select>
+                        </div>
                       </div>
                     </>
                   ) : (
                     <div>
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Shop Join Code
+                        Shop Code
                       </label>
                       <input
                         required
                         autoFocus
-                        placeholder="e.g. PRIN-ERWN"
+                        placeholder="PRIN-XXXX"
                         value={regForm.joinCode}
                         onChange={(e) =>
                           setRegForm({ ...regForm, joinCode: e.target.value.toUpperCase() })
@@ -1057,39 +1010,31 @@ export default function LoginPage() {
                       className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-md disabled:opacity-60 transition-colors"
                     >
                       {submitting
-                        ? 'Setting up...'
+                        ? 'Creating...'
                         : useJoinCode
-                          ? 'Join this shop'
-                          : 'Create my shop'}
+                          ? 'Join shop'
+                          : 'Create shop'}
                     </button>
                   </div>
 
-                  <div className="text-center text-xs text-slate-500 space-y-2 pt-1">
-                    <div>
-                      Signing up as <strong className="text-slate-800 dark:text-slate-200">{regForm.email}</strong>.{' '}
-                      <button
-                        type="button"
-                        onClick={() => setRegStep(1)}
-                        className="text-blue-600 font-bold hover:underline"
-                      >
-                        Change
-                      </button>
-                    </div>
-                    <div>
-                      <span className="text-slate-400">
-                        {useJoinCode ? 'Starting your own business?' : "Working in someone else's shop?"}
-                      </span>{' '}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUseJoinCode((v) => !v);
-                          setError(null);
-                        }}
-                        className="block mx-auto mt-0.5 text-blue-600 font-bold hover:underline"
-                      >
-                        {useJoinCode ? 'Create a new shop instead' : 'Join with a code'}
-                      </button>
-                    </div>
+                  <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setRegStep(1)}
+                      className="text-blue-600 font-semibold hover:underline truncate max-w-[180px]"
+                    >
+                      {regForm.email}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUseJoinCode((v) => !v);
+                        setError(null);
+                      }}
+                      className="text-blue-600 font-bold hover:underline shrink-0"
+                    >
+                      {useJoinCode ? 'Create shop' : 'Join with code'}
+                    </button>
                   </div>
                 </form>
               )}
@@ -1097,21 +1042,12 @@ export default function LoginPage() {
               {/* STEP 3: Confirm your email / Enter Shop */}
               {regStep === 3 && (
                 <div className="space-y-4 text-center">
-                  <div className="h-12 w-12 rounded-2xl bg-blue-50 dark:bg-blue-950/70 text-blue-600 flex items-center justify-center mx-auto">
-                    <Mail className="h-6 w-6" />
+                  <div className="h-11 w-11 rounded-2xl bg-blue-50 dark:bg-blue-950/70 text-blue-600 flex items-center justify-center mx-auto">
+                    <Mail className="h-5 w-5" />
                   </div>
-                  <div>
-                    <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">
-                      {verificationState?.verified ? 'Email verified!' : 'Confirm your email'}
-                    </h1>
-                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-                      Shop <strong>{createdSummary?.companyName}</strong> is ready under{' '}
-                      <strong>{createdSummary?.email || regForm.email}</strong>.
-                    </p>
-                    <p className="text-[11px] text-slate-500 mt-1">
-                      Confirming your email keeps your shop recoverable if you forget your password.
-                    </p>
-                  </div>
+                  <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                    {verificationState?.verified ? 'Email verified' : 'Verify email'}
+                  </h1>
 
                   <div
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-bold ${
@@ -1125,11 +1061,11 @@ export default function LoginPage() {
                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                     <span>
                       {verificationState?.verified
-                        ? `Verified ${createdSummary?.email || regForm.email}`
+                        ? `Verified: ${createdSummary?.email || regForm.email}`
                         : verificationState?.dispatched
-                          ? `Verification link & 6-digit code emailed to ${createdSummary?.email || regForm.email}`
+                          ? `Code sent to ${createdSummary?.email || regForm.email}`
                           : verificationState?.error ||
-                            `Could not send external email to ${createdSummary?.email || regForm.email} — ask Admin to enable Gmail SMTP / Resend in Settings.`}
+                            `Could not email ${createdSummary?.email || regForm.email}`}
                     </span>
                   </div>
 
@@ -1139,7 +1075,7 @@ export default function LoginPage() {
                         type="text"
                         inputMode="numeric"
                         maxLength={6}
-                        placeholder="Enter 6-digit code"
+                        placeholder="6-digit code"
                         value={verifyCodeInput}
                         onChange={(e) => setVerifyCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
                         className="flex-1 px-3 py-2 text-center tracking-[0.25em] font-mono-num font-bold text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
@@ -1149,22 +1085,20 @@ export default function LoginPage() {
                         disabled={verifyingCode || verifyCodeInput.length < 4}
                         className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold shrink-0"
                       >
-                        {verifyingCode ? 'Checking...' : 'Verify Code'}
+                        {verifyingCode ? '...' : 'Verify'}
                       </button>
                     </form>
                   )}
 
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 text-left text-xs overflow-hidden">
+                  <div className="flex items-center justify-between text-xs pt-1">
                     <button
                       type="button"
                       disabled={resendingEmail || Boolean(verificationState?.verified)}
                       onClick={() => void handleResendVerification()}
-                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 font-semibold disabled:opacity-50"
+                      className="inline-flex items-center gap-1 text-blue-600 font-semibold hover:underline disabled:opacity-40"
                     >
-                      <Send className="h-4 w-4 text-blue-600" />
-                      <span>
-                        {resendingEmail ? 'Sending verification email...' : 'Send confirmation email again'}
-                      </span>
+                      <Send className="h-3.5 w-3.5" />
+                      {resendingEmail ? 'Sending...' : 'Resend'}
                     </button>
                     <button
                       type="button"
@@ -1172,13 +1106,9 @@ export default function LoginPage() {
                         setMode('signin');
                         setError(null);
                       }}
-                      className="w-full px-3.5 py-2.5 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/60 font-semibold"
+                      className="text-slate-500 hover:underline font-semibold"
                     >
-                      <span className="flex items-center gap-2.5">
-                        <Store className="h-4 w-4 text-blue-600" />
-                        <span>Back to Sign In</span>
-                      </span>
-                      <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
+                      Sign In
                     </button>
                   </div>
 
@@ -1189,10 +1119,8 @@ export default function LoginPage() {
                     className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-bold shadow-md"
                   >
                     {verifyingCode
-                      ? 'Checking Verification...'
-                      : verificationState?.verified
-                        ? 'Open My Shop →'
-                        : "I've Clicked the Email Link — Open Shop"}
+                      ? 'Checking...'
+                      : 'Open Shop →'}
                   </button>
                 </div>
               )}

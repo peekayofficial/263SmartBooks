@@ -368,8 +368,7 @@ export default function ShopHubPage() {
 
   return (
     <AppShell
-      title="Shop Hub, Plans & Support"
-      subtitle="Manage shop profile, subscription plan, team invite code, ZIMRA readiness, printers, appearance & help"
+      title="Shop"
     >
       <div className="max-w-3xl mx-auto space-y-5">
         {/* Top 4 Quick Cards matching your layout */}
@@ -433,12 +432,7 @@ export default function ShopHubPage() {
             onClick={() => setOpenGroup((g) => (g === 'shop' ? null : 'shop'))}
             className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-blue-50/40 dark:hover:bg-slate-800/60"
           >
-            <div>
-              <div className="text-sm font-bold text-slate-900 dark:text-white">Your shop</div>
-              <div className="text-[11px] text-slate-500">
-                Currencies ({hub?.company.baseCurrencyCode || 'USD'}) · Money plan · Reorder at {reorderAt} · ZIMRA · ITF263 · Backup
-              </div>
-            </div>
+            <div className="text-sm font-bold text-slate-900 dark:text-white">Your shop</div>
             <ChevronDown
               className={`h-4 w-4 text-blue-600 shrink-0 transition-transform ${
                 openGroup === 'shop' ? 'rotate-180' : ''

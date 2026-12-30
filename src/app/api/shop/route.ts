@@ -8,7 +8,7 @@ import {
   setSessionCookie,
   verifyPassword,
 } from '@/lib/auth';
-import { provisionCompanyDefaults } from '@/lib/accounting/seed-company';
+import { provisionCompanyDefaults, seedStarterSampleProduct } from '@/lib/accounting/seed-company';
 import { recordAudit } from '@/lib/audit';
 import { createNotification } from '@/lib/security';
 import { decryptPayload, encryptPayload, sha256Hex } from '@/lib/crypto';
@@ -134,7 +134,7 @@ export async function GET() {
       currentCompanyPlanCode = 'FREE';
     }
 
-    const [licenseKeys, popRequests, platformShops, platformUsersRaw, activeSessionsRaw] = await Promise.all([
+    const [licenseKeys, popRequests, platformShops, platformUsersRaw, activeSessionsRaw, platformErrors] = await Promise.all([
       ctx.isPlatformAdmin
         ? prisma.planLicenseKey.findMany({
             orderBy: { createdAt: 'desc' },
@@ -204,6 +204,12 @@ export async function GET() {
             },
             orderBy: { lastActivityAt: 'desc' },
             take: 100,
+          })
+        : Promise.resolve([]),
+      ctx.isPlatformAdmin
+        ? prisma.systemErrorLog.findMany({
+            orderBy: { createdAt: 'desc' },
+            take: 25,
           })
         : Promise.resolve([]),
     ]);
@@ -372,9 +378,22 @@ export async function GET() {
             };
           })
         : [],
+      systemErrors: ctx.isPlatformAdmin ? platformErrors : [],
+      platformMetrics: ctx.isPlatformAdmin
+        ? {
+            totalTenants: platformShops.length,
+            activeTenants: platformShops.filter((s) => !s.isSuspended).length,
+            totalUsers: platformUsersRaw.length,
+            activeSessions: activeSessionsRaw.length,
+            pendingPops: popRequests.filter((r) => r.status === 'PENDING').length,
+            errors24h: platformErrors.filter(
+              (e) => e.createdAt.getTime() >= Date.now() - 24 * 60 * 60 * 1000
+            ).length,
+          }
+        : undefined,
     });
   } catch (err) {
-    return handleApiError(err);
+    return handleApiError(err, '/api/shop');
   }
 }
 
@@ -749,6 +768,7 @@ export async function POST(req: NextRequest) {
           branchCode: 'MAIN',
           baseCurrencyCode: body.baseCurrencyCode,
           fiscalYearStartMonth: 1,
+          skipSampleProduct: Boolean(body.copyProducts),
         });
 
         await tx.companyUser.create({
@@ -763,6 +783,7 @@ export async function POST(req: NextRequest) {
           },
         });
 
+        let copiedAny = false;
         if (body.copyProducts) {
           const sourceProds = await tx.product.findMany({
             where: { companyId: ctx.company.id, isActive: true },
@@ -790,7 +811,13 @@ export async function POST(req: NextRequest) {
                 isActive: true,
               },
             });
+            copiedAny = true;
           }
+        }
+        if (!copiedAny) {
+          await seedStarterSampleProduct(tx, comp.id, {
+            companyName: body.shopName.trim(),
+          });
         }
 
         return comp;

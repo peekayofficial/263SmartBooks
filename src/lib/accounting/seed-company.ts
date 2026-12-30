@@ -7,6 +7,283 @@ export interface ProvisionCompanyOptions {
   branchCode?: string;
   baseCurrencyCode: string;
   fiscalYearStartMonth?: number;
+  skipSampleProduct?: boolean;
+}
+
+export interface SampleProductSpec {
+  code: string;
+  name: string;
+  categoryCode: string;
+  categoryName: string;
+  unit: string;
+  buyingPrice: number;
+  sellingPrice: number;
+  openingQty: number;
+  isService: boolean;
+  description: string;
+}
+
+const BUSINESS_SAMPLE_RULES: { keywords: RegExp; product: SampleProductSpec }[] = [
+  {
+    keywords: /\b(print|graphic|design|brand|sign|banner|press|copy|stationer|card|media|studio)\b/i,
+    product: {
+      code: 'SAMPLE-01',
+      name: 'Business Cards (100 Pack)',
+      categoryCode: 'PRINTING',
+      categoryName: 'Printing',
+      unit: 'Pack',
+      buyingPrice: 5,
+      sellingPrice: 15,
+      openingQty: 0,
+      isService: true,
+      description: 'Sample printing product (deletable anytime in Inventory).',
+    },
+  },
+  {
+    keywords: /\b(web|software|tech|digital|it|app|dev|compute|cyber|internet)\b/i,
+    product: {
+      code: 'SAMPLE-01',
+      name: 'Business Website Setup',
+      categoryCode: 'WEBDEV',
+      categoryName: 'Web Development',
+      unit: 'Service',
+      buyingPrice: 0,
+      sellingPrice: 150,
+      openingQty: 0,
+      isService: true,
+      description: 'Sample digital service (deletable anytime in Inventory).',
+    },
+  },
+  {
+    keywords: /\b(solar|electr|hardware|build|plumb|paint|steel|cement|tool|timber|construct|roof)\b/i,
+    product: {
+      code: 'SAMPLE-01',
+      name: 'LED Floodlight 50W',
+      categoryCode: 'HARDWARE',
+      categoryName: 'Hardware & Electrical',
+      unit: 'Each',
+      buyingPrice: 10,
+      sellingPrice: 18,
+      openingQty: 20,
+      isService: false,
+      description: 'Sample hardware item (deletable anytime in Inventory).',
+    },
+  },
+  {
+    keywords: /\b(salon|hair|beauty|barber|spa|nail|cosmetic|makeup)\b/i,
+    product: {
+      code: 'SAMPLE-01',
+      name: 'Hair Styling Service',
+      categoryCode: 'SALON',
+      categoryName: 'Salon & Beauty',
+      unit: 'Service',
+      buyingPrice: 0,
+      sellingPrice: 15,
+      openingQty: 0,
+      isService: true,
+      description: 'Sample salon service (deletable anytime in Inventory).',
+    },
+  },
+  {
+    keywords: /\b(pharm|clinic|health|med|dental|chemist|optom|vet|hospital|care)\b/i,
+    product: {
+      code: 'SAMPLE-01',
+      name: 'First Aid Kit Standard',
+      categoryCode: 'HEALTH',
+      categoryName: 'Health & Pharmacy',
+      unit: 'Box',
+      buyingPrice: 8,
+      sellingPrice: 15,
+      openingQty: 12,
+      isService: false,
+      description: 'Sample health product (deletable anytime in Inventory).',
+    },
+  },
+  {
+    keywords: /\b(bak|bread|cake|cafe|coffee|restaur|kitchen|grill|cater|food|pizza|chicken|butcher|meat)\b/i,
+    product: {
+      code: 'SAMPLE-01',
+      name: 'Lunch Meal Pack',
+      categoryCode: 'FOOD',
+      categoryName: 'Food & Beverages',
+      unit: 'Pack',
+      buyingPrice: 2.5,
+      sellingPrice: 5,
+      openingQty: 25,
+      isService: false,
+      description: 'Sample food item (deletable anytime in Inventory).',
+    },
+  },
+  {
+    keywords: /\b(fashion|cloth|boutique|apparel|shoe|wear|tailor|garment|dress)\b/i,
+    product: {
+      code: 'SAMPLE-01',
+      name: 'Cotton T-Shirt',
+      categoryCode: 'APPAREL',
+      categoryName: 'Clothing & Apparel',
+      unit: 'Each',
+      buyingPrice: 5,
+      sellingPrice: 12,
+      openingQty: 20,
+      isService: false,
+      description: 'Sample apparel item (deletable anytime in Inventory).',
+    },
+  },
+  {
+    keywords: /\b(auto|motor|car|spare|garage|tyre|tire|panel|mechanic|transport)\b/i,
+    product: {
+      code: 'SAMPLE-01',
+      name: 'Engine Oil 5W-30 (5L)',
+      categoryCode: 'AUTO',
+      categoryName: 'Auto Spares',
+      unit: 'Bottle',
+      buyingPrice: 16,
+      sellingPrice: 28,
+      openingQty: 12,
+      isService: false,
+      description: 'Sample automotive product (deletable anytime in Inventory).',
+    },
+  },
+  {
+    keywords: /\b(farm|agro|poultry|feed|seed|vet|agric|garden|nursery)\b/i,
+    product: {
+      code: 'SAMPLE-01',
+      name: 'Layers Mash Feed 50kg',
+      categoryCode: 'AGRO',
+      categoryName: 'Agro & Poultry',
+      unit: 'Bag',
+      buyingPrice: 15,
+      sellingPrice: 22,
+      openingQty: 15,
+      isService: false,
+      description: 'Sample agro product (deletable anytime in Inventory).',
+    },
+  },
+  {
+    keywords: /\b(book|school|college|academy|tuition|learn|library)\b/i,
+    product: {
+      code: 'SAMPLE-01',
+      name: 'Counter Exercise Book A4',
+      categoryCode: 'BOOKS',
+      categoryName: 'Books & Stationery',
+      unit: 'Each',
+      buyingPrice: 1.2,
+      sellingPrice: 2.5,
+      openingQty: 40,
+      isService: false,
+      description: 'Sample stationery item (deletable anytime in Inventory).',
+    },
+  },
+];
+
+export const DEFAULT_FALLBACK_SAMPLE_PRODUCT: SampleProductSpec = {
+  code: 'SAMPLE-01',
+  name: 'Water Bottle',
+  categoryCode: 'GENERAL',
+  categoryName: 'General',
+  unit: 'Bottle',
+  buyingPrice: 0.5,
+  sellingPrice: 1.0,
+  openingQty: 24,
+  isService: false,
+  description: 'Default sample product (deletable anytime in Inventory).',
+};
+
+export function pickSampleProductForBusiness(companyName?: string | null): SampleProductSpec {
+  const clean = (companyName || '').trim();
+  for (const rule of BUSINESS_SAMPLE_RULES) {
+    if (rule.keywords.test(clean)) {
+      return rule.product;
+    }
+  }
+  return DEFAULT_FALLBACK_SAMPLE_PRODUCT;
+}
+
+export async function seedStarterSampleProduct(
+  tx: Prisma.TransactionClient,
+  companyId: string,
+  options: { companyName?: string | null; warehouseId?: string | null; taxCodeId?: string | null }
+) {
+  const existingCount = await tx.product.count({ where: { companyId } });
+  if (existingCount > 0) return null;
+
+  const spec = pickSampleProductForBusiness(options.companyName);
+  const warehouseId =
+    options.warehouseId ??
+    (
+      await tx.warehouse.findFirst({
+        where: { companyId },
+        orderBy: { isDefault: 'desc' },
+        select: { id: true },
+      })
+    )?.id ??
+    null;
+  const taxCodeId =
+    options.taxCodeId ??
+    (
+      await tx.taxCode.findFirst({
+        where: { companyId },
+        orderBy: [{ isDefault: 'desc' }, { code: 'asc' }],
+        select: { id: true },
+      })
+    )?.id ??
+    null;
+
+  const cat = await tx.category.upsert({
+    where: {
+      companyId_code_type: {
+        companyId,
+        code: spec.categoryCode,
+        type: 'INVENTORY',
+      },
+    },
+    update: { name: spec.categoryName },
+    create: {
+      companyId,
+      code: spec.categoryCode,
+      name: spec.categoryName,
+      type: 'INVENTORY',
+    },
+    select: { id: true },
+  });
+
+  const prod = await tx.product.create({
+    data: {
+      companyId,
+      code: spec.code,
+      name: spec.name,
+      description: spec.description,
+      categoryId: cat.id,
+      subcategory: spec.categoryName,
+      unit: spec.unit,
+      buyingPrice: spec.buyingPrice,
+      sellingPrice: spec.sellingPrice,
+      wholesalePrice: spec.sellingPrice,
+      retailPrice: spec.sellingPrice,
+      minStockLevel: spec.isService ? 0 : 5,
+      maxStockLevel: 500,
+      costingMethod: 'WEIGHTED_AVERAGE',
+      taxCodeId,
+      isService: spec.isService,
+      isActive: true,
+    },
+  });
+
+  if (!spec.isService && spec.openingQty > 0 && warehouseId) {
+    await tx.stockLevel.upsert({
+      where: { productId_warehouseId: { productId: prod.id, warehouseId } },
+      update: { onHand: spec.openingQty, weightedAvgCost: spec.buyingPrice },
+      create: {
+        companyId,
+        warehouseId,
+        productId: prod.id,
+        onHand: spec.openingQty,
+        weightedAvgCost: spec.buyingPrice,
+      },
+    });
+  }
+
+  return prod;
 }
 
 /**
@@ -29,7 +306,7 @@ export async function provisionCompanyDefaults(
     },
   });
 
-  await tx.warehouse.create({
+  const warehouse = await tx.warehouse.create({
     data: {
       companyId,
       branchId: branch.id,
@@ -202,4 +479,11 @@ export async function provisionCompanyDefaults(
       paymentTermsDays: 0,
     },
   });
+
+  if (!options.skipSampleProduct) {
+    await seedStarterSampleProduct(tx, companyId, {
+      companyName: options.companyName,
+      warehouseId: warehouse.id,
+    });
+  }
 }
