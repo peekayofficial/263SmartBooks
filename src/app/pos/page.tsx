@@ -2928,7 +2928,7 @@ export default function PosPage() {
 
       {/* QUICK SALE SIMPLE VIEW (Default Clean Customer Layout) OR FULL TILL */}
       {posLayout === 'QUICK' && mode === 'SALES' ? (
-        <div className="max-w-2xl mx-auto pb-28 space-y-3.5 no-print">
+        <div className="max-w-2xl mx-auto pb-36 md:pb-28 space-y-3.5 no-print">
           {/* Clean Search Bar */}
           <div className="relative">
             <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -3078,7 +3078,7 @@ export default function PosPage() {
 
           {/* Sticky Bottom Checkout Bar */}
           {cart.length > 0 && (
-            <div className="fixed bottom-4 left-1/2 -translate-x-1/2 w-[calc(100%-1.5rem)] max-w-2xl z-40">
+            <div className="fixed bottom-20 md:bottom-4 left-1/2 -translate-x-1/2 w-[calc(100%-1.5rem)] max-w-2xl z-40">
               <div className="rounded-2xl bg-[#0f172a] text-white px-4 py-3 shadow-2xl border border-blue-500/40 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <div className="h-9 w-9 rounded-xl bg-blue-600 flex items-center justify-center shrink-0">
