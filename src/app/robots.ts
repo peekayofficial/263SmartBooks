@@ -20,6 +20,7 @@ export default function robots(): MetadataRoute.Robots {
           '/suppliers',
           '/reports/sales',
           '/reports/financials',
+          '/privacy',
           '/terms',
         ],
         disallow: ['/api/', '/backup-restore', '/sync', '/security'],

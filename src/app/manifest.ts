@@ -38,21 +38,21 @@ export default function manifest(): MetadataRoute.Manifest {
     ],
     shortcuts: [
       {
-        name: '263 POS (Everyday Till)',
-        short_name: '263 POS',
-        url: '/pos',
+        name: 'Quick Sale (Default)',
+        short_name: 'Sale',
+        url: '/pos?module=quick',
         icons: [{ src: '/icons/icon-192.png?v=4', sizes: '192x192', type: 'image/png' }],
       },
       {
-        name: '263 Accounts (Invoices & Quotes)',
-        short_name: '263 Accounts',
-        url: '/sales',
-        icons: [{ src: '/icons/icon-192.png?v=4', sizes: '192x192', type: 'image/png' }],
-      },
-      {
-        name: 'Inventory Stock & Valuation',
-        short_name: 'Inventory',
+        name: 'Inventory Stock',
+        short_name: 'Stock',
         url: '/inventory',
+        icons: [{ src: '/icons/icon-192.png?v=4', sizes: '192x192', type: 'image/png' }],
+      },
+      {
+        name: 'Bookkeeping & Reports',
+        short_name: 'Bookkeeping',
+        url: '/bookkeeping',
         icons: [{ src: '/icons/icon-192.png?v=4', sizes: '192x192', type: 'image/png' }],
       },
     ],

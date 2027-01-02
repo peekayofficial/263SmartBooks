@@ -42,6 +42,10 @@ yarn-error.log*
 # vercel
 .vercel
 
+# Play Store release upload artefacts (kept locally under playstore-release/)
+/playstore-release/*.aab
+/playstore-release/*.apk
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

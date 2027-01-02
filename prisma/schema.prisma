@@ -327,6 +327,7 @@ model Company {
   securityAuditLogs      SecurityAuditLog[]
   companyTerms           CompanyTerm[]
   documentGenLogs        DocumentGenerationLog[]
+  appReviews             AppReview[]
 
   @@index([companyGroupKey, fiscalYear])
 }
@@ -2182,4 +2183,24 @@ model DocumentGenerationLog {
   @@index([companyId, generatedAt])
   @@index([companyId, docNumber])
   @@index([transactionId])
+}
+
+model AppReview {
+  id           String   @id @default(cuid())
+  companyId    String
+  companyName  String
+  userId       String
+  reviewerName String
+  rating       Int
+  title        String?
+  comment      String
+  platform     String   @default("WEB") // WEB | ANDROID | IOS | DESKTOP
+  isPublished  Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([isPublished, createdAt])
+  @@index([companyId, createdAt])
 }

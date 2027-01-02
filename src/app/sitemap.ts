@@ -12,12 +12,14 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { path: '/sales', priority: 0.9, changeFrequency: 'weekly' },
     { path: '/shop', priority: 0.85, changeFrequency: 'weekly' },
     { path: '/accounting', priority: 0.85, changeFrequency: 'weekly' },
+    { path: '/bookkeeping', priority: 0.85, changeFrequency: 'weekly' },
     { path: '/inventory', priority: 0.85, changeFrequency: 'weekly' },
     { path: '/payroll', priority: 0.8, changeFrequency: 'monthly' },
     { path: '/customers', priority: 0.8, changeFrequency: 'monthly' },
     { path: '/suppliers', priority: 0.8, changeFrequency: 'monthly' },
     { path: '/reports/sales', priority: 0.75, changeFrequency: 'weekly' },
     { path: '/reports/financials', priority: 0.75, changeFrequency: 'weekly' },
+    { path: '/privacy', priority: 0.6, changeFrequency: 'monthly' },
     { path: '/terms', priority: 0.5, changeFrequency: 'monthly' },
   ];
 

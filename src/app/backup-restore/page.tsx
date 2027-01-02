@@ -2,11 +2,14 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
   Clock,
+  Download,
+  FileSpreadsheet,
   Folder,
   FolderPlus,
   HardDrive,
@@ -163,9 +166,21 @@ export default function BackupRestorePage() {
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const abortedRef = useRef(false);
 
-  // Hidden extra panels (Restore, Schedule, History, Storage) — kept closed by default
+  // Hidden extra panels (Restore, Schedule, History, Storage, Import, Export)
   const [showMoreOptions, setShowMoreOptions] = useState(false);
-  const [moreSection, setMoreSection] = useState<'RESTORE' | 'HISTORY' | 'SCHEDULE' | 'STORAGE'>('RESTORE');
+  const [moreSection, setMoreSection] = useState<
+    'RESTORE' | 'EXPORT' | 'IMPORT' | 'HISTORY' | 'SCHEDULE' | 'STORAGE'
+  >('RESTORE');
+  const [exportEntity, setExportEntity] = useState<
+    'PRODUCTS' | 'CUSTOMERS' | 'SUPPLIERS' | 'SALES_DOCUMENTS' | 'POS_SALES' | 'ALL'
+  >('PRODUCTS');
+  const [exportFormat, setExportFormat] = useState<'CSV' | 'XLSX' | 'JSON'>('XLSX');
+  const [exportBusy, setExportBusy] = useState(false);
+  const [importEntity, setImportEntity] = useState<'PRODUCTS' | 'CUSTOMERS' | 'SUPPLIERS'>('PRODUCTS');
+  const [importRows, setImportRows] = useState<Record<string, string | number | boolean | null>[]>([]);
+  const [importFileName, setImportFileName] = useState<string>('');
+  const [importBusy, setImportBusy] = useState(false);
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
   const [storageState, setStorageState] = useState<StorageDashboardState | null>(null);
   const [storageBusy, setStorageBusy] = useState(false);
   const [confirmRestoreId, setConfirmRestoreId] = useState<string | null>(null);
@@ -566,6 +581,141 @@ export default function BackupRestorePage() {
     }
   };
 
+  const handleExportData = async () => {
+    setExportBusy(true);
+    try {
+      const apiFormat = exportFormat === 'CSV' && exportEntity !== 'ALL' ? 'CSV' : 'JSON';
+      const res = await fetch(
+        `/api/export?entity=${exportEntity}&format=${apiFormat}`,
+        { cache: 'no-store' }
+      );
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        notify(err.error ?? 'Export failed', 'error');
+        return;
+      }
+
+      const stamp = new Date().toISOString().slice(0, 10);
+      if (apiFormat === 'CSV') {
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `263smartbooks-${exportEntity.toLowerCase()}-${stamp}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        notify(`Exported ${exportEntity.toLowerCase()} CSV cleanly.`);
+        return;
+      }
+
+      const data = (await res.json()) as Record<string, unknown>;
+      if (exportFormat === 'JSON') {
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `263smartbooks-${exportEntity.toLowerCase()}-${stamp}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        notify(`Exported ${exportEntity.toLowerCase()} JSON cleanly.`);
+        return;
+      }
+
+      // Build multi-sheet or single-sheet Excel workbook cleanly
+      const wb = XLSX.utils.book_new();
+      const datasetKeys: Array<[string, unknown]> = [
+        ['Products', data.products],
+        ['Customers', data.customers],
+        ['Suppliers', data.suppliers],
+        ['SalesDocs', data.salesDocuments],
+        ['PosSales', data.posSales],
+      ];
+      let sheetsAdded = 0;
+      for (const [sheetName, rows] of datasetKeys) {
+        if (Array.isArray(rows)) {
+          const ws = XLSX.utils.json_to_sheet(
+            rows.length > 0 ? (rows as Record<string, unknown>[]) : [{ info: 'No records' }]
+          );
+          XLSX.utils.book_append_sheet(wb, ws, sheetName);
+          sheetsAdded++;
+        }
+      }
+      if (sheetsAdded === 0) {
+        const ws = XLSX.utils.json_to_sheet([{ info: 'No data' }]);
+        XLSX.utils.book_append_sheet(wb, ws, 'Export');
+      }
+      XLSX.writeFile(wb, `263smartbooks-${exportEntity.toLowerCase()}-${stamp}.xlsx`);
+      notify(`Exported ${exportEntity.toLowerCase()} Excel workbook (.xlsx).`);
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
+  const handleImportSpreadsheetSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      setImportFileName(file.name);
+      if (file.name.toLowerCase().endsWith('.json')) {
+        const parsed = JSON.parse(await file.text()) as unknown;
+        const rows = Array.isArray(parsed)
+          ? parsed
+          : (parsed as Record<string, unknown>)?.[importEntity.toLowerCase()] ??
+            (parsed as Record<string, unknown>)?.rows ??
+            [];
+        if (!Array.isArray(rows)) {
+          notify('JSON file does not contain an array of records.', 'error');
+          return;
+        }
+        setImportRows(rows as Record<string, string | number | boolean | null>[]);
+        notify(`Loaded ${rows.length} row(s) from ${file.name}. Click Import to save.`);
+      } else {
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(buf, { type: 'array' });
+        const firstSheet = wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json<Record<string, string | number | boolean | null>>(
+          firstSheet,
+          { defval: '' }
+        );
+        setImportRows(rows);
+        notify(`Parsed ${rows.length} row(s) from ${file.name}. Click Import to save.`);
+      }
+    } catch {
+      notify('Unable to parse spreadsheet/JSON file.', 'error');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleExecuteImport = async () => {
+    if (importRows.length === 0) {
+      notify('Upload a CSV, Excel (.xlsx), or JSON file first.', 'error');
+      return;
+    }
+    setImportBusy(true);
+    try {
+      const res = await fetch('/api/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entity: importEntity, rows: importRows }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        notify(d.error ?? 'Import failed', 'error');
+        return;
+      }
+      notify(`Imported ${d.imported ?? importRows.length} ${importEntity.toLowerCase()} record(s) into Neon.`);
+      setImportRows([]);
+      setImportFileName('');
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
   const currentDiskLabel =
     driveTarget === 'EXTERNAL_USB'
       ? pickedDirName || 'USB / External Drive'
@@ -575,19 +725,41 @@ export default function BackupRestorePage() {
 
   return (
     <AppShell
-      title="File Backup"
-      subtitle="Create & save encrypted company database backups"
+      title="Backup, Import & Export Data"
+      subtitle="Create & save encrypted company database backups, export spreadsheets & bulk import records"
       actions={
-        <button
-          type="button"
-          onClick={() => setShowMoreOptions((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800"
-        >
-          <span>{showMoreOptions ? 'Hide More Options' : 'Restore / History / Schedule'}</span>
-          <ChevronDown
-            className={`h-3.5 w-3.5 transition-transform ${showMoreOptions ? 'rotate-180' : ''}`}
-          />
-        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setShowMoreOptions(true);
+              setMoreSection('EXPORT');
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+          >
+            <Download className="h-3.5 w-3.5" /> Export Data
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowMoreOptions(true);
+              setMoreSection('IMPORT');
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-xs font-bold"
+          >
+            <Upload className="h-3.5 w-3.5" /> Import Data
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowMoreOptions((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            <span>{showMoreOptions ? 'Hide More Options' : 'Restore / History / Schedule'}</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform ${showMoreOptions ? 'rotate-180' : ''}`}
+            />
+          </button>
+        </div>
       }
     >
       {storageState && storageState.metrics.usagePct >= 60 && (
@@ -903,11 +1075,21 @@ export default function BackupRestorePage() {
               <select
                 value={moreSection}
                 onChange={(e) =>
-                  setMoreSection(e.target.value as 'RESTORE' | 'HISTORY' | 'SCHEDULE' | 'STORAGE')
+                  setMoreSection(
+                    e.target.value as
+                      | 'RESTORE'
+                      | 'EXPORT'
+                      | 'IMPORT'
+                      | 'HISTORY'
+                      | 'SCHEDULE'
+                      | 'STORAGE'
+                  )
                 }
                 aria-label="Backup Tool Section"
                 className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
               >
+                <option value="EXPORT">Export Data (CSV / Excel / JSON)</option>
+                <option value="IMPORT">Import Data (CSV / Excel / JSON)</option>
                 <option value="RESTORE">Restore from External File</option>
                 <option value="HISTORY">Saved Snapshots &amp; Audit Trail ({backups.length})</option>
                 <option value="SCHEDULE">Automatic Backup Schedule</option>
@@ -915,6 +1097,141 @@ export default function BackupRestorePage() {
               </select>
             </label>
           </div>
+
+          {moreSection === 'EXPORT' && (
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+              <div>
+                <h3 className="text-sm font-bold flex items-center gap-2 text-blue-800 dark:text-blue-300">
+                  <FileSpreadsheet className="h-4 w-4" /> Export Company Data
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Download clean spreadsheets (.xlsx / .csv) or portable JSON directly from Neon PostgreSQL.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Dataset</label>
+                  <select
+                    value={exportEntity}
+                    onChange={(e) =>
+                      setExportEntity(
+                        e.target.value as
+                          | 'PRODUCTS'
+                          | 'CUSTOMERS'
+                          | 'SUPPLIERS'
+                          | 'SALES_DOCUMENTS'
+                          | 'POS_SALES'
+                          | 'ALL'
+                      )
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                  >
+                    <option value="PRODUCTS">Products &amp; Inventory Prices</option>
+                    <option value="CUSTOMERS">Customers &amp; Credit Limits</option>
+                    <option value="SUPPLIERS">Suppliers &amp; Terms</option>
+                    <option value="SALES_DOCUMENTS">Quotations, Invoices &amp; Credit Notes</option>
+                    <option value="POS_SALES">263 POS &amp; Quick Sale Receipts</option>
+                    <option value="ALL">All Business Data (Multi-Sheet Workbook / JSON)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">File Format</label>
+                  <select
+                    value={exportFormat}
+                    onChange={(e) => setExportFormat(e.target.value as 'CSV' | 'XLSX' | 'JSON')}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                  >
+                    <option value="XLSX">Excel Workbook (.xlsx)</option>
+                    <option value="CSV" disabled={exportEntity === 'ALL'}>
+                      CSV Spreadsheet (.csv)
+                    </option>
+                    <option value="JSON">Portable JSON (.json)</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={exportBusy}
+                  onClick={() => void handleExportData()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-50"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {exportBusy ? 'Exporting...' : 'Download Export'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {moreSection === 'IMPORT' && (
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold flex items-center gap-2 text-blue-800 dark:text-blue-300">
+                    <Upload className="h-4 w-4" /> Bulk Import Data
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Import or update products, customers, or suppliers from Excel (.xlsx), CSV, or JSON.
+                  </p>
+                </div>
+                <a
+                  href={`/api/import?template=${importEntity}`}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-bold"
+                >
+                  <Download className="h-3.5 w-3.5" /> Download {importEntity.toLowerCase()} CSV template
+                </a>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                <div>
+                  <label className="block font-semibold mb-1">Import Into</label>
+                  <select
+                    value={importEntity}
+                    onChange={(e) => {
+                      setImportEntity(e.target.value as 'PRODUCTS' | 'CUSTOMERS' | 'SUPPLIERS');
+                      setImportRows([]);
+                      setImportFileName('');
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                  >
+                    <option value="PRODUCTS">Products &amp; Inventory</option>
+                    <option value="CUSTOMERS">Customers</option>
+                    <option value="SUPPLIERS">Suppliers</option>
+                  </select>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={importFileInputRef}
+                    type="file"
+                    accept=".csv,.xlsx,.xls,.json"
+                    onChange={(e) => void handleImportSpreadsheetSelected(e)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => importFileInputRef.current?.click()}
+                    className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold hover:bg-slate-100"
+                  >
+                    Choose CSV / Excel / JSON
+                  </button>
+                  <button
+                    type="button"
+                    disabled={importBusy || importRows.length === 0}
+                    onClick={() => void handleExecuteImport()}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold disabled:opacity-50"
+                  >
+                    {importBusy ? 'Importing...' : `Import (${importRows.length})`}
+                  </button>
+                </div>
+              </div>
+
+              {importFileName && (
+                <div className="p-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 text-[11px] font-semibold">
+                  Ready: <strong>{importFileName}</strong> · {importRows.length} row(s) staged
+                </div>
+              )}
+            </div>
+          )}
 
           {moreSection === 'STORAGE' && (
             <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">

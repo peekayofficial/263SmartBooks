@@ -107,7 +107,31 @@ type ActiveModal =
   | 'PROBLEM'
   | 'CHECKUP'
   | 'RATE'
+  | 'SHARE_APP'
   | 'VERIFY_EMAIL';
+
+interface AppReviewSummary {
+  averageRating: number;
+  totalReviews: number;
+  breakdown: Record<number, number>;
+  playStoreUrl: string;
+  reviews: {
+    id: string;
+    companyName: string;
+    reviewerName: string;
+    rating: number;
+    title: string | null;
+    comment: string;
+    platform: string;
+    createdAt: string;
+  }[];
+  myReview?: {
+    id: string;
+    rating: number;
+    title: string | null;
+    comment: string;
+  } | null;
+}
 
 export default function ShopHubPage() {
   const router = useRouter();
@@ -168,6 +192,16 @@ export default function ShopHubPage() {
     message: '',
     rating: 5,
   });
+  const [reviewSummary, setReviewSummary] = useState<AppReviewSummary | null>(null);
+
+  const loadReviews = useCallback(async () => {
+    try {
+      const res = await fetch('/api/reviews', { cache: 'no-store' });
+      if (!res.ok) return;
+      const d = (await res.json()) as AppReviewSummary;
+      setReviewSummary(d);
+    } catch {}
+  }, []);
 
   const loadHub = useCallback(async () => {
     const res = await fetch('/api/shop', { cache: 'no-store' });
@@ -210,12 +244,15 @@ export default function ShopHubPage() {
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
-      if (active) void loadHub();
+      if (active) {
+        void loadHub();
+        void loadReviews();
+      }
     });
     return () => {
       active = false;
     };
-  }, [loadHub]);
+  }, [loadHub, loadReviews]);
 
   const printers = session?.company.invoiceTemplateJson?.printers ?? [];
   const defaultPosPrinter =
@@ -351,21 +388,50 @@ export default function ShopHubPage() {
     }
   };
 
+  const handleSubmitReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await fetch('/api/reviews', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rating: feedbackForm.rating,
+          title: feedbackForm.subject.trim() || `${feedbackForm.rating}/5 Star Rating`,
+          comment: feedbackForm.message.trim(),
+          platform:
+            typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)
+              ? 'ANDROID'
+              : typeof navigator !== 'undefined' && /iPhone|iPad/i.test(navigator.userAgent)
+                ? 'IOS'
+                : 'WEB',
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        notify(d.error ?? 'Failed to publish review', 'error');
+        return;
+      }
+      notify(`Thank you for rating 263 Smart Books ${feedbackForm.rating}★!`);
+      await loadReviews();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleShareApp = async () => {
-    const shareUrl = typeof window !== 'undefined' ? window.location.origin : 'https://263smartbooks.vercel.app';
-    const text = `Check out 263 Smart Books — Offline-first Zimbabwean Accounting, Inventory & POS software. Support: 0717761048 • ${shareUrl}`;
+    const shareUrl =
+      typeof window !== 'undefined' ? window.location.origin : 'https://www.263smartbooks.co.zw';
+    const text = `Check out 263 Smart Books — Offline-first Zimbabwean Accounting, Inventory & POS software by Printcircuit. Support: 0717761048 • ${shareUrl}`;
     if (typeof navigator !== 'undefined' && 'share' in navigator) {
       try {
         await navigator.share({ title: '263 Smart Books', text, url: shareUrl });
         return;
       } catch {
-        // user cancelled or unsupported -> copy fallback
+        // fallback to Share modal below
       }
     }
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      await navigator.clipboard.writeText(text);
-      notify('Share link copied to clipboard! Paste in WhatsApp or SMS to share.');
-    }
+    setModal('SHARE_APP');
   };
 
   const appearanceLabel =
@@ -427,6 +493,65 @@ export default function ShopHubPage() {
             <div className="text-xs font-semibold text-blue-700 dark:text-blue-400">
               {hub?.plan.name ?? 'Premium'} ({hub?.billingCycle ?? 'Monthly'})
             </div>
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => setModal('SHARE_APP')}
+            className="text-left rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 hover:border-blue-500 transition-colors shadow-xs"
+          >
+            <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 flex items-center justify-center mb-2.5">
+              <Share2 className="h-4.5 w-4.5" />
+            </div>
+            <div className="text-sm font-bold text-slate-900 dark:text-white">Share App</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              WhatsApp, link &amp; Play Store
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (reviewSummary?.myReview) {
+                setFeedbackForm({
+                  rating: reviewSummary.myReview.rating,
+                  subject: reviewSummary.myReview.title ?? '',
+                  message: reviewSummary.myReview.comment ?? '',
+                });
+              }
+              setModal('RATE');
+            }}
+            className="text-left rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 hover:border-blue-500 transition-colors shadow-xs"
+          >
+            <div className="h-9 w-9 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 flex items-center justify-center mb-2.5">
+              <Star className="h-4.5 w-4.5" />
+            </div>
+            <div className="text-sm font-bold text-slate-900 dark:text-white">Ratings &amp; Reviews</div>
+            <div className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+              {reviewSummary
+                ? `${reviewSummary.averageRating.toFixed(1)} ★ (${reviewSummary.totalReviews} review${reviewSummary.totalReviews === 1 ? '' : 's'})`
+                : 'Rate & review app'}
+            </div>
+          </button>
+
+          <Link
+            href="/backup-restore"
+            className="col-span-2 rounded-2xl bg-gradient-to-r from-blue-50 to-indigo-50/70 dark:from-blue-950/40 dark:to-slate-900 border border-blue-200 dark:border-blue-900 p-4 hover:border-blue-500 transition-colors shadow-xs flex items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="h-10 w-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+                <HardDriveDownload className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-900 dark:text-white">
+                  Backup, Import &amp; Export Data
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300 truncate">
+                  Encrypted backups · Export CSV/Excel/JSON · Bulk import products, customers &amp; suppliers
+                </div>
+              </div>
+            </div>
+            <ChevronRight className="h-4 w-4 text-blue-600 shrink-0" />
           </Link>
         </div>
 
@@ -570,7 +695,7 @@ export default function ShopHubPage() {
                 <div className="h-9 w-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center">
                   <HardDriveDownload className="h-4.5 w-4.5" />
                 </div>
-                <span className="text-xs sm:text-sm font-bold">Backup &amp; import</span>
+                <span className="text-xs sm:text-sm font-bold">Backup, Import &amp; Export Data</span>
               </div>
               <ChevronRight className="h-4 w-4 text-slate-400" />
             </Link>
@@ -1030,7 +1155,8 @@ export default function ShopHubPage() {
                 {modal === 'HELP' && '263 Smart Books Help Line'}
                 {modal === 'PROBLEM' && 'Report a Problem'}
                 {modal === 'CHECKUP' && 'Business Health Checkup'}
-                {modal === 'RATE' && 'Rate 263 Smart Books'}
+                {modal === 'RATE' && 'Ratings & Reviews'}
+                {modal === 'SHARE_APP' && 'Share 263 Smart Books'}
                 {modal === 'VERIFY_EMAIL' && 'Verify Shop Email Address'}
               </span>
               <button type="button" onClick={() => setModal(null)}>
@@ -1674,46 +1800,158 @@ export default function ShopHubPage() {
               </div>
             )}
 
-            {modal === 'RATE' && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void submitFeedback(
-                    'RATING',
-                    `Rated ${feedbackForm.rating} Stars`,
-                    feedbackForm.message || `Rated 263 Smart Books ${feedbackForm.rating}/5`,
-                    feedbackForm.rating
-                  );
-                }}
-                className="p-4 space-y-3"
-              >
-                <div className="flex justify-center gap-2 py-1">
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <button
-                      key={star}
-                      type="button"
-                      onClick={() => setFeedbackForm({ ...feedbackForm, rating: star })}
-                      className={`h-9 w-9 rounded-full font-bold text-base border ${
-                        feedbackForm.rating >= star
-                          ? 'bg-amber-400 text-slate-950 border-amber-500'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-300 dark:border-slate-700'
-                      }`}
-                    >
-                      ★
-                    </button>
-                  ))}
+            {modal === 'SHARE_APP' && (
+              <div className="p-4 space-y-3">
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Share <strong>263 Smart Books</strong> with fellow business owners, accountants, and cashiers.
+                </p>
+                <div className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 flex items-center justify-between gap-2">
+                  <span className="font-mono-num text-[11px] truncate text-blue-900 dark:text-blue-200">
+                    https://www.263smartbooks.co.zw
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText('https://www.263smartbooks.co.zw');
+                      notify('App link copied to clipboard!');
+                    }}
+                    className="px-2.5 py-1 rounded bg-blue-600 text-white font-bold shrink-0 inline-flex items-center gap-1"
+                  >
+                    <Copy className="h-3 w-3" /> Copy
+                  </button>
                 </div>
-                <textarea
-                  rows={3}
-                  placeholder="Optional comment..."
-                  value={feedbackForm.message}
-                  onChange={(e) => setFeedbackForm({ ...feedbackForm, message: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                />
-                <button type="submit" disabled={busy} className="w-full py-2 rounded-lg bg-amber-400 text-slate-950 font-bold">
-                  Submit Rating
-                </button>
-              </form>
+                <div className="grid grid-cols-2 gap-2">
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(
+                      'Check out 263 Smart Books — Offline Accounting, Quick Sale & 263 POS by Printcircuit: https://www.263smartbooks.co.zw'
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-center"
+                  >
+                    Share on WhatsApp
+                  </a>
+                  <a
+                    href={`mailto:?subject=${encodeURIComponent('Try 263 Smart Books Accounting & POS')}&body=${encodeURIComponent(
+                      'Download or open 263 Smart Books at https://www.263smartbooks.co.zw\nGoogle Play Package: zw.co.smartbooks263.twa'
+                    )}`}
+                    className="py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-center"
+                  >
+                    Share via Email
+                  </a>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <a
+                    href={reviewSummary?.playStoreUrl || 'https://play.google.com/store/apps/details?id=zw.co.smartbooks263.twa'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="py-2 px-3 rounded-xl border border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-300 font-bold text-center hover:bg-blue-50"
+                  >
+                    Google Play Listing
+                  </a>
+                  <a
+                    href="/api/install/android"
+                    className="py-2 px-3 rounded-xl border border-slate-300 dark:border-slate-700 font-bold text-center hover:bg-slate-50"
+                  >
+                    Download Android APK
+                  </a>
+                </div>
+              </div>
+            )}
+
+            {modal === 'RATE' && (
+              <div className="p-4 space-y-4 max-h-[78vh] overflow-y-auto">
+                <div className="rounded-xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 p-3 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xl font-extrabold text-slate-900 dark:text-white">
+                      {reviewSummary ? reviewSummary.averageRating.toFixed(1) : '5.0'} ★
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {reviewSummary?.totalReviews ?? 0} verified review(s)
+                    </div>
+                  </div>
+                  <a
+                    href={reviewSummary?.playStoreUrl || 'https://play.google.com/store/apps/details?id=zw.co.smartbooks263.twa'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-[11px]"
+                  >
+                    Rate on Google Play
+                  </a>
+                </div>
+
+                <form onSubmit={handleSubmitReview} className="space-y-2.5">
+                  <div className="flex justify-center gap-2 py-1">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        key={star}
+                        type="button"
+                        onClick={() => setFeedbackForm({ ...feedbackForm, rating: star })}
+                        aria-label={`Rate ${star} stars`}
+                        className={`h-9 w-9 rounded-full font-bold text-base border ${
+                          feedbackForm.rating >= star
+                            ? 'bg-amber-400 text-slate-950 border-amber-500'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-300 dark:border-slate-700'
+                        }`}
+                      >
+                        ★
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    placeholder="Review headline (e.g. Fast offline POS & invoices)"
+                    value={feedbackForm.subject}
+                    onChange={(e) => setFeedbackForm({ ...feedbackForm, subject: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <textarea
+                    rows={3}
+                    placeholder="Share your experience with 263 Smart Books..."
+                    value={feedbackForm.message}
+                    onChange={(e) => setFeedbackForm({ ...feedbackForm, message: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold"
+                  >
+                    {busy ? 'Publishing...' : 'Publish Rating & Review'}
+                  </button>
+                </form>
+
+                {reviewSummary && reviewSummary.reviews.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                    <div className="font-bold text-slate-700 dark:text-slate-200">
+                      Recent Reviews ({reviewSummary.reviews.length})
+                    </div>
+                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      {reviewSummary.reviews.map((rev) => (
+                        <div
+                          key={rev.id}
+                          className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-slate-900 dark:text-white truncate">
+                              {rev.title || `${rev.rating}★ Review`}
+                            </span>
+                            <span className="text-amber-500 font-bold shrink-0">
+                              {'★'.repeat(rev.rating)}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                            {rev.comment}
+                          </p>
+                          <div className="text-[10px] text-slate-400">
+                            {rev.reviewerName} ({rev.companyName}) · {rev.platform} ·{' '}
+                            {new Date(rev.createdAt).toLocaleDateString()}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </div>
