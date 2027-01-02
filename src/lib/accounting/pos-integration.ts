@@ -12,6 +12,8 @@ import { calculateDocumentLine, round2, toNum } from '@/lib/money';
 
 export const posSalePayloadSchema = z.object({
   clientTxId: z.string().optional().nullable(),
+  requestedDocNumber: z.string().optional().nullable(),
+  deviceId: z.string().optional().nullable(),
   shiftId: z.string(),
   customerId: z.string().optional().nullable(),
   sourceDocumentId: z.string().optional().nullable(),
@@ -240,7 +242,10 @@ export async function executePosSaleWithIntegration(params: {
         null,
         tx
       );
-      const receiptNumber = await nextDocumentNumber(tx, ctx.company.id, 'TAX_INVOICE');
+      const receiptNumber = await nextDocumentNumber(tx, ctx.company.id, 'TAX_INVOICE', {
+        reservedDocNumber: saleReq.requestedDocNumber ?? null,
+        deviceId: saleReq.deviceId ?? null,
+      });
 
       let subtotalForeign = 0;
       let discountForeign = 0;

@@ -8,6 +8,7 @@ import { getSystemAccount, postJournalEntry } from './ledger';
 
 export interface SalesLineInput {
   productId?: string | null;
+  sourceLineId?: string | null;
   itemCode: string;
   description: string;
   unit?: string;
@@ -34,6 +35,8 @@ export interface CreateSalesDocInput {
   salesCode?: string | null;
   reference?: string | null;
   clientTxId?: string | null;
+  reservedDocNumber?: string | null;
+  deviceId?: string | null;
   sourceDocumentId?: string | null;
   reason?: string | null;
   currencyCode: string;
@@ -41,6 +44,7 @@ export interface CreateSalesDocInput {
   pricingMode: PricingMode;
   overallDiscountPct?: number;
   restockItems?: boolean;
+  goodsReceivedApproved?: boolean;
   notes?: string | null;
   terms?: string | null;
   customerSnapshotJson?: Record<string, string | null> | null;
@@ -146,10 +150,39 @@ export async function createOrPostSalesDocument(
   const taxBase = convertForeignToBase(taxForeign, rateInfo.rateToBase);
   const totalBase = round2(subtotalBase + taxBase);
 
-  const docNumber = await nextDocumentNumber(tx, input.companyId, input.docType);
+  const docNumber = await nextDocumentNumber(tx, input.companyId, input.docType, {
+    reservedDocNumber: input.reservedDocNumber ?? null,
+    deviceId: input.deviceId ?? null,
+  });
+  const isCreditDoc = input.docType === 'CREDIT_NOTE' || input.docType === 'SALES_RETURN';
   const shouldPost =
     input.postImmediately &&
-    (input.docType === 'TAX_INVOICE' || input.docType === 'CREDIT_NOTE');
+    (input.docType === 'TAX_INVOICE' || isCreditDoc);
+
+  // Enforce partial/full Credit Note bounds against original Tax Invoice
+  if (isCreditDoc && input.sourceDocumentId) {
+    const origInv = await tx.salesDocument.findFirst({
+      where: { id: input.sourceDocumentId, companyId: input.companyId },
+    });
+    if (origInv && origInv.docType === 'TAX_INVOICE') {
+      const priorCredits = await tx.salesDocument.aggregate({
+        where: {
+          companyId: input.companyId,
+          sourceDocumentId: origInv.id,
+          docType: { in: ['CREDIT_NOTE', 'SALES_RETURN'] },
+          status: { not: 'CANCELLED' },
+        },
+        _sum: { totalForeign: true },
+      });
+      const alreadyCredited = toNum(priorCredits._sum.totalForeign);
+      const maxCreditable = round2(toNum(origInv.totalForeign) - alreadyCredited);
+      if (totalForeign > maxCreditable + 0.01) {
+        throw new Error(
+          `Credit Note (${totalForeign.toFixed(2)}) exceeds remaining creditable balance (${maxCreditable.toFixed(2)}) on Invoice ${origInv.docNumber}.`
+        );
+      }
+    }
+  }
 
   // Enforce credit limit on posted credit sales (when no full immediate payment)
   if (
@@ -168,7 +201,12 @@ export async function createOrPostSalesDocument(
 
   let totalCogsBase = 0;
 
-  // Handle inventory movements if posting TAX_INVOICE or CREDIT_NOTE
+  const shouldRestock =
+    input.goodsReceivedApproved !== undefined
+      ? input.goodsReceivedApproved
+      : (input.restockItems ?? true);
+
+  // Handle inventory movements if posting TAX_INVOICE or CREDIT_NOTE / SALES_RETURN
   if (shouldPost && input.docType === 'TAX_INVOICE') {
     const allowNeg = company.allowNegativeStock && Boolean(input.allowNegativeStockOverride);
     for (const line of computedLines) {
@@ -190,7 +228,7 @@ export async function createOrPostSalesDocument(
       line.lineCogsBase = issued.totalCostBase;
       totalCogsBase = round2(totalCogsBase + issued.totalCostBase);
     }
-  } else if (shouldPost && input.docType === 'CREDIT_NOTE' && (input.restockItems ?? true)) {
+  } else if (shouldPost && isCreditDoc && shouldRestock) {
     for (const line of computedLines) {
       if (!line.productId) continue;
       const prod = await tx.product.findUnique({ where: { id: line.productId } });
@@ -317,7 +355,7 @@ export async function createOrPostSalesDocument(
         where: { id: customer.id },
         data: { currentBalanceBase: { increment: totalBase } },
       });
-    } else if (input.docType === 'CREDIT_NOTE') {
+    } else if (isCreditDoc) {
       const lines = [
         {
           accountId: salesAcc.id,
@@ -422,16 +460,62 @@ export async function createOrPostSalesDocument(
     }
   }
 
-  // Mark source quote/order as CONVERTED if converting into an invoice/order
-  if (input.sourceDocumentId && input.docType !== 'CREDIT_NOTE') {
-    await tx.salesDocument.updateMany({
+  // Track partial vs full conversion on source Quotation / Proforma / Sales Order
+  if (input.sourceDocumentId && !isCreditDoc) {
+    const sourceDoc = await tx.salesDocument.findFirst({
       where: {
         id: input.sourceDocumentId,
         companyId: input.companyId,
         docType: { in: ['QUOTATION', 'PROFORMA', 'SALES_ORDER'] },
       },
-      data: { status: 'CONVERTED' },
+      include: { lines: { orderBy: { lineNumber: 'asc' } } },
     });
+
+    if (sourceDoc) {
+      const updatedLineInvoiced = new Map<string, number>();
+      for (const sLine of sourceDoc.lines) {
+        updatedLineInvoiced.set(sLine.id, toNum(sLine.invoicedQty));
+      }
+
+      for (let i = 0; i < input.lines.length; i++) {
+        const inLine = input.lines[i];
+        const matchedSourceLine = inLine.sourceLineId
+          ? sourceDoc.lines.find((sl) => sl.id === inLine.sourceLineId)
+          : sourceDoc.lines.find(
+              (sl) =>
+                (inLine.productId && sl.productId === inLine.productId && (updatedLineInvoiced.get(sl.id) ?? 0) < toNum(sl.qty)) ||
+                (sl.itemCode === inLine.itemCode && (updatedLineInvoiced.get(sl.id) ?? 0) < toNum(sl.qty))
+            );
+        if (matchedSourceLine) {
+          const already = updatedLineInvoiced.get(matchedSourceLine.id) ?? 0;
+          const remaining = Math.max(0, toNum(matchedSourceLine.qty) - already);
+          if (inLine.qty > remaining + 0.0001) {
+            throw new Error(
+              `Line "${matchedSourceLine.description}" cannot invoice ${inLine.qty}; only ${remaining} remaining on ${sourceDoc.docNumber}.`
+            );
+          }
+          const nextInvoiced = round2(already + inLine.qty);
+          updatedLineInvoiced.set(matchedSourceLine.id, nextInvoiced);
+          await tx.salesDocumentLine.update({
+            where: { id: matchedSourceLine.id },
+            data: { invoicedQty: nextInvoiced },
+          });
+        }
+      }
+
+      const allLinesConverted =
+        sourceDoc.lines.length > 0 &&
+        sourceDoc.lines.every(
+          (sl) => (updatedLineInvoiced.get(sl.id) ?? 0) >= toNum(sl.qty) - 0.0001
+        );
+
+      await tx.salesDocument.update({
+        where: { id: sourceDoc.id },
+        data: {
+          status: allLinesConverted ? 'CONVERTED' : 'PARTIALLY_CONVERTED',
+        },
+      });
+    }
   }
 
   const createdDoc = await tx.salesDocument.create({

@@ -251,7 +251,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     const unbalRes = await journalsPost(
       makeReq('/api/accounting/journals', 'POST', {
         action: 'POST',
-        entryDate: '2026-12-10',
+        entryDate: '2027-01-10',
         description: 'Unbalanced Attempt',
         currencyCode: 'USD',
         lines: [
@@ -266,7 +266,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     const obRes = await journalsPost(
       makeReq('/api/accounting/journals', 'POST', {
         action: 'POST',
-        entryDate: '2026-12-01',
+        entryDate: '2027-01-01',
         reference: 'OB-2026',
         description: 'Opening Capital Injection',
         sourceType: 'OPENING_BALANCE',
@@ -345,7 +345,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     const adj1 = await inventoryOpsPost(
       makeReq('/api/inventory/operations', 'POST', {
         operationType: 'ADJUSTMENT',
-        opDate: '2026-12-02',
+        opDate: '2027-01-02',
         fromWarehouseId: warehouseId,
         reason: 'Opening stock count FIFO',
         lines: [{ productId: fifoProductId, qty: 20, unitCostBase: 50 }],
@@ -356,7 +356,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     const adj2 = await inventoryOpsPost(
       makeReq('/api/inventory/operations', 'POST', {
         operationType: 'ADJUSTMENT',
-        opDate: '2026-12-02',
+        opDate: '2027-01-02',
         fromWarehouseId: warehouseId,
         reason: 'Opening stock count WAC',
         lines: [{ productId: wacProductId, qty: 10, unitCostBase: 200 }],
@@ -368,7 +368,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     const poRes = await purchaseDocsPost(
       makeReq('/api/purchasing/documents', 'POST', {
         docType: 'PURCHASE_ORDER',
-        docDate: '2026-12-05',
+        docDate: '2027-01-05',
         branchId,
         warehouseId,
         supplierId,
@@ -406,7 +406,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     const paySupRes = await supplierPayPost(
       makeReq('/api/purchasing/payments', 'POST', {
         supplierId,
-        paymentDate: '2026-12-06',
+        paymentDate: '2027-01-06',
         bankAccountId,
         paymentMethod: 'BANK_TRANSFER',
         currencyCode: 'USD',
@@ -427,7 +427,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     const qtRes = await salesDocsPost(
       makeReq('/api/sales/documents', 'POST', {
         docType: 'QUOTATION',
-        docDate: '2026-12-08',
+        docDate: '2027-01-08',
         branchId,
         warehouseId,
         customerId,
@@ -476,7 +476,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     const recRes = await receiptsPost(
       makeReq('/api/sales/receipts', 'POST', {
         customerId,
-        paymentDate: '2026-12-09',
+        paymentDate: '2027-01-09',
         bankAccountId,
         paymentMethod: 'BANK_TRANSFER',
         currencyCode: 'USD',
@@ -496,7 +496,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     // 9. Operating Expense ($100 + 15% VAT = $115)
     const expRes = await expensesPost(
       makeReq('/api/expenses', 'POST', {
-        expenseDate: '2026-12-10',
+        expenseDate: '2027-01-10',
         branchId,
         accountId: customGlId,
         bankAccountId,
@@ -521,7 +521,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     const jnlRes = await journalsPost(
       makeReq('/api/accounting/journals', 'POST', {
         action: 'POST',
-        entryDate: '2026-12-11',
+        entryDate: '2027-01-11',
         reference: 'JNL-ACCRUAL',
         description: 'Accrued courier fee',
         currencyCode: 'USD',
@@ -547,7 +547,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     const cnRes = await salesDocsPost(
       makeReq('/api/sales/documents', 'POST', {
         docType: 'CREDIT_NOTE',
-        docDate: '2026-12-12',
+        docDate: '2027-01-12',
         branchId,
         warehouseId,
         customerId,
@@ -582,7 +582,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       makeReq('/api/accounting/banking', 'POST', {
         action: 'ADD_STATEMENT_LINE',
         bankAccountId,
-        txDate: '2026-12-09',
+        txDate: '2027-01-09',
         description: 'EFT Customer Payment REC-CUST-01',
         reference: 'REC-CUST-01',
         amount: 575,
@@ -601,7 +601,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     expect((await reconRes.json()).statementLine.isReconciled).toBe(true);
 
     // 13. Financial Reports & Accounting Equation Check (Assets = Liabilities + Equity)
-    const finRes = await financialsGet(makeReq('/api/reports/financials?from=2026-01-01&to=2026-12-31'));
+    const finRes = await financialsGet(makeReq('/api/reports/financials?from=2027-01-01&to=2027-12-31'));
     expect(finRes.status).toBe(200);
     const fin = await finRes.json();
 
@@ -623,7 +623,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     // Verify new operational reports (creditor-ageing, debtor-ageing, purchase-journal, stock-valuation)
     for (const rpt of ['creditor-ageing', 'debtor-ageing', 'purchase-journal', 'purchases-by-supplier', 'stock-valuation']) {
       const rRes = await opsReportsGet(
-        makeReq(`/api/reports/operations?report=${rpt}&from=2026-01-01&to=2026-12-31`)
+        makeReq(`/api/reports/operations?report=${rpt}&from=2027-01-01&to=2027-12-31`)
       );
       expect(rRes.status).toBe(200);
     }
@@ -728,7 +728,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     const cashJnlTry = await journalsPost(
       makeReq('/api/accounting/journals', 'POST', {
         action: 'POST',
-        entryDate: '2026-12-15',
+        entryDate: '2027-01-15',
         description: 'Unauthorized cashier journal',
         currencyCode: 'USD',
         lines: [
@@ -969,10 +969,10 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
 
     // Verify Daily POS & Sales reports & Dashboard succeed
     for (const rpt of ['daily-sales', 'daily-payments', 'daily-cashup', 'daily-cashiers']) {
-      const r = await opsReportsGet(makeReq(`/api/reports/operations?report=${rpt}&from=2026-12-01&to=2026-12-31`));
+      const r = await opsReportsGet(makeReq(`/api/reports/operations?report=${rpt}&from=2027-01-01&to=2027-12-31`));
       expect(r.status).toBe(200);
     }
-    const salesDisc = await salesReportsGet(makeReq('/api/reports/sales?report=discounts&from=2026-12-01&to=2026-12-31'));
+    const salesDisc = await salesReportsGet(makeReq('/api/reports/sales?report=discounts&from=2027-01-01&to=2027-12-31'));
     expect(salesDisc.status).toBe(200);
     const dash = await dashboardGet(makeReq('/api/dashboard?preset=month'));
     expect(dash.status).toBe(200);
@@ -1000,7 +1000,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     const audJnl = await journalsPost(
       makeReq('/api/accounting/journals', 'POST', {
         action: 'POST',
-        entryDate: '2026-12-15',
+        entryDate: '2027-01-15',
         description: 'Auditor attempt',
         currencyCode: 'USD',
         lines: [
@@ -1021,7 +1021,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     const closedPost = await journalsPost(
       makeReq('/api/accounting/journals', 'POST', {
         action: 'POST',
-        entryDate: '2026-12-15',
+        entryDate: '2027-01-15',
         description: 'Closed period attempt',
         currencyCode: 'USD',
         lines: [
@@ -1103,7 +1103,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     expect(reconRun.status).toBe(200);
 
     const intDash = await integrationsGet(
-      makeReq('/api/integrations/pos?from=2026-01-01&to=2026-12-31')
+      makeReq('/api/integrations/pos?from=2027-01-01&to=2027-12-31')
     );
     expect(intDash.status).toBe(200);
     const intData = await intDash.json();
@@ -1126,7 +1126,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     expect(resolveRes.status).toBe(200);
 
     const intDashAfter = await integrationsGet(
-      makeReq('/api/integrations/pos?from=2026-01-01&to=2026-12-31')
+      makeReq('/api/integrations/pos?from=2027-01-01&to=2027-12-31')
     );
     expect(intDashAfter.status).toBe(200);
     const intAfter = await intDashAfter.json();
@@ -1269,7 +1269,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       prisma.$transaction((tx) =>
         postJournalEntry(tx, {
           companyId: companyBId,
-          entryDate: new Date('2026-12-15'),
+          entryDate: new Date('2027-01-15'),
           description: 'Cross-tenant leak test',
           sourceType: 'MANUAL',
           lines: [
@@ -1341,7 +1341,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
               creditLimit: 5000,
               paymentTermsDays: 30,
             },
-            clientCreatedAt: '2026-12-17T08:00:00.000Z',
+            clientCreatedAt: '2027-01-17T08:00:00.000Z',
           },
           {
             clientTxId: offInvTx,
@@ -1349,7 +1349,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
             action: 'CREATE',
             payload: {
               docType: 'TAX_INVOICE',
-              docDate: '2026-12-17',
+              docDate: '2027-01-17',
               branchId,
               warehouseId,
               customerId: 'local-cust-temp-1',
@@ -1367,7 +1367,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
                 },
               ],
             },
-            clientCreatedAt: '2026-12-17T08:05:00.000Z',
+            clientCreatedAt: '2027-01-17T08:05:00.000Z',
           },
         ],
       })
@@ -1412,7 +1412,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
             action: 'CREATE',
             payload: {
               docType: 'TAX_INVOICE',
-              docDate: '2026-12-17',
+              docDate: '2027-01-17',
               branchId,
               warehouseId,
               customerId,
@@ -1474,8 +1474,8 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     const create2027Res = await fyPost(
       makeReq('/api/fiscal-years', 'POST', {
         action: 'CREATE_YEAR',
-        fiscalYear: 2027,
-        databaseName: `AuditCorp${suffix}2027`,
+        fiscalYear: 2028,
+        databaseName: `AuditCorp${suffix}2028`,
         setAsCurrent: true,
         transferOpeningBalances: true,
         transferStockOnHand: true,
@@ -1576,7 +1576,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     const draftQuoteRes = await salesDocsPost(
       makeReq('/api/sales/documents', 'POST', {
         docType: 'QUOTATION',
-        docDate: '2026-12-28',
+        docDate: '2027-01-28',
         branchId,
         warehouseId,
         customerId,
@@ -1686,7 +1686,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
         action: 'UPDATE_SHOP_OPTIONS',
         defaultReorderLevel: 7,
         moneyPlanJson: { monthlySalesTarget: 25000, monthlyExpenseLimit: 8000, savingsReservePct: 12 },
-        taxClearanceJson: { certificateNumber: 'ITF263-2026-8891', validUntil: '2026-12-31', holderTin: '200011223' },
+        taxClearanceJson: { certificateNumber: 'ITF263-2026-8891', validUntil: '2027-01-31', holderTin: '200011223' },
         zimraConfigJson: { fiscalDeviceId: 'FD-263-001', bpNumber: '20009911', mode: 'FDMS_TEST' },
         zimraIntegrationMode: 'FDMS_TEST',
       })
@@ -1928,7 +1928,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
     const q1 = await salesDocsPost(
       makeReq('/api/sales/documents', 'POST', {
         docType: 'QUOTATION',
-        docDate: '2026-12-28',
+        docDate: '2027-01-28',
         branchId,
         warehouseId,
         customerId,
@@ -2436,7 +2436,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       const defaultQtRes = await salesDocsPost(
         makeReq('/api/sales/documents', 'POST', {
           docType: 'QUOTATION',
-          docDate: '2026-12-30',
+          docDate: '2027-01-30',
           branchId: sampleBranch!.id,
           warehouseId: sampleWh!.id,
           customerId: testCustId,
@@ -2454,7 +2454,7 @@ describe('263 POS & 263 Accounts — Comprehensive Audit & Integration Suite', (
       const defaultInvRes = await salesDocsPost(
         makeReq('/api/sales/documents', 'POST', {
           docType: 'TAX_INVOICE',
-          docDate: '2026-12-30',
+          docDate: '2027-01-30',
           branchId: sampleBranch!.id,
           warehouseId: sampleWh!.id,
           customerId: testCustId,

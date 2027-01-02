@@ -359,11 +359,11 @@ export async function POST(req: NextRequest) {
       await tx.fiscalPeriod.create({
         data: {
           companyId: company.id,
-          name: 'FY 2026',
-          fiscalYear: 2026,
+          name: `FY ${currentYr}`,
+          fiscalYear: currentYr,
           periodNumber: 1,
-          startDate: new Date('2026-01-01T00:00:00Z'),
-          endDate: new Date('2026-12-31T23:59:59Z'),
+          startDate: new Date(`${currentYr}-01-01T00:00:00Z`),
+          endDate: new Date(`${currentYr}-12-31T23:59:59Z`),
           status: 'OPEN',
         },
       });

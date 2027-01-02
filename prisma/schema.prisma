@@ -140,6 +140,7 @@ enum SalesDocType {
   SALES_ORDER
   TAX_INVOICE
   CREDIT_NOTE
+  SALES_RETURN
   DELIVERY_NOTE
 }
 
@@ -147,6 +148,7 @@ enum SalesDocStatus {
   DRAFT
   SENT
   ACCEPTED
+  PARTIALLY_CONVERTED
   PARTIALLY_PAID
   PAID
   CONVERTED
@@ -319,6 +321,8 @@ model Company {
   posIntegrationEvents   PosIntegrationEvent[]
   registeredDevices      RegisteredDevice[]
   syncRecords            SyncRecord[]
+  numberReservations     DocumentNumberReservation[]
+  emailDeliveryLogs      EmailDeliveryLog[]
 
   @@index([companyGroupKey, fiscalYear])
 }
@@ -386,6 +390,7 @@ model DocumentSequence {
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@unique([companyId, docType])
+  @@index([companyId, docType, updatedAt])
 }
 
 // ============================================================================
@@ -1081,6 +1086,7 @@ model SalesDocument {
   paymentAllocations CustomerPaymentAllocation[]
 
   @@unique([companyId, docNumber])
+  @@unique([companyId, docType, docNumber])
   @@unique([companyId, clientTxId])
   @@index([companyId, docType, docDate])
   @@index([companyId, docType, expiryDate])
@@ -1098,6 +1104,7 @@ model SalesDocumentLine {
   unit              String  @default("Each")
   qty               Decimal @db.Decimal(18, 4)
   originalQty       Decimal @default(0) @db.Decimal(18, 4)
+  invoicedQty       Decimal @default(0) @db.Decimal(18, 4)
   unitPriceForeign  Decimal @db.Decimal(18, 2)
   discountPct       Decimal @default(0) @db.Decimal(5, 2)
   taxCodeId         String?
@@ -1807,9 +1814,10 @@ model RegisteredDevice {
   createdAt            DateTime       @default(now())
   updatedAt            DateTime       @updatedAt
 
-  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  assignedUser User?        @relation(fields: [assignedUserId], references: [id], onDelete: SetNull)
-  syncRecords  SyncRecord[]
+  company            Company                     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  assignedUser       User?                       @relation(fields: [assignedUserId], references: [id], onDelete: SetNull)
+  syncRecords        SyncRecord[]
+  numberReservations DocumentNumberReservation[]
 
   @@unique([companyId, deviceUid])
   @@index([companyId, status, lastSyncAt])
@@ -1977,4 +1985,57 @@ model ArchivedRecordRef {
 
   @@unique([companyId, recordType, originalId])
   @@index([companyId, recordType, recordDate])
+}
+
+// ============================================================================
+// OFFLINE NUMBER BLOCK RESERVATIONS & EMAIL DELIVERY LOGS
+// ============================================================================
+
+model DocumentNumberReservation {
+  id          String   @id @default(cuid())
+  companyId   String
+  deviceId    String
+  docType     String
+  prefix      String
+  padding     Int      @default(5)
+  startNumber Int
+  endNumber   Int
+  nextNumber  Int
+  status      String   @default("ACTIVE") // ACTIVE | EXHAUSTED | RELEASED
+  expiresAt   DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  device  RegisteredDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, deviceId, docType, status])
+  @@index([companyId, docType, startNumber])
+}
+
+model EmailDeliveryLog {
+  id                  String   @id @default(cuid())
+  companyId           String
+  docType             String   // QUOTATION | TAX_INVOICE | CREDIT_NOTE | RECEIPT | CUSTOMER_STATEMENT
+  entityId            String?
+  docNumber           String?
+  recipientEmail      String
+  ccEmails            String?
+  subject             String
+  status              String   @default("SENT") // SENT | FAILED | LOG_ONLY
+  provider            String?
+  attachmentFilename  String?
+  attachmentSizeBytes Int?
+  errorMessage        String?
+  sentByUserId        String?
+  sentByName          String?
+  attempts            Int      @default(1)
+  sentAt              DateTime?
+  createdAt           DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, docType, createdAt])
+  @@index([companyId, entityId])
+  @@index([companyId, status])
 }

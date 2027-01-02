@@ -217,8 +217,8 @@ export function resolveDocumentBrandTitle(company: PrintableCompany): string {
 export async function generateSalesDocumentPdf(
   doc: PrintableSalesDoc,
   company: PrintableCompany,
-  options?: { customFilename?: string; returnDataUri?: boolean }
-): Promise<string | void> {
+  options?: { customFilename?: string; returnDataUri?: boolean; returnBuffer?: boolean }
+): Promise<string | Buffer | void> {
   const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
   const tpl = company.invoiceTemplateJson ?? {};
   const accentRgb = hexToRgb(tpl.accentColor || '#EC008C');
@@ -230,6 +230,7 @@ export async function generateSalesDocumentPdf(
     PROFORMA: 'Proforma Invoice',
     SALES_ORDER: 'Sales Order',
     CREDIT_NOTE: 'Credit Note',
+    SALES_RETURN: 'Sales Return',
     DELIVERY_NOTE: 'Delivery Note',
   };
   const docLabel = titleMap[doc.docType] ?? doc.docType;
@@ -402,11 +403,22 @@ export async function generateSalesDocumentPdf(
     y += 6;
   }
 
-  // Bottom website footer
-  pdf.setFontSize(9.5);
+  // Mandatory 263 Smart Books branding footer + company site
+  pdf.setFontSize(8.5);
+  pdf.setFont('helvetica', 'bold');
+  pdf.setTextColor(30, 58, 138);
+  pdf.text('Powered by 263 Smart Books', 105, 281, { align: 'center' });
+  pdf.setFont('helvetica', 'normal');
   pdf.setTextColor(30, 41, 59);
-  pdf.text(company.website || 'www.printcircuit.co.zw', 105, 285, { align: 'center' });
+  const websiteSuffix =
+    company.website && !/263smartbooks\.co\.zw/i.test(company.website)
+      ? `  |  ${company.website}`
+      : '';
+  pdf.text(`263smartbooks.co.zw | 0717761048${websiteSuffix}`, 105, 286, { align: 'center' });
 
+  if (options?.returnBuffer) {
+    return Buffer.from(pdf.output('arraybuffer'));
+  }
   if (options?.returnDataUri) {
     return pdf.output('datauristring');
   }

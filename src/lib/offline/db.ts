@@ -53,8 +53,22 @@ interface DeviceMetaRecord {
   value: unknown;
 }
 
+export interface OfflineNumberReservation {
+  id: string;
+  companyId: string;
+  deviceId: string;
+  docType: string;
+  prefix: string;
+  padding: number;
+  startNumber: number;
+  endNumber: number;
+  nextNumber: number;
+  status: 'ACTIVE' | 'EXHAUSTED';
+  updatedAt: string;
+}
+
 const DB_NAME = 'sb263_offline_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 function openDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') {
@@ -79,6 +93,10 @@ function openDb(): Promise<IDBDatabase | null> {
       if (!db.objectStoreNames.contains('deviceMeta')) {
         db.createObjectStore('deviceMeta', { keyPath: 'key' });
       }
+      if (!db.objectStoreNames.contains('numberReservations')) {
+        const resStore = db.createObjectStore('numberReservations', { keyPath: 'id' });
+        resStore.createIndex('byCompanyDocType', ['companyId', 'docType'], { unique: false });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -86,7 +104,7 @@ function openDb(): Promise<IDBDatabase | null> {
 }
 
 async function withStore<T>(
-  storeName: 'snapshots' | 'syncQueue' | 'offlineUsers' | 'deviceMeta',
+  storeName: 'snapshots' | 'syncQueue' | 'offlineUsers' | 'deviceMeta' | 'numberReservations',
   mode: IDBTransactionMode,
   fn: (store: IDBObjectStore) => IDBRequest<T>
 ): Promise<T | null> {
@@ -145,6 +163,41 @@ export async function idbGetMeta<T = unknown>(key: string): Promise<T | null> {
 
 export async function idbSetMeta(key: string, value: unknown): Promise<void> {
   await withStore('deviceMeta', 'readwrite', (s) => s.put({ key, value }));
+}
+
+export async function idbListNumberReservations(
+  companyId?: string
+): Promise<OfflineNumberReservation[]> {
+  const all =
+    (await withStore<OfflineNumberReservation[]>('numberReservations', 'readonly', (s) => s.getAll())) ??
+    [];
+  const filtered = companyId ? all.filter((r) => r.companyId === companyId) : all;
+  return filtered.sort((a, b) => a.startNumber - b.startNumber);
+}
+
+export async function idbPutNumberReservation(
+  rec: OfflineNumberReservation
+): Promise<void> {
+  await withStore('numberReservations', 'readwrite', (s) => s.put(rec));
+}
+
+export async function idbMergeNumberReservations(
+  companyId: string,
+  serverBlocks: OfflineNumberReservation[]
+): Promise<void> {
+  const existing = await idbListNumberReservations(companyId);
+  const existingById = new Map(existing.map((e) => [e.id, e]));
+  for (const b of serverBlocks) {
+    const local = existingById.get(b.id);
+    const mergedNext = local ? Math.max(local.nextNumber, b.nextNumber) : b.nextNumber;
+    const status: 'ACTIVE' | 'EXHAUSTED' = mergedNext > b.endNumber ? 'EXHAUSTED' : 'ACTIVE';
+    await idbPutNumberReservation({
+      ...b,
+      nextNumber: mergedNext,
+      status,
+      updatedAt: new Date().toISOString(),
+    });
+  }
 }
 
 export async function idbGetStorageSummary(companyId?: string): Promise<{

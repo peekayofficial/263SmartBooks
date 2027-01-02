@@ -25,7 +25,7 @@ import { createOrPostSalesDocument, postCustomerReceipt } from '@/lib/accounting
 import { createOrPostPurchaseDocument } from '@/lib/accounting/purchasing-posting';
 import { InventoryError, issueStock, receiveStock } from '@/lib/accounting/inventory';
 import { getSystemAccount, postJournalEntry } from '@/lib/accounting/ledger';
-import { nextDocumentNumber, peekNextDocumentNumbers } from '@/lib/sequence';
+import { ensureDeviceReservedBlocks, nextDocumentNumber, peekNextDocumentNumbers } from '@/lib/sequence';
 import { recordAudit } from '@/lib/audit';
 import { createNotification, notifyDailySalesUpdate } from '@/lib/security';
 import { round2, toNum } from '@/lib/money';
@@ -54,11 +54,40 @@ export async function GET(req: NextRequest) {
     const meta = await getRequestMetadata();
     const deviceUid = req.nextUrl.searchParams.get('deviceUid') || meta.deviceUid || null;
 
+    let numberReservations: Awaited<ReturnType<typeof ensureDeviceReservedBlocks>> = [];
     if (deviceUid) {
-      await prisma.registeredDevice.updateMany({
-        where: { companyId: ctx.company.id, deviceUid, status: 'ACTIVE' },
-        data: { lastSyncAt: new Date(), lastIpAddress: meta.ipAddress },
+      const device = await prisma.registeredDevice.upsert({
+        where: {
+          companyId_deviceUid: {
+            companyId: ctx.company.id,
+            deviceUid,
+          },
+        },
+        create: {
+          companyId: ctx.company.id,
+          deviceUid,
+          deviceName: `Terminal ${deviceUid.slice(-6).toUpperCase()}`,
+          platform: 'WEB',
+          status: 'ACTIVE',
+          lastIpAddress: meta.ipAddress,
+          lastSyncAt: new Date(),
+        },
+        update: {
+          lastIpAddress: meta.ipAddress,
+          lastSyncAt: new Date(),
+        },
       });
+      if (device.status === 'ACTIVE') {
+        numberReservations = await prisma.$transaction((tx) =>
+          ensureDeviceReservedBlocks(tx, {
+            companyId: ctx.company.id,
+            deviceId: device.id,
+            docTypes: ['QUOTATION', 'TAX_INVOICE', 'CREDIT_NOTE', 'SALES_RETURN', 'SALES_ORDER', 'DELIVERY_NOTE'],
+            minRemaining: 5,
+            blockSize: 20,
+          })
+        );
+      }
     }
 
     const branchScope =
@@ -260,7 +289,7 @@ export async function GET(req: NextRequest) {
           restoredAt: true,
         },
       }),
-      peekNextDocumentNumbers(ctx.company.id, ['QUOTATION', 'TAX_INVOICE', 'CREDIT_NOTE', 'SALES_ORDER', 'DELIVERY_NOTE']),
+      peekNextDocumentNumbers(ctx.company.id, ['QUOTATION', 'TAX_INVOICE', 'CREDIT_NOTE', 'SALES_RETURN', 'SALES_ORDER', 'DELIVERY_NOTE']),
     ]);
 
     const balanceMap = new Map(
@@ -452,6 +481,7 @@ export async function GET(req: NextRequest) {
       syncRecords,
       latestBackup,
       nextDocumentNumbers,
+      numberReservations,
     });
   } catch (err) {
     return handleApiError(err);
@@ -472,6 +502,7 @@ const syncItemSchema = z.object({
     'PRODUCT',
   ]),
   action: z.string().default('CREATE'),
+  provisionalNumber: z.string().optional().nullable(),
   payload: z.record(z.string(), z.unknown()),
   clientCreatedAt: z.string().optional().nullable(),
 });
@@ -494,6 +525,16 @@ const syncPostSchema = z.discriminatedUnion('action', [
     syncRecordId: z.string(),
     resolutionAction: z.enum(['OVERRIDE_NEGATIVE_STOCK', 'DISCARD_WITH_AUDIT']),
     notes: z.string().optional(),
+  }),
+  z.object({
+    action: z.literal('RESERVE_NUMBER_BLOCK'),
+    deviceUid: z.string().min(4),
+    deviceName: z.string().optional(),
+    platform: z.nativeEnum(DevicePlatform).optional(),
+    docTypes: z
+      .array(z.string())
+      .default(['QUOTATION', 'TAX_INVOICE', 'CREDIT_NOTE', 'SALES_RETURN', 'SALES_ORDER', 'DELIVERY_NOTE']),
+    blockSize: z.number().int().min(5).max(200).optional().default(20),
   }),
 ]);
 
@@ -822,6 +863,13 @@ async function processSingleSyncItem(
             salesCode: raw.salesCode ? String(raw.salesCode) : ctx.user.salesCode,
             reference: raw.reference ? String(raw.reference) : null,
             clientTxId: item.clientTxId,
+            reservedDocNumber:
+              item.provisionalNumber && !item.provisionalNumber.startsWith('OFF')
+                ? item.provisionalNumber
+                : typeof raw.reservedDocNumber === 'string'
+                  ? raw.reservedDocNumber
+                  : null,
+            deviceId,
             sourceDocumentId: resolveId(raw.sourceDocumentId) ?? null,
             reason: raw.reason ? String(raw.reason) : null,
             currencyCode: String(raw.currencyCode || ctx.company.baseCurrencyCode),
@@ -886,7 +934,16 @@ async function processSingleSyncItem(
 
         const result = await executePosSaleWithIntegration({
           ctx,
-          saleReq: { ...parsed, shiftId: targetShift.id, clientTxId: item.clientTxId },
+          saleReq: {
+            ...parsed,
+            shiftId: targetShift.id,
+            clientTxId: item.clientTxId,
+            requestedDocNumber:
+              item.provisionalNumber && !item.provisionalNumber.startsWith('OFF')
+                ? item.provisionalNumber
+                : parsed.requestedDocNumber ?? null,
+            deviceId,
+          },
         });
         serverEntityId = result.sale.id;
         serverDocNumber = result.sale.receiptNumber;
@@ -1389,6 +1446,46 @@ export async function POST(req: NextRequest) {
         idMap: Object.fromEntries(idMap.entries()),
         summary: { syncedCount, duplicateCount, conflictCount, failedCount },
       });
+    }
+
+    if (body.action === 'RESERVE_NUMBER_BLOCK') {
+      const device = await prisma.registeredDevice.upsert({
+        where: {
+          companyId_deviceUid: {
+            companyId: ctx.company.id,
+            deviceUid: body.deviceUid,
+          },
+        },
+        create: {
+          companyId: ctx.company.id,
+          deviceUid: body.deviceUid,
+          deviceName: body.deviceName?.trim() || 'Offline Terminal',
+          platform: body.platform ?? 'WEB',
+          status: 'ACTIVE',
+          lastIpAddress: meta.ipAddress,
+          lastSyncAt: new Date(),
+        },
+        update: {
+          lastIpAddress: meta.ipAddress,
+          ...(body.deviceName?.trim() ? { deviceName: body.deviceName.trim() } : {}),
+        },
+      });
+      if (device.status === 'REVOKED') {
+        return NextResponse.json(
+          { error: 'This device has been revoked by an administrator.' },
+          { status: 403 }
+        );
+      }
+      const reservations = await prisma.$transaction((tx) =>
+        ensureDeviceReservedBlocks(tx, {
+          companyId: ctx.company.id,
+          deviceId: device.id,
+          docTypes: body.docTypes,
+          minRemaining: body.blockSize,
+          blockSize: body.blockSize,
+        })
+      );
+      return NextResponse.json({ reservations });
     }
 
     if (body.action === 'RETRY_RECORD') {

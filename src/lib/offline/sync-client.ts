@@ -3,16 +3,29 @@
 import {
   idbGetMeta,
   idbGetSnapshot,
+  idbListNumberReservations,
   idbListOfflineUsers,
   idbListQueueItems,
+  idbMergeNumberReservations,
+  idbPutNumberReservation,
   idbPutOfflineUser,
   idbPutQueueItem,
   idbPutSnapshot,
   idbSetMeta,
   OfflineEntityType,
+  OfflineNumberReservation,
   OfflineQueueItem,
   OfflineUserRecord,
 } from './db';
+
+export class OfflineNumberExhaustedError extends Error {
+  docType: string;
+  constructor(message: string, docType: string) {
+    super(message);
+    this.name = 'OfflineNumberExhaustedError';
+    this.docType = docType;
+  }
+}
 
 export type DevicePlatformType = 'WINDOWS' | 'MACOS' | 'IOS' | 'ANDROID' | 'WEB';
 
@@ -228,6 +241,12 @@ export async function pullOfflineSnapshot(companyId?: string): Promise<Record<st
             syncedAt: String(data.syncedAt || new Date().toISOString()),
             data,
           });
+          if (Array.isArray(data.numberReservations)) {
+            await idbMergeNumberReservations(
+              cid,
+              data.numberReservations as OfflineNumberReservation[]
+            );
+          }
           notifySyncListeners();
         }
         return data;
@@ -258,65 +277,116 @@ export function deriveOfflineCompanyPrefix(companyName?: string | null): string 
   return 'SB';
 }
 
+export async function reserveOfflineNumberBlocks(
+  companyId: string,
+  docTypes: string[] = ['QUOTATION', 'TAX_INVOICE', 'CREDIT_NOTE', 'SALES_RETURN', 'SALES_ORDER', 'DELIVERY_NOTE'],
+  blockSize = 20
+): Promise<OfflineNumberReservation[]> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('Internet connection is required to reserve new offline document number blocks.');
+  }
+  const device = getOrCreateDeviceIdentitySync();
+  const res = await fetch('/api/sync', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-sb263-device-uid': device.deviceUid,
+    },
+    body: JSON.stringify({
+      action: 'RESERVE_NUMBER_BLOCK',
+      deviceUid: device.deviceUid,
+      deviceName: device.deviceName,
+      platform: device.platform,
+      docTypes,
+      blockSize,
+    }),
+  });
+  const data = (await res.json()) as {
+    reservations?: OfflineNumberReservation[];
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to reserve offline number blocks.');
+  }
+  const blocks = data.reservations ?? [];
+  await idbMergeNumberReservations(companyId, blocks);
+  notifySyncListeners();
+  return idbListNumberReservations(companyId);
+}
+
+export async function getOfflineReservationSummary(companyId: string) {
+  const blocks = await idbListNumberReservations(companyId);
+  const remainingByType: Record<string, number> = {};
+  for (const b of blocks) {
+    const rem = b.status === 'ACTIVE' ? Math.max(0, b.endNumber - b.nextNumber + 1) : 0;
+    remainingByType[b.docType] = (remainingByType[b.docType] ?? 0) + rem;
+  }
+  return { blocks, remainingByType };
+}
+
 /**
  * Shared sequential offline allocator across BOTH 263 POS and 263 Accounts.
- * Ensures e.g. POS creating PCQ00002 causes 263 Accounts next to allocate PCQ00003 even offline.
+ * Consumes strictly from non-overlapping server-reserved device blocks stored in IndexedDB.
+ * Throws OfflineNumberExhaustedError if no reserved capacity remains instead of inventing numbers.
  */
 export async function allocateSharedOfflineDocNumber(params: {
   companyId: string;
   companyName?: string | null;
-  docType: 'QUOTATION' | 'TAX_INVOICE' | 'CREDIT_NOTE' | 'SALES_ORDER' | 'DELIVERY_NOTE';
+  docType: 'QUOTATION' | 'TAX_INVOICE' | 'CREDIT_NOTE' | 'SALES_RETURN' | 'SALES_ORDER' | 'DELIVERY_NOTE';
   peekServerNumber?: string | null;
 }): Promise<string> {
+  if (typeof indexedDB !== 'undefined') {
+    const reservations = await idbListNumberReservations(params.companyId);
+    const activeBlock = reservations.find(
+      (r) => r.docType === params.docType && r.status === 'ACTIVE' && r.nextNumber <= r.endNumber
+    );
+    if (!activeBlock) {
+      throw new OfflineNumberExhaustedError(
+        `Offline ${params.docType.replace('_', ' ')} number block is exhausted (or not yet reserved for this device). Connect to the internet and press Sync Now to reserve a new number range—unreserved numbers will not be invented.`,
+        params.docType
+      );
+    }
+
+    const allocatedNum = activeBlock.nextNumber;
+    const nextCursor = allocatedNum + 1;
+    await idbPutNumberReservation({
+      ...activeBlock,
+      nextNumber: nextCursor,
+      status: nextCursor > activeBlock.endNumber ? 'EXHAUSTED' : 'ACTIVE',
+      updatedAt: new Date().toISOString(),
+    });
+    return `${activeBlock.prefix}${String(allocatedNum).padStart(activeBlock.padding || 5, '0')}`;
+  }
+
   const two = deriveOfflineCompanyPrefix(params.companyName);
   const letter =
     params.docType === 'QUOTATION'
       ? 'Q'
       : params.docType === 'CREDIT_NOTE'
         ? 'C'
-        : params.docType === 'SALES_ORDER'
-          ? 'S'
-          : params.docType === 'DELIVERY_NOTE'
-            ? 'D'
-            : 'I';
+        : params.docType === 'SALES_RETURN'
+          ? 'R'
+          : params.docType === 'SALES_ORDER'
+            ? 'S'
+            : params.docType === 'DELIVERY_NOTE'
+              ? 'D'
+              : 'I';
   const defaultPrefix =
     params.docType === 'SALES_ORDER'
       ? 'SO'
       : params.docType === 'DELIVERY_NOTE'
         ? 'DN'
         : `${two}${letter}`;
-
   let prefix = defaultPrefix;
   let serverNextNum = 1;
-
   if (params.peekServerNumber) {
     const m = /^([A-Za-z-]+?)(\d+)$/.exec(params.peekServerNumber.trim());
     if (m) {
       prefix = m[1];
       serverNextNum = Math.max(1, Number(m[2]) || 1);
     }
-  } else {
-    const snap = await getOfflineSnapshotData(params.companyId).catch(() => null);
-    const snapMap = snap?.nextDocumentNumbers as Record<string, string> | undefined;
-    const snapVal = snapMap?.[params.docType];
-    if (snapVal) {
-      const m = /^([A-Za-z-]+?)(\d+)$/.exec(snapVal.trim());
-      if (m) {
-        prefix = m[1];
-        serverNextNum = Math.max(1, Number(m[2]) || 1);
-      }
-    }
   }
-
-  const storageKey = `sb263_seq_${params.companyId}_${params.docType}`;
-  let localCounter = serverNextNum;
-  if (typeof window !== 'undefined') {
-    const stored = Number(localStorage.getItem(storageKey) || '0');
-    const chosen = Math.max(stored, serverNextNum);
-    localCounter = chosen;
-    localStorage.setItem(storageKey, String(chosen + 1));
-  }
-  return `${prefix}${String(localCounter).padStart(5, '0')}`;
+  return `${prefix}${String(serverNextNum).padStart(5, '0')}`;
 }
 
 export async function getOfflineSnapshotData(companyId: string): Promise<Record<string, unknown> | null> {
@@ -660,6 +730,7 @@ export async function flushSyncQueue(companyId: string): Promise<{
             localTempId: i.localTempId,
             entityType: i.entityType,
             action: i.action,
+            provisionalNumber: i.provisionalNumber ?? null,
             payload: i.payload,
             clientCreatedAt: i.clientCreatedAt,
           })),

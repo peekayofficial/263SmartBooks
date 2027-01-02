@@ -8,7 +8,7 @@ import { createOrPostSalesDocument } from '@/lib/accounting/sales-posting';
 import { convertForeignToBase, resolveExchangeRate } from '@/lib/accounting/currency';
 import { peekNextDocumentNumbers } from '@/lib/sequence';
 import { recordAudit } from '@/lib/audit';
-import { calculateDocumentLine, round2, toNum } from '@/lib/money';
+import { calculateDocumentLine, round2, round4, toNum } from '@/lib/money';
 import { handleApiError } from '@/lib/api-utils';
 
 export async function GET(req: NextRequest) {
@@ -223,6 +223,7 @@ const createSalesSchema = z.object({
   salesCode: z.string().optional().nullable(),
   reference: z.string().optional().nullable(),
   clientTxId: z.string().optional().nullable(),
+  reservedDocNumber: z.string().optional().nullable(),
   sourceDocumentId: z.string().optional().nullable(),
   reason: z.string().optional().nullable(),
   currencyCode: z.string().default('USD'),
@@ -230,6 +231,7 @@ const createSalesSchema = z.object({
   pricingMode: z.nativeEnum(PricingMode).default('EXCLUSIVE'),
   overallDiscountPct: z.number().min(0).max(100).default(0),
   restockItems: z.boolean().default(true),
+  goodsReceivedApproved: z.boolean().optional(),
   notes: z.string().optional().nullable(),
   terms: z.string().optional().nullable(),
   customerSnapshotJson: z
@@ -252,6 +254,7 @@ const createSalesSchema = z.object({
     .array(
       z.object({
         productId: z.string().optional().nullable(),
+        sourceLineId: z.string().optional().nullable(),
         itemCode: z.string(),
         description: z.string(),
         unit: z.string().default('Each'),
@@ -279,7 +282,7 @@ export async function POST(req: NextRequest) {
   try {
     const raw = await req.json();
 
-    // Support quick conversion: { action: 'CONVERT', sourceDocumentId, targetDocType }
+    // Support full and partial conversion: { action: 'CONVERT', sourceDocumentId, targetDocType, selectedLines? }
     if (raw?.action === 'CONVERT') {
       const targetType = raw.targetDocType as SalesDocType;
       const modMap: Record<SalesDocType, 'QUOTATIONS' | 'SALES_ORDERS' | 'TAX_INVOICES' | 'CREDIT_NOTES'> = {
@@ -289,16 +292,81 @@ export async function POST(req: NextRequest) {
         DELIVERY_NOTE: 'SALES_ORDERS',
         TAX_INVOICE: 'TAX_INVOICES',
         CREDIT_NOTE: 'CREDIT_NOTES',
+        SALES_RETURN: 'CREDIT_NOTES',
       };
       const ctx = await requireModuleAuth(modMap[targetType] ?? 'TAX_INVOICES', 'CREATE');
       const source = await prisma.salesDocument.findFirst({
         where: { id: raw.sourceDocumentId, companyId: ctx.company.id },
-        include: { lines: true },
+        include: { lines: { orderBy: { lineNumber: 'asc' } } },
       });
       if (!source) {
         return NextResponse.json({ error: 'Source document not found.' }, { status: 404 });
       }
       await assertBranchAccess(ctx, source.branchId);
+
+      const requestedLines = Array.isArray(raw.selectedLines)
+        ? (raw.selectedLines as Array<{
+            sourceLineId?: string;
+            productId?: string | null;
+            itemCode?: string;
+            qty: number;
+          }>)
+        : null;
+
+      const isCreditTarget = targetType === 'CREDIT_NOTE' || targetType === 'SALES_RETURN';
+      const linesToConvert = requestedLines
+        ? requestedLines.map((rl) => {
+            const match = source.lines.find(
+              (sl) =>
+                (rl.sourceLineId && sl.id === rl.sourceLineId) ||
+                (rl.productId && sl.productId === rl.productId) ||
+                (rl.itemCode && sl.itemCode === rl.itemCode)
+            );
+            if (!match) {
+              throw new Error(`Line item not found on source document ${source.docNumber}.`);
+            }
+            return {
+              productId: match.productId,
+              sourceLineId: !isCreditTarget ? match.id : null,
+              itemCode: match.itemCode,
+              description: match.description,
+              unit: match.unit,
+              qty: Number(rl.qty),
+              unitPriceForeign: toNum(match.unitPriceForeign),
+              discountPct: toNum(match.discountPct),
+              taxCodeId: match.taxCodeId,
+              taxRate: toNum(match.taxRate),
+              warehouseId: match.warehouseId,
+            };
+          })
+        : source.lines
+            .map((l) => {
+              const rem = isCreditTarget
+                ? toNum(l.qty)
+                : round4(Math.max(0, toNum(l.qty) - toNum(l.invoicedQty)));
+              return {
+                productId: l.productId,
+                sourceLineId: !isCreditTarget ? l.id : null,
+                itemCode: l.itemCode,
+                description: l.description,
+                unit: l.unit,
+                qty: rem,
+                unitPriceForeign: toNum(l.unitPriceForeign),
+                discountPct: toNum(l.discountPct),
+                taxCodeId: l.taxCodeId,
+                taxRate: toNum(l.taxRate),
+                warehouseId: l.warehouseId,
+              };
+            })
+            .filter((l) => l.qty > 0.0001);
+
+      if (linesToConvert.length === 0) {
+        return NextResponse.json(
+          { error: `Document ${source.docNumber} has already been fully converted.` },
+          { status: 400 }
+        );
+      }
+
       const doc = await prisma.$transaction((tx) =>
         createOrPostSalesDocument(tx, {
           companyId: ctx.company.id,
@@ -318,23 +386,13 @@ export async function POST(req: NextRequest) {
           currencyCode: source.currencyCode,
           pricingMode: source.pricingMode,
           overallDiscountPct: toNum(source.overallDiscountPct),
-          restockItems: raw.restockItems ?? true,
+          restockItems: raw.goodsReceivedApproved ?? raw.restockItems ?? true,
+          goodsReceivedApproved: raw.goodsReceivedApproved ?? raw.restockItems ?? true,
           notes: source.notes,
           terms: source.terms,
-          postImmediately: targetType === 'TAX_INVOICE' || targetType === 'CREDIT_NOTE',
+          postImmediately: targetType === 'TAX_INVOICE' || isCreditTarget,
           allowNegativeStockOverride: ctx.permissions.canAllowNegativeStock,
-          lines: source.lines.map((l) => ({
-            productId: l.productId,
-            itemCode: l.itemCode,
-            description: l.description,
-            unit: l.unit,
-            qty: toNum(l.qty),
-            unitPriceForeign: toNum(l.unitPriceForeign),
-            discountPct: toNum(l.discountPct),
-            taxCodeId: l.taxCodeId,
-            taxRate: toNum(l.taxRate),
-            warehouseId: l.warehouseId,
-          })),
+          lines: linesToConvert,
         })
       );
       return NextResponse.json({ document: doc }, { status: 201 });
@@ -516,6 +574,7 @@ export async function POST(req: NextRequest) {
         salesCode: body.salesCode ?? ctx.user.salesCode,
         reference: body.reference,
         clientTxId: body.clientTxId ?? null,
+        reservedDocNumber: body.reservedDocNumber ?? null,
         sourceDocumentId: body.sourceDocumentId,
         reason: body.reason,
         currencyCode: body.currencyCode,
@@ -523,6 +582,7 @@ export async function POST(req: NextRequest) {
         pricingMode: body.pricingMode,
         overallDiscountPct: body.overallDiscountPct,
         restockItems: body.restockItems,
+        goodsReceivedApproved: body.goodsReceivedApproved,
         notes: body.notes,
         terms: body.terms,
         customerSnapshotJson: body.customerSnapshotJson ?? null,
@@ -535,7 +595,7 @@ export async function POST(req: NextRequest) {
 
     if (
       body.postImmediately &&
-      (doc.docType === 'TAX_INVOICE' || doc.docType === 'CREDIT_NOTE')
+      (doc.docType === 'TAX_INVOICE' || doc.docType === 'CREDIT_NOTE' || doc.docType === 'SALES_RETURN')
     ) {
       await notifyDailySalesUpdate(ctx.company.id, ctx.company.baseCurrencyCode);
     }

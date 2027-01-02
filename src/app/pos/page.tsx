@@ -870,13 +870,22 @@ export default function PosPage() {
       })),
     };
 
-    const sharedQuoteNum = !navigator.onLine && session?.company.id
-      ? await allocateSharedOfflineDocNumber({
+    let sharedQuoteNum: string | undefined;
+    if (!navigator.onLine && session?.company.id) {
+      try {
+        sharedQuoteNum = await allocateSharedOfflineDocNumber({
           companyId: session.company.id,
           companyName: session.company.name,
           docType: 'QUOTATION',
-        })
-      : undefined;
+        });
+      } catch (err) {
+        notify(
+          err instanceof Error ? err.message : 'Offline quotation number block exhausted.',
+          'error'
+        );
+        return;
+      }
+    }
 
     const outcome = await offlineSubmit<{ document: Parameters<typeof A4DocumentPrintout>[0]['doc'] }>({
       companyId: session?.company.id ?? '',
@@ -978,13 +987,22 @@ export default function PosPage() {
     };
 
     const queueOfflineSale = async () => {
-      const seqNum = session?.company.id
-        ? await allocateSharedOfflineDocNumber({
+      let seqNum = `OFFLINE-${clientTxId.slice(-6).toUpperCase()}`;
+      if (session?.company.id) {
+        try {
+          seqNum = await allocateSharedOfflineDocNumber({
             companyId: session.company.id,
             companyName: session.company.name,
             docType: 'TAX_INVOICE',
-          })
-        : `OFFLINE-${clientTxId.slice(-6).toUpperCase()}`;
+          });
+        } catch (err) {
+          notify(
+            err instanceof Error ? err.message : 'Offline Tax Invoice number block exhausted.',
+            'error'
+          );
+          return;
+        }
+      }
       const queuedTx: OfflinePosQueuedTx = {
         clientTxId,
         queuedAt: new Date().toISOString(),
@@ -1212,13 +1230,22 @@ export default function PosPage() {
       };
 
       const queueSingleOffline = async () => {
-        const seqNum = session?.company.id
-          ? await allocateSharedOfflineDocNumber({
+        let seqNum = `OFFLINE-${clientTxId.slice(-6).toUpperCase()}`;
+        if (session?.company.id) {
+          try {
+            seqNum = await allocateSharedOfflineDocNumber({
               companyId: session.company.id,
               companyName: session.company.name,
               docType: 'TAX_INVOICE',
-            })
-          : `OFFLINE-${clientTxId.slice(-6).toUpperCase()}`;
+            });
+          } catch (err) {
+            notify(
+              err instanceof Error ? err.message : 'Offline Tax Invoice number block exhausted.',
+              'error'
+            );
+            return;
+          }
+        }
         const queuedTx: OfflinePosQueuedTx = {
           clientTxId,
           queuedAt: new Date().toISOString(),
@@ -1782,13 +1809,22 @@ export default function PosPage() {
       };
 
       if (!navigator.onLine) {
-        const seqNum = session?.company.id
-          ? await allocateSharedOfflineDocNumber({
+        let seqNum = `OFFLINE-${clientTxId.slice(-6).toUpperCase()}`;
+        if (session?.company.id) {
+          try {
+            seqNum = await allocateSharedOfflineDocNumber({
               companyId: session.company.id,
               companyName: session.company.name,
               docType: 'TAX_INVOICE',
-            })
-          : `OFFLINE-${clientTxId.slice(-6).toUpperCase()}`;
+            });
+          } catch (err) {
+            notify(
+              err instanceof Error ? err.message : 'Offline Tax Invoice number block exhausted.',
+              'error'
+            );
+            return;
+          }
+        }
         const queuedTx: OfflinePosQueuedTx = {
           clientTxId,
           queuedAt: new Date().toISOString(),
