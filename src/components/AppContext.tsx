@@ -87,6 +87,14 @@ export interface AppSessionData {
     planTrialEndsAt?: string | null;
     planActivatedByLicense?: boolean;
     planLicenseExpiresAt?: string | null;
+    termsText?: string;
+    termsList?: {
+      id?: string;
+      sortOrder: number;
+      title: string;
+      body: string;
+      isSystemDefault?: boolean;
+    }[];
     invoiceTemplateJson: InvoiceTemplateSettings | null;
     backupScheduleJson?: {
       frequency?: 'MANUAL' | 'DAILY' | 'WEEKLY' | 'MONTHLY';

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getAuthContext, setSessionCookie } from '@/lib/auth';
 import { handleApiError } from '@/lib/api-utils';
+import { formatCompanyTermsSnapshot, getCompanyTerms } from '@/lib/services/terms-service';
 
 export async function GET() {
   try {
@@ -10,7 +11,7 @@ export async function GET() {
       return NextResponse.json({ authenticated: false }, { status: 401 });
     }
 
-    const [allBranches, warehouses, currencies, latestRates, taxCodes, bankAccounts, companies] =
+    const [allBranches, warehouses, currencies, latestRates, taxCodes, bankAccounts, companies, companyTerms] =
       await Promise.all([
         prisma.branch.findMany({
           where: { companyId: ctx.company.id, isActive: true },
@@ -78,6 +79,7 @@ export async function GET() {
               },
               orderBy: [{ company: { isCurrentFiscalYear: 'desc' } }, { company: { fiscalYear: 'desc' } }],
             }),
+        getCompanyTerms(ctx.company.id),
       ]);
 
     const branches =
@@ -97,9 +99,23 @@ export async function GET() {
       }
     }
 
+    const termsList = companyTerms.map((t) => ({
+      id: t.id,
+      sortOrder: t.sortOrder,
+      title: t.title,
+      body: t.body,
+      isSystemDefault: t.isSystemDefault,
+    }));
+    const termsText = formatCompanyTermsSnapshot(termsList);
+
     return NextResponse.json({
       authenticated: true,
       ...ctx,
+      company: {
+        ...ctx.company,
+        termsList,
+        termsText,
+      },
       branches,
       warehouses,
       currencies: currencies.map((c) => ({

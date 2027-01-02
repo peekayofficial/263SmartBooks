@@ -4,11 +4,12 @@ import { prisma } from '@/lib/prisma';
 import { requireModuleAuth } from '@/lib/auth';
 import { recordAudit } from '@/lib/audit';
 import { handleApiError } from '@/lib/api-utils';
+import { getCompanyTerms } from '@/lib/services/terms-service';
 
 export async function GET() {
   try {
     const ctx = await requireModuleAuth('SYSTEM_SETTINGS', 'VIEW');
-    const [company, branches, warehouses, sequences, taxCodes, bankAccounts] =
+    const [company, branches, warehouses, sequences, taxCodes, bankAccounts, companyTerms] =
       await Promise.all([
         prisma.company.findUnique({ where: { id: ctx.company.id } }),
         prisma.branch.findMany({ where: { companyId: ctx.company.id }, orderBy: { code: 'asc' } }),
@@ -16,8 +17,17 @@ export async function GET() {
         prisma.documentSequence.findMany({ where: { companyId: ctx.company.id }, orderBy: { docType: 'asc' } }),
         prisma.taxCode.findMany({ where: { companyId: ctx.company.id }, orderBy: { code: 'asc' } }),
         prisma.bankAccount.findMany({ where: { companyId: ctx.company.id }, include: { glAccount: true } }),
+        getCompanyTerms(ctx.company.id),
       ]);
-    return NextResponse.json({ company, branches, warehouses, sequences, taxCodes, bankAccounts });
+    return NextResponse.json({
+      company,
+      branches,
+      warehouses,
+      sequences,
+      taxCodes,
+      bankAccounts,
+      companyTerms,
+    });
   } catch (err) {
     return handleApiError(err);
   }

@@ -325,6 +325,8 @@ model Company {
   emailDeliveryLogs      EmailDeliveryLog[]
   loginAttempts          LoginAttempt[]
   securityAuditLogs      SecurityAuditLog[]
+  companyTerms           CompanyTerm[]
+  documentGenLogs        DocumentGenerationLog[]
 
   @@index([companyGroupKey, fiscalYear])
 }
@@ -1389,6 +1391,7 @@ model PosSale {
   journalEntryId  String?
   salesDocumentId String?
   notes           String?
+  termsSnapshot   String?
   createdAt       DateTime    @default(now())
 
   company   Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
@@ -2136,4 +2139,47 @@ model SecurityAuditLog {
   @@index([targetUserId, createdAt])
   @@index([companyId, createdAt])
   @@index([action, createdAt])
+}
+
+// ============================================================================
+// COMPANY TERMS & CONDITIONS + DOCUMENT PRINT / PDF GENERATION HISTORY
+// ============================================================================
+
+model CompanyTerm {
+  id              String   @id @default(cuid())
+  companyId       String
+  sortOrder       Int      @default(1)
+  title           String
+  body            String
+  isSystemDefault Boolean  @default(false)
+  updatedByUserId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, sortOrder])
+}
+
+model DocumentGenerationLog {
+  id                String   @id @default(cuid())
+  companyId         String
+  transactionType   String   // POS_SALE | SALES_DOCUMENT
+  transactionId     String
+  posSaleId         String?
+  salesDocumentId   String?
+  docNumber         String
+  docType           String
+  customerId        String?
+  format            String   // THERMAL_80MM | THERMAL_58MM | A4_PRINT | A4_PDF | EMAIL_PDF | EMAIL_THERMAL
+  isReprint         Boolean  @default(false)
+  generatedByUserId String?
+  generatedByName   String?
+  generatedAt       DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, generatedAt])
+  @@index([companyId, docNumber])
+  @@index([transactionId])
 }

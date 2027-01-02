@@ -4,10 +4,16 @@ import { recordAudit } from '@/lib/audit';
 import { lenientEmailSchema } from '@/lib/email-verification';
 import { resolveDocumentBrandTitle } from '@/lib/export-utils';
 import {
+  buildPrintableCompanyFromDb,
+  formatThermalPosReceipt,
+  formatThermalReceiptHtml,
   generateA4DocumentBuffer,
   generateCustomerStatementBuffer,
   generateReceiptPdfBuffer,
+  recordDocumentGenerationLog,
 } from './document-generator-service';
+import { getActiveTermsSnapshotText } from './terms-service';
+import { toNum } from '@/lib/money';
 
 export type EmailDocCategory =
   | 'QUOTATION'
@@ -22,6 +28,7 @@ export interface SendDocumentEmailInput {
   toEmail: string;
   ccEmails?: string | null;
   docType: EmailDocCategory | string;
+  emailFormat?: 'A4_PDF' | 'THERMAL_RECEIPT';
   entityId?: string | null;
   posSaleId?: string | null;
   docNumber?: string | null;
@@ -76,13 +83,89 @@ export async function sendDocumentEmail(input: SendDocumentEmailInput) {
       (company.invoiceTemplateJson as Record<string, unknown> | null) ?? null,
   });
 
+  const emailFormat = input.emailFormat === 'THERMAL_RECEIPT' ? 'THERMAL_RECEIPT' : 'A4_PDF';
   let pdfBase64 = input.pdfBase64 ?? null;
   let attachmentFilename = input.filename?.trim() || null;
   let resolvedDocNumber = input.docNumber?.trim() || '';
   let resolvedCustomerName = input.customerName?.trim() || 'Customer';
   let resolvedTotalFormatted = input.totalFormatted || '';
+  let thermalTextBody: string | null = null;
+  let thermalHtmlBody: string | null = null;
+  let resolvedCustomerId: string | null = null;
 
-  if (!pdfBase64 && (input.entityId || input.posSaleId)) {
+  if (emailFormat === 'THERMAL_RECEIPT' && input.posSaleId) {
+    const [fullCompany, pos, activeTerms] = await Promise.all([
+      prisma.company.findUnique({ where: { id: company.id } }),
+      prisma.posSale.findFirst({
+        where: { id: input.posSaleId, companyId: company.id },
+        include: { customer: true, cashier: true, lines: true, payments: true },
+      }),
+      getActiveTermsSnapshotText(company.id),
+    ]);
+    if (fullCompany && pos) {
+      resolvedDocNumber = resolvedDocNumber || pos.receiptNumber;
+      resolvedCustomerName = pos.customer?.name ?? 'Cash Walk-In Customer';
+      resolvedCustomerId = pos.customerId ?? null;
+      resolvedTotalFormatted =
+        resolvedTotalFormatted || `${pos.currencyCode} ${toNum(pos.totalForeign).toFixed(2)}`;
+      const printableComp = buildPrintableCompanyFromDb(fullCompany, activeTerms);
+      const printableDoc = {
+        docNumber: pos.receiptNumber,
+        docType: pos.saleType === 'REFUND' ? 'CREDIT_NOTE' : 'TAX_INVOICE',
+        docDate: pos.saleDate.toISOString(),
+        currencyCode: pos.currencyCode,
+        pricingMode: 'INCLUSIVE',
+        subtotalForeign: toNum(pos.subtotalForeign),
+        discountForeign: toNum(pos.discountForeign),
+        taxForeign: toNum(pos.taxForeign),
+        totalForeign: toNum(pos.totalForeign),
+        amountPaidForeign: toNum(pos.totalForeign),
+        balanceForeign: 0,
+        tenderedForeign: toNum(pos.tenderedForeign),
+        changeForeign: toNum(pos.changeForeign),
+        salesCode: pos.salesmanCode ?? pos.cashier?.salesCode ?? null,
+        preparedBy: pos.salesmanName ?? pos.cashier?.name ?? null,
+        notes: pos.notes,
+        terms: pos.termsSnapshot || activeTerms,
+        payments: pos.payments.map((p) => ({
+          paymentMethod: p.paymentMethod,
+          amountForeign: toNum(p.amountForeign),
+        })),
+        customer: {
+          code: pos.customer?.code ?? 'CASH',
+          name: resolvedCustomerName,
+          phone: pos.customer?.phone ?? null,
+          email: pos.customer?.email ?? null,
+        },
+        lines: pos.lines.map((l) => {
+          const lineTotal = toNum(l.lineTotalForeign);
+          const rate = toNum(l.taxRate);
+          const excl = rate > 0 ? Number((lineTotal / (1 + rate / 100)).toFixed(2)) : lineTotal;
+          return {
+            itemCode: l.itemCode,
+            description: l.description,
+            unit: 'Each',
+            qty: toNum(l.qty),
+            unitPriceForeign: toNum(l.unitPriceForeign),
+            discountPct: toNum(l.discountPct),
+            taxRate: rate,
+            lineSubtotalForeign: excl,
+            lineTaxForeign: Number((lineTotal - excl).toFixed(2)),
+            lineTotalForeign: lineTotal,
+          };
+        }),
+      };
+      const paperSize =
+        printableComp.invoiceTemplateJson?.posPaperSize === '58mm' ? '58mm' : '80mm';
+      thermalTextBody = formatThermalPosReceipt(printableDoc, printableComp, paperSize);
+      thermalHtmlBody = formatThermalReceiptHtml(printableDoc, printableComp, paperSize);
+      if (!pdfBase64) {
+        const htmlB64 = Buffer.from(thermalHtmlBody, 'utf8').toString('base64');
+        pdfBase64 = `data:text/html;base64,${htmlB64}`;
+        attachmentFilename = attachmentFilename || `${pos.receiptNumber}-receipt.html`;
+      }
+    }
+  } else if (!pdfBase64 && (input.entityId || input.posSaleId)) {
     const upperType = input.docType.toUpperCase();
     if (upperType === 'CUSTOMER_STATEMENT' && input.entityId) {
       const stmt = await generateCustomerStatementBuffer({
@@ -94,6 +177,7 @@ export async function sendDocumentEmail(input: SendDocumentEmailInput) {
       resolvedDocNumber = resolvedDocNumber || stmt.docNumber;
       resolvedCustomerName = stmt.customerName;
       resolvedTotalFormatted = resolvedTotalFormatted || stmt.totalFormatted;
+      resolvedCustomerId = input.entityId;
     } else if (upperType === 'RECEIPT' && input.entityId) {
       const rct = await generateReceiptPdfBuffer({
         companyId: company.id,
@@ -123,9 +207,15 @@ export async function sendDocumentEmail(input: SendDocumentEmailInput) {
     resolvedDocNumber = input.docType.toUpperCase();
   }
   if (!attachmentFilename) {
-    attachmentFilename = `${resolvedDocNumber}.pdf`;
+    attachmentFilename =
+      emailFormat === 'THERMAL_RECEIPT'
+        ? `${resolvedDocNumber}-receipt.html`
+        : `${resolvedDocNumber}.pdf`;
   }
-  if (!attachmentFilename.toLowerCase().endsWith('.pdf')) {
+  if (
+    emailFormat === 'A4_PDF' &&
+    !attachmentFilename.toLowerCase().endsWith('.pdf')
+  ) {
     attachmentFilename = `${attachmentFilename}.pdf`;
   }
 
@@ -139,6 +229,7 @@ export async function sendDocumentEmail(input: SendDocumentEmailInput) {
   const subject =
     input.subject?.trim() || `${companyBrand} — ${docLabel} ${resolvedDocNumber}`;
   const bodySummary =
+    thermalTextBody ||
     input.summaryText?.trim() ||
     `Dear ${resolvedCustomerName},\n\nPlease find attached ${docLabel} ${resolvedDocNumber}${
       totalPhrase ? ` (${totalPhrase})` : ''
@@ -161,6 +252,7 @@ export async function sendDocumentEmail(input: SendDocumentEmailInput) {
       to: recipient,
       subject,
       text: bodySummary,
+      html: thermalHtmlBody ?? undefined,
       companyId: company.id,
       userId: input.sentByUserId ?? undefined,
       userName: input.sentByName ?? undefined,
@@ -175,6 +267,19 @@ export async function sendDocumentEmail(input: SendDocumentEmailInput) {
     errorMessage = sanitizeEmailErrorMessage(err);
     deliveryStatus = 'FAILED';
   }
+
+  await recordDocumentGenerationLog({
+    companyId: company.id,
+    docNumber: resolvedDocNumber,
+    docType: input.docType.toUpperCase(),
+    format: emailFormat === 'THERMAL_RECEIPT' ? 'EMAIL_THERMAL' : 'EMAIL_PDF',
+    transactionId: input.posSaleId ?? input.entityId ?? null,
+    posSaleId: input.posSaleId ?? null,
+    salesDocumentId: input.posSaleId ? null : input.entityId ?? null,
+    customerId: resolvedCustomerId,
+    generatedByUserId: input.sentByUserId ?? null,
+    generatedByName: input.sentByName ?? null,
+  });
 
   const logEntry = await prisma.emailDeliveryLog.create({
     data: {

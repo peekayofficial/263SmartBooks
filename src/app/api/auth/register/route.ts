@@ -17,6 +17,11 @@ import {
 } from '@/lib/email-verification';
 import { defaultPrefixForCompanyDoc } from '@/lib/sequence';
 import { seedStarterSampleProduct } from '@/lib/accounting/seed-company';
+import {
+  formatCompanyTermsSnapshot,
+  seedDefaultTermsForCompany,
+  SYSTEM_DEFAULT_COMPANY_TERMS,
+} from '@/lib/services/terms-service';
 
 const registerSchema = z
   .object({
@@ -224,16 +229,17 @@ export async function POST(req: NextRequest) {
               : new Date(Date.now() + FIRST_TIME_TRIAL_DAYS * 24 * 60 * 60 * 1000),
           planActivatedByLicense: false,
           invoiceTemplateJson: {
-            accentColor: '#EC008C',
-            secondaryColor: '#D8E4F0',
-            headerStyle: 'PRINT_CIRCUIT_A4',
+            accentColor: '#1E40AF',
+            secondaryColor: '#DBEAFE',
+            headerStyle: 'SMARTBOOKS_BLUE_A4',
             documentBrandTitle: compName,
             showBankDetails: false,
-            footerNote:
-              'A 50% partial payment is required upon acceptance.\nThis quote is valid for 30 days from issue date.',
+            footerNote: formatCompanyTermsSnapshot(SYSTEM_DEFAULT_COMPANY_TERMS),
           },
         },
       });
+
+      await seedDefaultTermsForCompany(tx, company.id);
 
       const branch = await tx.branch.create({
         data: {

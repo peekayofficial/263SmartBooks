@@ -151,7 +151,7 @@ export async function GET(req: NextRequest) {
         totalBase: Number(p.totalBase),
         cogsBase: Number(p.cogsBase),
         notes: p.notes,
-        terms: null,
+        terms: p.termsSnapshot ?? null,
         reference: p.payments.map((pay) => pay.paymentMethod).join(' + ') || 'POS',
         salesCode: p.salesmanCode ?? p.cashier?.salesCode ?? null,
         sourceModule: '263 POS' as const,

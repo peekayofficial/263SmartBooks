@@ -5,6 +5,7 @@ import { recordAudit } from '@/lib/audit';
 import { convertForeignToBase, resolveExchangeRate } from './currency';
 import { issueStock, receiveStock } from './inventory';
 import { getSystemAccount, postJournalEntry } from './ledger';
+import { getActiveTermsSnapshotText } from '@/lib/services/terms-service';
 
 export interface SalesLineInput {
   productId?: string | null;
@@ -518,6 +519,11 @@ export async function createOrPostSalesDocument(
     }
   }
 
+  const resolvedTermsSnapshot =
+    input.terms && input.terms.trim().length > 0
+      ? input.terms.trim()
+      : await getActiveTermsSnapshotText(input.companyId, tx);
+
   const createdDoc = await tx.salesDocument.create({
     data: {
       companyId: input.companyId,
@@ -552,7 +558,7 @@ export async function createOrPostSalesDocument(
       cogsBase: totalCogsBase,
       restockItems: input.restockItems ?? true,
       notes: input.notes ?? null,
-      terms: input.terms ?? null,
+      terms: resolvedTermsSnapshot,
       customerSnapshotJson: input.customerSnapshotJson ? (input.customerSnapshotJson as Prisma.InputJsonValue) : Prisma.JsonNull,
       journalEntryId,
       createdById: input.userId,

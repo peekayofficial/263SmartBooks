@@ -8,21 +8,25 @@ import {
   type PrintableCompany,
   type PrintableSalesDoc,
 } from '@/lib/export-utils';
+import { getActiveTermsSnapshotText } from '@/lib/services/terms-service';
 
-export function buildPrintableCompanyFromDb(company: {
-  name: string;
-  tradingName?: string | null;
-  address1?: string | null;
-  city?: string | null;
-  country?: string | null;
-  phone?: string | null;
-  email?: string | null;
-  website?: string | null;
-  vatNumber?: string | null;
-  taxNumber?: string | null;
-  logoUrl?: string | null;
-  invoiceTemplateJson?: unknown;
-}): PrintableCompany {
+export function buildPrintableCompanyFromDb(
+  company: {
+    name: string;
+    tradingName?: string | null;
+    address1?: string | null;
+    city?: string | null;
+    country?: string | null;
+    phone?: string | null;
+    email?: string | null;
+    website?: string | null;
+    vatNumber?: string | null;
+    taxNumber?: string | null;
+    logoUrl?: string | null;
+    invoiceTemplateJson?: unknown;
+  },
+  termsText?: string | null
+): PrintableCompany {
   return {
     name: company.name,
     tradingName: company.tradingName ?? null,
@@ -35,6 +39,7 @@ export function buildPrintableCompanyFromDb(company: {
     vatNumber: company.vatNumber ?? null,
     taxNumber: company.taxNumber ?? null,
     logoUrl: company.logoUrl ?? null,
+    termsText: termsText ?? null,
     invoiceTemplateJson:
       (company.invoiceTemplateJson as PrintableCompany['invoiceTemplateJson']) ?? null,
   };
@@ -74,11 +79,14 @@ export async function generateA4DocumentBuffer(params: {
   customerEmail: string | null;
   totalFormatted: string;
 }> {
-  const company = await prisma.company.findUnique({ where: { id: params.companyId } });
+  const [company, activeTermsText] = await Promise.all([
+    prisma.company.findUnique({ where: { id: params.companyId } }),
+    getActiveTermsSnapshotText(params.companyId),
+  ]);
   if (!company) {
     throw new Error('Company not found.');
   }
-  const printableCompany = buildPrintableCompanyFromDb(company);
+  const printableCompany = buildPrintableCompanyFromDb(company, activeTermsText);
 
   let printableDoc: PrintableSalesDoc | null = params.docData ?? null;
   let customerEmail: string | null = null;
@@ -104,18 +112,21 @@ export async function generateA4DocumentBuffer(params: {
       currencyCode: doc.currencyCode,
       pricingMode: doc.pricingMode,
       subtotalForeign: toNum(doc.subtotalForeign),
+      discountForeign: toNum(doc.discountForeign),
       taxForeign: toNum(doc.taxForeign),
       totalForeign: toNum(doc.totalForeign),
       amountPaidForeign: toNum(doc.amountPaidForeign),
       balanceForeign: toNum(doc.balanceForeign),
       salesCode: doc.salesCode ?? doc.salesperson?.salesCode ?? null,
+      preparedBy: doc.salesperson?.name ?? null,
       notes: doc.notes,
-      terms: doc.terms,
+      terms: doc.terms || activeTermsText,
       customerSnapshotJson: (doc.customerSnapshotJson as PrintableSalesDoc['customerSnapshotJson']) ?? null,
       customer: {
         code: doc.customer.code,
         name: doc.customer.name,
         phone: doc.customer.phone,
+        email: doc.customer.email,
         vatNumber: doc.customer.vatNumber,
         taxNumber: doc.customer.taxNumber,
         billingAddress: doc.customer.billingAddress,
@@ -140,6 +151,7 @@ export async function generateA4DocumentBuffer(params: {
         customer: true,
         cashier: { select: { name: true, salesCode: true } },
         lines: true,
+        payments: true,
       },
     });
     if (!pos) throw new Error('POS receipt not found.');
@@ -151,16 +163,26 @@ export async function generateA4DocumentBuffer(params: {
       currencyCode: pos.currencyCode,
       pricingMode: 'INCLUSIVE',
       subtotalForeign: toNum(pos.subtotalForeign),
+      discountForeign: toNum(pos.discountForeign),
       taxForeign: toNum(pos.taxForeign),
       totalForeign: toNum(pos.totalForeign),
       amountPaidForeign: toNum(pos.totalForeign),
       balanceForeign: 0,
+      tenderedForeign: toNum(pos.tenderedForeign),
+      changeForeign: toNum(pos.changeForeign),
       salesCode: pos.salesmanCode ?? pos.cashier?.salesCode ?? null,
+      preparedBy: pos.salesmanName ?? pos.cashier?.name ?? null,
       notes: pos.notes,
+      terms: pos.termsSnapshot || activeTermsText,
+      payments: pos.payments.map((p) => ({
+        paymentMethod: p.paymentMethod,
+        amountForeign: toNum(p.amountForeign),
+      })),
       customer: {
         code: pos.customer?.code ?? 'CASH',
         name: pos.customer?.name ?? 'Cash Walk-In Customer',
         phone: pos.customer?.phone ?? null,
+        email: pos.customer?.email ?? null,
         vatNumber: pos.customer?.vatNumber ?? null,
         taxNumber: pos.customer?.taxNumber ?? null,
         billingAddress: pos.customer?.billingAddress ?? null,
@@ -483,39 +505,217 @@ export async function generateCustomerStatementBuffer(params: {
 }
 
 /**
- * Formats an 80mm/58mm thermal POS receipt with dynamic company branding & mandatory 263 Smart Books footer.
+ * Formats an 80mm or 58mm thermal POS receipt (plain text / ESC-POS layout) with
+ * dynamic company branding, payment summary, active/snapshotted Terms & Conditions,
+ * and mandatory 263 Smart Books footer.
  */
 export function formatThermalPosReceipt(
   doc: PrintableSalesDoc,
-  company: PrintableCompany
+  company: PrintableCompany,
+  paperWidth: '80mm' | '58mm' = '80mm'
 ): string {
   const title = resolveDocumentBrandTitle(company);
-  const lineSep = '----------------------------------------';
+  const cols = paperWidth === '58mm' ? 32 : 44;
+  const descWidth = paperWidth === '58mm' ? 14 : 22;
+  const lineSep = '-'.repeat(cols);
+  const paymentSummary =
+    doc.payments && doc.payments.length > 0
+      ? doc.payments.map((p) => `${p.paymentMethod}: ${doc.currencyCode} ${p.amountForeign.toFixed(2)}`)
+      : doc.amountPaidForeign > 0
+        ? [`PAID    : ${doc.currencyCode} ${doc.amountPaidForeign.toFixed(2)}`]
+        : [];
+  const termsRaw = doc.terms || company.termsText || company.invoiceTemplateJson?.footerNote || '';
+  const termsLines = termsRaw
+    .split(/\r?\n/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
   const lines: string[] = [
     title.toUpperCase(),
-    ...(company.address1 ? [company.address1] : []),
+    ...(company.address1 ? [[company.address1, company.city].filter(Boolean).join(', ')] : []),
     ...(company.phone ? [`Tel: ${company.phone}`] : []),
+    ...(company.email ? [`Email: ${company.email}`] : []),
     ...(company.vatNumber ? [`VAT: ${company.vatNumber}`] : []),
     ...(company.taxNumber ? [`TIN: ${company.taxNumber}`] : []),
     lineSep,
     `${doc.docType.replace(/_/g, ' ')}: ${doc.docNumber}`,
     `Date: ${new Date(doc.docDate).toLocaleString()}`,
     `Customer: ${doc.customer.name}`,
-    ...(doc.salesCode ? [`Sales Rep: ${doc.salesCode}`] : []),
+    ...(doc.preparedBy || doc.salesCode
+      ? [`Cashier / Rep: ${[doc.preparedBy, doc.salesCode].filter(Boolean).join(' / ')}`]
+      : []),
     lineSep,
     ...doc.lines.map(
       (l) =>
-        `${l.description.slice(0, 22).padEnd(22)} ${String(l.qty).padStart(3)} x ${l.unitPriceForeign.toFixed(2)} = ${l.lineTotalForeign.toFixed(2)}`
+        `${l.description.slice(0, descWidth).padEnd(descWidth)} ${String(l.qty).padStart(3)} x ${l.unitPriceForeign.toFixed(2)} = ${l.lineTotalForeign.toFixed(2)}`
     ),
     lineSep,
     `SUBTOTAL: ${doc.currencyCode} ${doc.subtotalForeign.toFixed(2)}`,
+    ...(Number(doc.discountForeign ?? 0) > 0
+      ? [`DISCOUNT: ${doc.currencyCode} ${Number(doc.discountForeign).toFixed(2)}`]
+      : []),
     ...(doc.taxForeign > 0 ? [`VAT TAX : ${doc.currencyCode} ${doc.taxForeign.toFixed(2)}`] : []),
     `TOTAL   : ${doc.currencyCode} ${doc.totalForeign.toFixed(2)}`,
+    ...(paymentSummary.length > 0 ? [lineSep, ...paymentSummary] : []),
+    ...(Number(doc.tenderedForeign ?? 0) > 0
+      ? [`TENDERED: ${doc.currencyCode} ${Number(doc.tenderedForeign).toFixed(2)}`]
+      : []),
+    ...(Number(doc.changeForeign ?? 0) > 0
+      ? [`CHANGE  : ${doc.currencyCode} ${Number(doc.changeForeign).toFixed(2)}`]
+      : []),
+    ...(termsLines.length > 0 ? [lineSep, 'TERMS & CONDITIONS:', ...termsLines] : []),
     lineSep,
     'Powered by 263 Smart Books',
     '263smartbooks.co.zw | 0717761048',
   ];
   return lines.join('\n');
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Generates clean, printer-ready thermal HTML (for 58mm or 80mm browser print / preview).
+ */
+export function formatThermalReceiptHtml(
+  doc: PrintableSalesDoc,
+  company: PrintableCompany,
+  paperWidth: '80mm' | '58mm' = '80mm'
+): string {
+  const brandTitle = resolveDocumentBrandTitle(company);
+  const logoSrc = company.logoUrl || '/smartbooks-logo.png';
+  const showLogo = company.invoiceTemplateJson?.showLogoOnReceipt !== false;
+  const widthCss = paperWidth === '58mm' ? '58mm' : '80mm';
+  const fontSizePx = paperWidth === '58mm' ? '10px' : '11px';
+  const termsRaw = doc.terms || company.termsText || company.invoiceTemplateJson?.footerNote || '';
+  const termsLines = termsRaw
+    .split(/\r?\n/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  const itemsRows = doc.lines
+    .map(
+      (l) => `
+      <tr>
+        <td style="padding:2px 0;vertical-align:top;">
+          <div>${escapeHtml(l.description)}</div>
+          <div style="font-size:9px;color:#475569;">${l.qty} x ${doc.currencyCode} ${l.unitPriceForeign.toFixed(2)}</div>
+        </td>
+        <td style="padding:2px 0;text-align:right;vertical-align:top;white-space:nowrap;">${doc.currencyCode} ${l.lineTotalForeign.toFixed(2)}</td>
+      </tr>`
+    )
+    .join('');
+
+  const paymentsHtml =
+    doc.payments && doc.payments.length > 0
+      ? doc.payments
+          .map(
+            (p) =>
+              `<div style="display:flex;justify-content:space-between;"><span>${escapeHtml(p.paymentMethod)}</span><span>${doc.currencyCode} ${p.amountForeign.toFixed(2)}</span></div>`
+          )
+          .join('')
+      : '';
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(doc.docNumber)}</title>
+<style>
+  @page { size: ${widthCss} auto; margin: 2mm; }
+  body { font-family: 'Courier New', Courier, monospace; font-size: ${fontSizePx}; width: ${widthCss}; margin: 0 auto; color: #0f172a; padding: 6px; }
+  .center { text-align: center; }
+  .sep { border-top: 1px dashed #334155; margin: 6px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: ${fontSizePx}; }
+  @media print { body { width: ${widthCss}; padding: 0; } }
+</style>
+</head>
+<body>
+  <div class="center">
+    ${showLogo ? `<img src="${escapeHtml(logoSrc)}" alt="Logo" style="max-height:38px;max-width:110px;object-fit:contain;margin-bottom:4px;" />` : ''}
+    <div style="font-weight:bold;font-size:13px;">${escapeHtml(brandTitle.toUpperCase())}</div>
+    ${company.address1 ? `<div>${escapeHtml([company.address1, company.city].filter(Boolean).join(', '))}</div>` : ''}
+    ${company.phone ? `<div>Tel: ${escapeHtml(company.phone)}</div>` : ''}
+    ${company.email ? `<div>${escapeHtml(company.email)}</div>` : ''}
+    ${company.vatNumber || company.taxNumber ? `<div>${[company.vatNumber ? `VAT: ${company.vatNumber}` : '', company.taxNumber ? `TIN: ${company.taxNumber}` : ''].filter(Boolean).map(escapeHtml).join(' | ')}</div>` : ''}
+  </div>
+  <div class="sep"></div>
+  <div><strong>${escapeHtml(doc.docType.replace(/_/g, ' '))}:</strong> ${escapeHtml(doc.docNumber)}</div>
+  <div>Date: ${escapeHtml(new Date(doc.docDate).toLocaleString())}</div>
+  <div>Customer: ${escapeHtml(doc.customer.name)}</div>
+  ${doc.preparedBy || doc.salesCode ? `<div>Cashier/Rep: ${escapeHtml([doc.preparedBy, doc.salesCode].filter(Boolean).join(' / '))}</div>` : ''}
+  <div class="sep"></div>
+  <table>
+    <thead>
+      <tr style="border-bottom:1px solid #cbd5e1;">
+        <th style="text-align:left;">Item</th>
+        <th style="text-align:right;">Total</th>
+      </tr>
+    </thead>
+    <tbody>${itemsRows}</tbody>
+  </table>
+  <div class="sep"></div>
+  <div style="display:flex;justify-content:space-between;"><span>Subtotal</span><span>${doc.currencyCode} ${doc.subtotalForeign.toFixed(2)}</span></div>
+  ${Number(doc.discountForeign ?? 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Discount</span><span>${doc.currencyCode} ${Number(doc.discountForeign).toFixed(2)}</span></div>` : ''}
+  ${doc.taxForeign > 0 ? `<div style="display:flex;justify-content:space-between;"><span>VAT Tax</span><span>${doc.currencyCode} ${doc.taxForeign.toFixed(2)}</span></div>` : ''}
+  <div style="display:flex;justify-content:space-between;font-weight:bold;font-size:12px;margin-top:2px;"><span>TOTAL</span><span>${doc.currencyCode} ${doc.totalForeign.toFixed(2)}</span></div>
+  ${paymentsHtml ? `<div class="sep"></div>${paymentsHtml}` : ''}
+  ${Number(doc.tenderedForeign ?? 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Tendered</span><span>${doc.currencyCode} ${Number(doc.tenderedForeign).toFixed(2)}</span></div>` : ''}
+  ${Number(doc.changeForeign ?? 0) > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Change</span><span>${doc.currencyCode} ${Number(doc.changeForeign).toFixed(2)}</span></div>` : ''}
+  ${termsLines.length > 0 ? `<div class="sep"></div><div style="font-weight:bold;font-size:9.5px;">Terms &amp; Conditions</div>${termsLines.map((t) => `<div style="font-size:9px;margin-top:2px;">${escapeHtml(t)}</div>`).join('')}` : ''}
+  <div class="sep"></div>
+  <div class="center" style="font-size:9.5px;">
+    <div style="font-weight:bold;color:#1e40af;">Powered by 263 Smart Books</div>
+    <div>263smartbooks.co.zw | 0717761048</div>
+  </div>
+</body>
+</html>`;
+}
+
+/**
+ * Persists an immutable generation/print/PDF/email event for audit & reprint history
+ * without ever modifying financial balances, stock ledger, or creating duplicate sales.
+ */
+export async function recordDocumentGenerationLog(params: {
+  companyId: string;
+  docNumber: string;
+  docType: string;
+  format: 'THERMAL_80MM' | 'THERMAL_58MM' | 'A4_PRINT' | 'A4_PDF' | 'PREVIEW' | 'EMAIL_PDF' | 'EMAIL_THERMAL';
+  transactionId?: string | null;
+  posSaleId?: string | null;
+  salesDocumentId?: string | null;
+  customerId?: string | null;
+  generatedByUserId?: string | null;
+  generatedByName?: string | null;
+  isReprint?: boolean;
+}) {
+  const priorCount = await prisma.documentGenerationLog.count({
+    where: {
+      companyId: params.companyId,
+      docNumber: params.docNumber,
+    },
+  });
+  return prisma.documentGenerationLog.create({
+    data: {
+      companyId: params.companyId,
+      transactionType: params.posSaleId ? 'POS_SALE' : 'SALES_DOCUMENT',
+      docNumber: params.docNumber,
+      docType: params.docType,
+      format: params.format,
+      transactionId: params.transactionId ?? params.posSaleId ?? params.salesDocumentId ?? params.docNumber,
+      posSaleId: params.posSaleId ?? null,
+      salesDocumentId: params.salesDocumentId ?? null,
+      customerId: params.customerId ?? null,
+      generatedByUserId: params.generatedByUserId ?? null,
+      generatedByName: params.generatedByName ?? null,
+      isReprint: params.isReprint ?? priorCount > 0,
+    },
+  });
 }
 
 export const DocumentGeneratorService = {
@@ -524,4 +724,6 @@ export const DocumentGeneratorService = {
   generateReceiptPdfBuffer,
   generateCustomerStatementBuffer,
   formatThermalPosReceipt,
+  formatThermalReceiptHtml,
+  recordDocumentGenerationLog,
 };

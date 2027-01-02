@@ -1,5 +1,6 @@
 import { AccountType, Prisma, SystemAccountRole } from '@prisma/client';
 import { defaultPrefixForCompanyDoc } from '@/lib/sequence';
+import { seedDefaultTermsForCompany } from '@/lib/services/terms-service';
 
 export interface ProvisionCompanyOptions {
   companyName?: string;
@@ -479,6 +480,8 @@ export async function provisionCompanyDefaults(
       paymentTermsDays: 0,
     },
   });
+
+  await seedDefaultTermsForCompany(tx, companyId);
 
   if (!options.skipSampleProduct) {
     await seedStarterSampleProduct(tx, companyId, {

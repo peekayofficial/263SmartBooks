@@ -45,7 +45,7 @@ import {
   offlineSubmit,
   queueOfflineTransaction,
 } from '@/lib/offline/sync-client';
-import { generateSalesDocumentPdf, resolveDocumentBrandTitle } from '@/lib/export-utils';
+import { generateSalesDocumentPdf, resolveDocumentBrandTitle, type PrintableSalesDoc } from '@/lib/export-utils';
 
 interface PosProduct {
   id: string;
@@ -109,6 +109,7 @@ interface PosSaleRow {
   changeForeign: number;
   salesmanCode?: string | null;
   salesmanName?: string | null;
+  termsSnapshot?: string | null;
   notes?: string | null;
   status: string;
   customer: PosCustomer | null;
@@ -142,6 +143,7 @@ interface OpenQuoteRow {
   balanceForeign?: number;
   reference?: string | null;
   reason?: string | null;
+  terms?: string | null;
   notes?: string | null;
   salesCode?: string | null;
   customerId: string;
@@ -184,6 +186,7 @@ interface UnifiedPosDocItem {
   tenderedForeign?: number;
   changeForeign?: number;
   paymentSummary: string;
+  terms?: string | null;
   notes?: string | null;
   reference?: string | null;
   customerId?: string | null;
@@ -297,7 +300,12 @@ export default function PosPage() {
   const [showRecallReceipts, setShowRecallReceipts] = useState(false);
   const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
   const [savingCustomer, setSavingCustomer] = useState(false);
-  const [quotePreview, setQuotePreview] = useState<Parameters<typeof A4DocumentPrintout>[0]['doc'] | null>(null);
+  const [quotePreview, setQuotePreview] = useState<PrintableSalesDoc | null>(null);
+  const [quotePreviewMeta, setQuotePreviewMeta] = useState<{
+    posSaleId?: string | null;
+    salesDocumentId?: string | null;
+  } | null>(null);
+  const [thermalPaperPreview, setThermalPaperPreview] = useState<'80mm' | '58mm'>('80mm');
   const [showWirelessPrinterModal, setShowWirelessPrinterModal] = useState(false);
 
   const [cart, setCart] = useState<
@@ -742,79 +750,348 @@ export default function PosPage() {
     });
   }, []);
 
-  const printThermalReceipt = useCallback((sale: PosSaleRow) => {
-    const tpl = session?.company.invoiceTemplateJson;
-    const defaultPosProfile = tpl?.printers?.find((p) => p.role === 'POS' && p.isDefaultPos);
-    if (defaultPosProfile?.connection === 'BLUETOOTH') {
-      const compTitle = session?.company.tradingName || session?.company.name || '263 POS';
-      void sendEscPosOverBluetooth([
-        compTitle,
-        `${sale.saleType === 'REFUND' ? 'CREDIT NOTE / RETURN' : 'TAX INVOICE RECEIPT'}`,
-        `No: ${sale.receiptNumber}  ${new Date(sale.saleDate).toLocaleString()}`,
-        `Customer: ${sale.customer?.name ?? 'CASH / Walk-In'}`,
-        '--------------------------------',
-        ...sale.lines.map((l) => `${l.qty}x ${l.description}  ${formatMoney(l.lineTotalForeign, sale.currencyCode)}`),
-        '--------------------------------',
-        `TOTAL: ${formatMoney(sale.totalForeign, sale.currencyCode)}`,
-        ...sale.payments.map((p) => `${p.paymentMethod}: ${formatMoney(p.amountForeign, sale.currencyCode)}`),
-        `Tendered: ${formatMoney(sale.tenderedForeign, sale.currencyCode)} | Change: ${formatMoney(sale.changeForeign, sale.currencyCode)}`,
-        'Thank you for supporting local business!',
-      ]);
-    }
-    const win = window.open('', '_blank', 'width=390,height=680');
-    if (!win) return;
-    const compName = session?.company
-      ? resolveDocumentBrandTitle(session.company)
-      : '263 POS';
-    const posPaper = tpl?.posPaperSize ?? '80mm';
-    const posPrinter = tpl?.posPrinterName;
-    const marginMm = Math.max(2, Math.min(12, Number(tpl?.printMarginMm ?? 4)));
-    const fontPx =
-      tpl?.receiptFontScale === 'COMPACT' ? '10px' : tpl?.receiptFontScale === 'LARGE' ? '14px' : '12px';
-    const showLogo = tpl?.showLogoOnReceipt !== false && Boolean(session?.company.logoUrl);
-    const showTax = tpl?.showTaxBreakdown !== false;
-    const widthMm = posPaper === '58mm' ? '52mm' : posPaper === 'A4' ? '190mm' : '72mm';
-    const pageCss = posPaper === '58mm' ? '58mm auto' : posPaper === 'A4' ? 'A4 portrait' : '80mm auto';
-    const linesHtml = sale.lines
-      .map(
-        (l) =>
-          `<div style="display:flex;justify-content:space-between;margin:3px 0;"><span>${l.qty}x ${l.description}</span><span>${formatMoney(l.lineTotalForeign, sale.currencyCode)}</span></div>`
-      )
-      .join('');
-    const paysHtml = sale.payments
-      .map(
-        (p) =>
-          `<div style="display:flex;justify-content:space-between;"><span>${p.paymentMethod}</span><span>${formatMoney(p.amountForeign, sale.currencyCode)}</span></div>`
-      )
-      .join('');
-    win.document.write(`
-      <html><head><title>Receipt ${sale.receiptNumber}${posPrinter ? ` — ${posPrinter}` : ''}</title>
-      <style>@page{margin:${marginMm}mm;size:${pageCss};}body{font-family:monospace;font-size:${fontPx};width:${widthMm};margin:0 auto;color:#000;}</style>
-      </head><body>
-        <div style="text-align:center;border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;">
-          ${showLogo && session?.company.logoUrl ? `<img src="${session.company.logoUrl}" alt="logo" style="max-height:36px;margin:0 auto 4px auto;display:block;object-fit:contain;" />` : ''}
-          <strong style="font-size:14px;">${compName}</strong><br/>
-          ${session?.company.address1 ?? ''} ${session?.company.city ?? ''}<br/>
-          ${session?.company.phone ?? ''}${showTax ? ` | TIN:${session?.company.taxNumber ?? '-'}` : ''}<br/>
-          <strong>${sale.saleType === 'REFUND' ? 'CREDIT NOTE / RETURN' : 'TAX INVOICE RECEIPT'}</strong><br/>
-          No: ${sale.receiptNumber} | ${new Date(sale.saleDate).toLocaleString()}
-          ${posPrinter ? `<div style="font-size:9px;color:#555;margin-top:2px;">Printer: ${posPrinter} (${posPaper})</div>` : ''}
-        </div>
-        <div>Customer: ${sale.customer?.name ?? 'CASH / Walk-In'}</div>
-        ${sale.salesmanCode ? `<div>Salesman: ${sale.salesmanCode} ${sale.salesmanName ?? ''}</div>` : ''}
-        <div style="border-top:1px dashed #000;border-bottom:1px dashed #000;padding:6px 0;margin:6px 0;">${linesHtml}</div>
-        ${showTax && sale.taxForeign > 0 ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>Subtotal Excl VAT</span><span>${formatMoney(sale.subtotalForeign, sale.currencyCode)}</span></div><div style="display:flex;justify-content:space-between;font-size:11px;"><span>VAT</span><span>${formatMoney(sale.taxForeign, sale.currencyCode)}</span></div>` : ''}
-        <div style="display:flex;justify-content:space-between;font-weight:bold;font-size:14px;margin-top:2px;"><span>TOTAL</span><span>${formatMoney(sale.totalForeign, sale.currencyCode)}</span></div>
-        <div style="font-size:11px;margin-top:4px;">${paysHtml}</div>
-        <div style="display:flex;justify-content:space-between;margin-top:4px;"><span>Tendered:</span><span>${formatMoney(sale.tenderedForeign, sale.currencyCode)}</span></div>
-        <div style="display:flex;justify-content:space-between;"><span>Change:</span><span>${formatMoney(sale.changeForeign, sale.currencyCode)}</span></div>
-        <div style="text-align:center;border-top:1px dashed #000;margin-top:8px;padding-top:6px;font-size:11px;">Thank you for supporting local business!</div>
-      </body></html>
-    `);
-    win.document.close();
-    win.focus();
-    win.print();
-  }, [session]);
+  const posSaleToPrintableDoc = useCallback(
+    (sale: PosSaleRow): PrintableSalesDoc => {
+      const docTypeMapped = sale.saleType === 'REFUND' ? 'CREDIT_NOTE' : 'TAX_INVOICE';
+      const isCredit = sale.payments.some((p) => p.paymentMethod === 'CREDIT_ACCOUNT');
+      const termsResolved =
+        sale.termsSnapshot ||
+        session?.company.termsText ||
+        session?.company.invoiceTemplateJson?.footerNote ||
+        '';
+      return {
+        docNumber: sale.receiptNumber,
+        docType: docTypeMapped,
+        docDate: sale.saleDate,
+        currencyCode: sale.currencyCode,
+        pricingMode: 'INCLUSIVE',
+        subtotalForeign: sale.subtotalForeign,
+        taxForeign: sale.taxForeign,
+        totalForeign: sale.totalForeign,
+        amountPaidForeign: isCredit ? 0 : sale.totalForeign,
+        balanceForeign: isCredit ? sale.totalForeign : 0,
+        tenderedForeign: sale.tenderedForeign,
+        changeForeign: sale.changeForeign,
+        terms: termsResolved,
+        notes: sale.notes,
+        reference: sale.payments.map((p) => p.paymentMethod).join(' + ') || 'POS',
+        salesCode: sale.salesmanCode ?? null,
+        preparedBy: sale.salesmanName ?? session?.user.name ?? null,
+        payments: sale.payments,
+        customerSnapshotJson: sale.salesmanName
+          ? {
+              salesRep: `${sale.salesmanCode ?? ''} ${sale.salesmanName}`.trim(),
+            }
+          : null,
+        customer: sale.customer ?? {
+          code: 'CASHUS',
+          name: 'Walk-In POS Customer',
+        },
+        lines: sale.lines.map((l) => {
+          const rate = l.taxRate ?? 0;
+          const excl =
+            rate > 0
+              ? Number((l.lineTotalForeign / (1 + rate / 100)).toFixed(2))
+              : l.lineTotalForeign;
+          return {
+            itemCode: l.itemCode,
+            description: l.description,
+            unit: 'Each',
+            qty: l.qty,
+            unitPriceForeign: l.unitPriceForeign,
+            discountPct: l.discountPct ?? 0,
+            taxRate: rate,
+            lineSubtotalForeign: excl,
+            lineTaxForeign: Number((l.lineTotalForeign - excl).toFixed(2)),
+            lineTotalForeign: l.lineTotalForeign,
+          };
+        }),
+      };
+    },
+    [session]
+  );
+
+  const logDocumentGeneration = useCallback(
+    async (params: {
+      posSaleId?: string | null;
+      salesDocumentId?: string | null;
+      docData?: PrintableSalesDoc;
+      format: 'THERMAL_80MM' | 'THERMAL_58MM' | 'A4_PRINT' | 'A4_PDF' | 'PREVIEW';
+      isReprint?: boolean;
+    }) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (!params.posSaleId && !params.salesDocumentId && !params.docData) return;
+      try {
+        await fetch('/api/documents/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            posSaleId: params.posSaleId ?? null,
+            salesDocumentId: params.salesDocumentId ?? null,
+            docData: !params.posSaleId && !params.salesDocumentId ? params.docData : undefined,
+            format: params.format,
+            isReprint: params.isReprint ?? false,
+          }),
+        });
+      } catch {
+        // Non-blocking audit log when offline
+      }
+    },
+    []
+  );
+
+  const printThermalReceipt = useCallback(
+    (sale: PosSaleRow, paperOverride?: '80mm' | '58mm', isReprint = false) => {
+      const tpl = session?.company.invoiceTemplateJson;
+      const defaultPosProfile = tpl?.printers?.find((p) => p.role === 'POS' && p.isDefaultPos);
+      const posPaper: '80mm' | '58mm' =
+        paperOverride ?? (tpl?.posPaperSize === '58mm' ? '58mm' : '80mm');
+      const resolvedTerms =
+        sale.termsSnapshot ||
+        session?.company.termsText ||
+        tpl?.footerNote ||
+        '';
+      const termsHtmlBlock = resolvedTerms
+        ? `<div style="border-top:1px dashed #000;margin-top:6px;padding-top:5px;font-size:10px;"><div style="font-weight:bold;margin-bottom:2px;">Terms &amp; Conditions</div>${resolvedTerms
+            .split(/\r?\n/)
+            .filter(Boolean)
+            .map((t) => `<div>${t}</div>`)
+            .join('')}</div>`
+        : '';
+
+      if (sale.id && !sale.id.startsWith('offline_')) {
+        void logDocumentGeneration({
+          posSaleId: sale.id,
+          format: posPaper === '58mm' ? 'THERMAL_58MM' : 'THERMAL_80MM',
+          isReprint,
+        });
+      }
+
+      if (defaultPosProfile?.connection === 'BLUETOOTH') {
+        const compTitle = session?.company
+          ? resolveDocumentBrandTitle(session.company)
+          : '263 POS';
+        void sendEscPosOverBluetooth([
+          compTitle,
+          `${sale.saleType === 'REFUND' ? 'CREDIT NOTE / RETURN' : 'TAX INVOICE RECEIPT'}`,
+          `No: ${sale.receiptNumber}  ${new Date(sale.saleDate).toLocaleString()}`,
+          `Customer: ${sale.customer?.name ?? 'CASH / Walk-In'}`,
+          '--------------------------------',
+          ...sale.lines.map(
+            (l) => `${l.qty}x ${l.description}  ${formatMoney(l.lineTotalForeign, sale.currencyCode)}`
+          ),
+          '--------------------------------',
+          `TOTAL: ${formatMoney(sale.totalForeign, sale.currencyCode)}`,
+          ...sale.payments.map(
+            (p) => `${p.paymentMethod}: ${formatMoney(p.amountForeign, sale.currencyCode)}`
+          ),
+          `Tendered: ${formatMoney(sale.tenderedForeign, sale.currencyCode)} | Change: ${formatMoney(sale.changeForeign, sale.currencyCode)}`,
+          ...(resolvedTerms ? ['--------------------------------', resolvedTerms] : []),
+          'Powered by 263 Smart Books',
+          '263smartbooks.co.zw | 0717761048',
+        ]);
+      }
+
+      const win = window.open('', '_blank', 'width=390,height=680');
+      if (!win) return;
+      const compName = session?.company
+        ? resolveDocumentBrandTitle(session.company)
+        : '263 POS';
+      const posPrinter = tpl?.posPrinterName;
+      const marginMm = Math.max(2, Math.min(12, Number(tpl?.printMarginMm ?? 4)));
+      const fontPx =
+        posPaper === '58mm'
+          ? '10px'
+          : tpl?.receiptFontScale === 'COMPACT'
+            ? '10px'
+            : tpl?.receiptFontScale === 'LARGE'
+              ? '14px'
+              : '12px';
+      const showLogo = tpl?.showLogoOnReceipt !== false && Boolean(session?.company.logoUrl);
+      const showTax = tpl?.showTaxBreakdown !== false;
+      const widthMm = posPaper === '58mm' ? '52mm' : '72mm';
+      const pageCss = posPaper === '58mm' ? '58mm auto' : '80mm auto';
+      const linesHtml = sale.lines
+        .map(
+          (l) =>
+            `<div style="display:flex;justify-content:space-between;margin:3px 0;"><span>${l.qty}x ${l.description}</span><span>${formatMoney(l.lineTotalForeign, sale.currencyCode)}</span></div>`
+        )
+        .join('');
+      const paysHtml = sale.payments
+        .map(
+          (p) =>
+            `<div style="display:flex;justify-content:space-between;"><span>${p.paymentMethod}</span><span>${formatMoney(p.amountForeign, sale.currencyCode)}</span></div>`
+        )
+        .join('');
+      win.document.write(`
+        <html><head><title>Receipt ${sale.receiptNumber}${posPrinter ? ` — ${posPrinter}` : ''}</title>
+        <style>@page{margin:${marginMm}mm;size:${pageCss};}body{font-family:monospace;font-size:${fontPx};width:${widthMm};margin:0 auto;color:#000;}</style>
+        </head><body>
+          <div style="text-align:center;border-bottom:1px dashed #000;padding-bottom:6px;margin-bottom:6px;">
+            ${showLogo && session?.company.logoUrl ? `<img src="${session.company.logoUrl}" alt="logo" style="max-height:36px;margin:0 auto 4px auto;display:block;object-fit:contain;" />` : ''}
+            <strong style="font-size:14px;">${compName}</strong><br/>
+            ${session?.company.address1 ?? ''} ${session?.company.city ?? ''}<br/>
+            ${session?.company.phone ?? ''}${showTax ? ` | TIN:${session?.company.taxNumber ?? '-'}` : ''}<br/>
+            <strong>${sale.saleType === 'REFUND' ? 'CREDIT NOTE / RETURN' : 'TAX INVOICE RECEIPT'}</strong><br/>
+            No: ${sale.receiptNumber} | ${new Date(sale.saleDate).toLocaleString()}
+            ${posPrinter ? `<div style="font-size:9px;color:#555;margin-top:2px;">Printer: ${posPrinter} (${posPaper})</div>` : ''}
+          </div>
+          <div>Customer: ${sale.customer?.name ?? 'CASH / Walk-In'}</div>
+          ${sale.salesmanCode ? `<div>Cashier / Rep: ${sale.salesmanCode} ${sale.salesmanName ?? ''}</div>` : ''}
+          <div style="border-top:1px dashed #000;border-bottom:1px dashed #000;padding:6px 0;margin:6px 0;">${linesHtml}</div>
+          ${showTax && sale.taxForeign > 0 ? `<div style="display:flex;justify-content:space-between;font-size:11px;"><span>Subtotal Excl VAT</span><span>${formatMoney(sale.subtotalForeign, sale.currencyCode)}</span></div><div style="display:flex;justify-content:space-between;font-size:11px;"><span>VAT</span><span>${formatMoney(sale.taxForeign, sale.currencyCode)}</span></div>` : ''}
+          <div style="display:flex;justify-content:space-between;font-weight:bold;font-size:14px;margin-top:2px;"><span>TOTAL</span><span>${formatMoney(sale.totalForeign, sale.currencyCode)}</span></div>
+          <div style="font-size:11px;margin-top:4px;">${paysHtml}</div>
+          <div style="display:flex;justify-content:space-between;margin-top:4px;"><span>Tendered:</span><span>${formatMoney(sale.tenderedForeign, sale.currencyCode)}</span></div>
+          <div style="display:flex;justify-content:space-between;"><span>Change:</span><span>${formatMoney(sale.changeForeign, sale.currencyCode)}</span></div>
+          ${termsHtmlBlock}
+          <div style="text-align:center;border-top:1px dashed #000;margin-top:8px;padding-top:6px;font-size:10px;">
+            <strong style="color:#1e40af;">Powered by 263 Smart Books</strong><br/>
+            263smartbooks.co.zw | 0717761048
+          </div>
+        </body></html>
+      `);
+      win.document.close();
+      win.focus();
+      win.print();
+    },
+    [session, logDocumentGeneration]
+  );
+
+  const openPosA4Preview = useCallback(
+    (
+      printableDoc: PrintableSalesDoc,
+      meta?: { posSaleId?: string | null; salesDocumentId?: string | null },
+      opts?: { autoPrint?: boolean; isReprint?: boolean }
+    ) => {
+      setQuotePreview(printableDoc);
+      setQuotePreviewMeta(meta ?? null);
+      setPosEmailTo(printableDoc.customer?.email || '');
+      if (meta?.posSaleId || meta?.salesDocumentId) {
+        void logDocumentGeneration({
+          posSaleId: meta.posSaleId,
+          salesDocumentId: meta.salesDocumentId,
+          format: opts?.autoPrint ? 'A4_PRINT' : 'PREVIEW',
+          isReprint: opts?.isReprint,
+        });
+      }
+      if (opts?.autoPrint) {
+        setTimeout(() => window.print(), 250);
+      }
+    },
+    [logDocumentGeneration]
+  );
+
+  const downloadPosA4Pdf = useCallback(
+    async (
+      printableDoc: PrintableSalesDoc,
+      meta?: { posSaleId?: string | null; salesDocumentId?: string | null },
+      isReprint = false
+    ) => {
+      if (!session) return;
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        (meta?.posSaleId || meta?.salesDocumentId)
+      ) {
+        try {
+          const qs = new URLSearchParams({
+            format: 'A4_PDF',
+            download: '1',
+            isReprint: isReprint ? '1' : '0',
+          });
+          if (meta.posSaleId) qs.set('posSaleId', meta.posSaleId);
+          if (meta.salesDocumentId) qs.set('salesDocumentId', meta.salesDocumentId);
+          const res = await fetch(`/api/documents/generate?${qs.toString()}`);
+          if (res.ok) {
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${printableDoc.docNumber}.pdf`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+            notify(`Downloaded A4 PDF ${printableDoc.docNumber}.pdf`);
+            return;
+          }
+        } catch {
+          // Fallback to client-side jsPDF if server request interrupted
+        }
+      }
+      await generateSalesDocumentPdf(printableDoc, session.company);
+      notify(`Saved A4 PDF ${printableDoc.docNumber}.pdf`);
+    },
+    [session, notify]
+  );
+
+  const handleCompletedSaleOutput = useCallback(
+    (sale: PosSaleRow) => {
+      const preferred = session?.company.invoiceTemplateJson?.posPaperSize ?? '80mm';
+      if (preferred === 'A4') {
+        openPosA4Preview(posSaleToPrintableDoc(sale), { posSaleId: sale.id }, { autoPrint: true });
+      } else {
+        printThermalReceipt(sale, preferred === '58mm' ? '58mm' : '80mm');
+      }
+    },
+    [session, openPosA4Preview, posSaleToPrintableDoc, printThermalReceipt]
+  );
+
+  const emailPosSale = useCallback(
+    async (
+      printableDoc: PrintableSalesDoc,
+      emailFormat: 'A4_PDF' | 'THERMAL_RECEIPT' = 'A4_PDF',
+      meta?: { posSaleId?: string | null; salesDocumentId?: string | null },
+      explicitRecipient?: string
+    ) => {
+      if (!session) return;
+      const candidate = (explicitRecipient ?? posEmailTo).trim() ||
+        printableDoc.customer?.email ||
+        window.prompt(`Enter customer email to send ${printableDoc.docNumber}:`) ||
+        '';
+      if (!candidate.trim()) {
+        notify('Enter a valid customer email address.', 'error');
+        return;
+      }
+      setSendingDocEmail(true);
+      try {
+        const pdfDataUri =
+          emailFormat === 'A4_PDF' && !meta?.posSaleId && !meta?.salesDocumentId
+            ? await generateSalesDocumentPdf(printableDoc, session.company, { returnDataUri: true })
+            : undefined;
+        const res = await fetch('/api/documents/email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            toEmail: candidate.trim(),
+            entityId: meta?.salesDocumentId ?? null,
+            posSaleId: meta?.posSaleId ?? null,
+            docNumber: printableDoc.docNumber,
+            docType: printableDoc.docType,
+            emailFormat,
+            totalFormatted: formatMoney(printableDoc.totalForeign, printableDoc.currencyCode),
+            customerName: printableDoc.customer?.name || 'Customer',
+            pdfBase64: pdfDataUri ?? null,
+          }),
+        });
+        const d = await res.json();
+        if (!res.ok) {
+          notify(d.error ?? 'Failed to email document', 'error');
+        } else if (d.delivered) {
+          notify(`Document ${printableDoc.docNumber} emailed to ${candidate.trim()}.`);
+        } else if (d.mailtoFallback) {
+          window.open(d.mailtoFallback, '_blank');
+          notify('Opened your mail client to finish sending this document.', 'info');
+        } else {
+          notify(`Email logged for ${candidate.trim()} (server mail key not active).`, 'info');
+        }
+      } finally {
+        setSendingDocEmail(false);
+      }
+    },
+    [session, posEmailTo, notify]
+  );
 
   const savePosQuotation = useCallback(async () => {
     if (cart.length === 0) {
@@ -1050,7 +1327,7 @@ export default function PosPage() {
       }
       notify(`Tax Invoice ${data.sale.receiptNumber} completed.`);
       setLastReceipt(data.sale);
-      printThermalReceipt(data.sale);
+      handleCompletedSaleOutput(data.sale);
       setCart([]);
       setRecalledQuoteId(null);
       clearTenders();
@@ -1058,7 +1335,7 @@ export default function PosPage() {
     } catch {
       await queueOfflineSale();
     }
-  }, [openShift, cart, enteredPayments, totalTenderedEntered, cartTotals.total, customerId, recalledQuoteId, salesmanCode, salesmanName, posCurrency, session, overallDiscountPct, canOverridePriceOrDiscount, cardSwipeRef, custDetails.name, orderNumber, offlineQueue, notify, loadPos, printThermalReceipt, clearTenders]);
+  }, [openShift, cart, enteredPayments, totalTenderedEntered, cartTotals.total, customerId, recalledQuoteId, salesmanCode, salesmanName, posCurrency, session, overallDiscountPct, canOverridePriceOrDiscount, cardSwipeRef, custDetails.name, orderNumber, offlineQueue, notify, loadPos, handleCompletedSaleOutput, clearTenders]);
 
   const processTender = useCallback(
     async (method: TenderMethod) => {
@@ -1186,7 +1463,7 @@ export default function PosPage() {
           }
           notify(`Tax Invoice ${data.sale.receiptNumber} completed (Card • Ref ${enteredRef.trim()}).`);
           setLastReceipt(data.sale);
-          printThermalReceipt(data.sale);
+          handleCompletedSaleOutput(data.sale);
           setCart([]);
           setRecalledQuoteId(null);
           clearTenders();
@@ -1293,7 +1570,7 @@ export default function PosPage() {
         }
         notify(`Tax Invoice ${data.sale.receiptNumber} completed (${method}).`);
         setLastReceipt(data.sale);
-        printThermalReceipt(data.sale);
+        handleCompletedSaleOutput(data.sale);
         setCart([]);
         setRecalledQuoteId(null);
         clearTenders();
@@ -1302,7 +1579,7 @@ export default function PosPage() {
         await queueSingleOffline();
       }
     },
-    [openShift, cart, mode, customerId, recalledQuoteId, cartTotals.total, enteredPayments.length, tenderAmounts, submitSplitSale, salesmanCode, salesmanName, posCurrency, session, overallDiscountPct, canOverridePriceOrDiscount, cardSwipeRef, custDetails, orderNumber, offlineQueue, notify, loadPos, printThermalReceipt, clearTenders]
+    [openShift, cart, mode, customerId, recalledQuoteId, cartTotals.total, enteredPayments.length, tenderAmounts, submitSplitSale, salesmanCode, salesmanName, posCurrency, session, overallDiscountPct, canOverridePriceOrDiscount, cardSwipeRef, custDetails, orderNumber, offlineQueue, notify, loadPos, handleCompletedSaleOutput, clearTenders]
   );
 
   const unifiedPosDocuments = useMemo<UnifiedPosDocItem[]>(() => {
@@ -1336,6 +1613,7 @@ export default function PosPage() {
           amountPaidForeign: Number(d.amountPaidForeign ?? 0),
           balanceForeign: Number(d.balanceForeign ?? 0),
           paymentSummary: d.reference || mappedType.replace('_', ' '),
+          terms: d.terms ?? null,
           notes: d.notes ?? null,
           reference: d.reference ?? null,
           customerId: d.customerId,
@@ -1387,6 +1665,7 @@ export default function PosPage() {
         tenderedForeign: Number(s.tenderedForeign),
         changeForeign: Number(s.changeForeign),
         paymentSummary: s.payments.map((p) => p.paymentMethod).join(' + ') || 'CASH',
+        terms: s.termsSnapshot ?? null,
         notes: s.notes ?? null,
         reference: s.payments.map((p) => p.paymentMethod).join(' + ') || 'POS',
         customerId: s.customer?.id ?? null,
@@ -1417,7 +1696,7 @@ export default function PosPage() {
     );
   }, [posDocuments, sales]);
 
-  const toPrintableSalesDoc = (doc: UnifiedPosDocItem): Parameters<typeof A4DocumentPrintout>[0]['doc'] => ({
+  const toPrintableSalesDoc = (doc: UnifiedPosDocItem): PrintableSalesDoc => ({
     docNumber: doc.docNumber,
     docType: doc.docType,
     docDate: doc.docDate,
@@ -1428,9 +1707,17 @@ export default function PosPage() {
     totalForeign: doc.totalForeign,
     amountPaidForeign: doc.amountPaidForeign,
     balanceForeign: doc.balanceForeign,
+    tenderedForeign: doc.tenderedForeign,
+    changeForeign: doc.changeForeign,
+    terms:
+      doc.terms ||
+      session?.company.termsText ||
+      session?.company.invoiceTemplateJson?.footerNote ||
+      '',
     notes: doc.notes,
     reference: doc.reference,
     salesCode: doc.salesRep || null,
+    payments: doc.rawPosSale?.payments,
     customerSnapshotJson: doc.customerSnapshotJson ?? null,
     customer: doc.customer ?? { code: doc.accountCode, name: doc.accountName, phone: doc.telephone },
     lines: doc.lines.map((l) => ({
@@ -1868,7 +2155,7 @@ export default function PosPage() {
       }
       notify(`Sale ${data.sale.receiptNumber} completed!`);
       setLastReceipt(data.sale);
-      printThermalReceipt(data.sale);
+      handleCompletedSaleOutput(data.sale);
       setCart([]);
       setRecalledQuoteId(null);
       setQuickCashGiven('');
@@ -1900,7 +2187,7 @@ export default function PosPage() {
     offlineQueue,
     notify,
     clearTenders,
-    printThermalReceipt,
+    handleCompletedSaleOutput,
     loadPos,
   ]);
 
@@ -2479,44 +2766,106 @@ export default function PosPage() {
                   </div>
 
                   {/* Modal Footer Actions */}
-                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     {activeDoc && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (session) {
-                              void generateSalesDocumentPdf(toPrintableSalesDoc(activeDoc), session.company);
-                            }
-                          }}
-                          className="px-3.5 py-1.5 rounded border border-slate-400 bg-white dark:bg-slate-800 font-bold hover:bg-slate-50 inline-flex items-center gap-1"
-                        >
-                          <Download className="h-3.5 w-3.5" /> PDF
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (reprintTab === 'RECEIPTS' && activeDoc.rawPosSale) {
-                              printThermalReceipt(activeDoc.rawPosSale);
-                            } else {
-                              setQuotePreview(toPrintableSalesDoc(activeDoc));
-                              setShowReprintModal(false);
-                              setTimeout(() => window.print(), 250);
-                            }
-                          }}
-                          className="px-6 py-1.5 rounded bg-[#0f172a] hover:bg-slate-800 text-white font-bold inline-flex items-center gap-1.5 shadow-xs"
-                        >
-                          <Printer className="h-3.5 w-3.5" /> Print
-                        </button>
-                      </>
+                      <div className="flex items-center gap-1.5 text-[11px]">
+                        <span className="font-semibold text-slate-600 dark:text-slate-300">Paper:</span>
+                        {(['80mm', '58mm'] as const).map((sz) => (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => setThermalPaperPreview(sz)}
+                            className={`px-2 py-1 rounded border font-bold ${
+                              thermalPaperPreview === sz
+                                ? 'bg-blue-700 text-white border-blue-700'
+                                : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700'
+                            }`}
+                          >
+                            {sz}
+                          </button>
+                        ))}
+                      </div>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setShowReprintModal(false)}
-                      className="px-5 py-1.5 rounded border border-slate-400 bg-white dark:bg-slate-800 font-bold hover:bg-slate-50"
-                    >
-                      Close
-                    </button>
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {activeDoc && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              openPosA4Preview(
+                                toPrintableSalesDoc(activeDoc),
+                                activeDoc.rawPosSale
+                                  ? { posSaleId: activeDoc.rawPosSale.id }
+                                  : { salesDocumentId: activeDoc.rawId },
+                                { isReprint: true }
+                              );
+                              setShowReprintModal(false);
+                            }}
+                            className="px-3 py-1.5 rounded border border-slate-400 bg-white dark:bg-slate-800 font-bold hover:bg-slate-50 inline-flex items-center gap-1"
+                          >
+                            <FileText className="h-3.5 w-3.5" /> Preview A4
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void downloadPosA4Pdf(
+                                toPrintableSalesDoc(activeDoc),
+                                activeDoc.rawPosSale
+                                  ? { posSaleId: activeDoc.rawPosSale.id }
+                                  : { salesDocumentId: activeDoc.rawId },
+                                true
+                              )
+                            }
+                            className="px-3.5 py-1.5 rounded border border-blue-600 text-blue-700 dark:text-blue-300 bg-white dark:bg-slate-800 font-bold hover:bg-blue-50 inline-flex items-center gap-1"
+                          >
+                            <Download className="h-3.5 w-3.5" /> Save A4 PDF
+                          </button>
+                          <button
+                            type="button"
+                            disabled={sendingDocEmail}
+                            onClick={() =>
+                              void emailPosSale(
+                                toPrintableSalesDoc(activeDoc),
+                                'A4_PDF',
+                                activeDoc.rawPosSale
+                                  ? { posSaleId: activeDoc.rawPosSale.id }
+                                  : { salesDocumentId: activeDoc.rawId }
+                              )
+                            }
+                            className="px-3 py-1.5 rounded border border-emerald-600 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-slate-800 font-bold hover:bg-emerald-50 inline-flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <Mail className="h-3.5 w-3.5" /> Email PDF
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (reprintTab === 'RECEIPTS' && activeDoc.rawPosSale) {
+                                printThermalReceipt(activeDoc.rawPosSale, thermalPaperPreview, true);
+                              } else {
+                                openPosA4Preview(
+                                  toPrintableSalesDoc(activeDoc),
+                                  activeDoc.rawPosSale
+                                    ? { posSaleId: activeDoc.rawPosSale.id }
+                                    : { salesDocumentId: activeDoc.rawId },
+                                  { autoPrint: true, isReprint: true }
+                                );
+                                setShowReprintModal(false);
+                              }
+                            }}
+                            className="px-5 py-1.5 rounded bg-[#0f172a] hover:bg-slate-800 text-white font-bold inline-flex items-center gap-1.5 shadow-xs"
+                          >
+                            <Printer className="h-3.5 w-3.5" /> {reprintTab === 'RECEIPTS' ? `Print ${thermalPaperPreview}` : 'Print A4'}
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowReprintModal(false)}
+                        className="px-4 py-1.5 rounded border border-slate-400 bg-white dark:bg-slate-800 font-bold hover:bg-slate-50"
+                      >
+                        Close
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -2884,58 +3233,63 @@ export default function PosPage() {
               <button
                 type="button"
                 disabled={sendingDocEmail || !posEmailTo.trim()}
-                onClick={async () => {
-                  setSendingDocEmail(true);
-                  try {
-                    const pdfDataUri = await generateSalesDocumentPdf(quotePreview, session.company, {
-                      returnDataUri: true,
-                    });
-                    const res = await fetch('/api/documents/email', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        toEmail: posEmailTo.trim(),
-                        docNumber: quotePreview.docNumber,
-                        docType: quotePreview.docType,
-                        totalFormatted: formatMoney(quotePreview.totalForeign, quotePreview.currencyCode),
-                        customerName: quotePreview.customer?.name || 'Customer',
-                        pdfBase64: pdfDataUri,
-                      }),
-                    });
-                    const d = await res.json();
-                    if (!res.ok) {
-                      notify(d.error ?? 'Failed to email document', 'error');
-                    } else if (d.delivered) {
-                      notify(`Document ${quotePreview.docNumber} emailed to ${posEmailTo.trim()}.`);
-                    } else if (d.mailtoFallback) {
-                      window.open(d.mailtoFallback, '_blank');
-                      notify('Opened your mail client to finish sending this document.', 'info');
-                    }
-                  } finally {
-                    setSendingDocEmail(false);
-                  }
-                }}
+                onClick={() =>
+                  void emailPosSale(
+                    quotePreview,
+                    'A4_PDF',
+                    quotePreviewMeta ?? undefined,
+                    posEmailTo.trim()
+                  )
+                }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 text-white disabled:opacity-50"
               >
-                <Mail className="h-3.5 w-3.5" /> {sendingDocEmail ? 'Sending...' : 'Send Email'}
+                <Mail className="h-3.5 w-3.5" /> {sendingDocEmail ? 'Sending...' : 'Email A4 PDF'}
               </button>
               <button
                 type="button"
-                onClick={() => void generateSalesDocumentPdf(quotePreview, session.company)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#EC008C] text-white"
+                disabled={sendingDocEmail || !posEmailTo.trim() || !quotePreviewMeta?.posSaleId}
+                onClick={() =>
+                  void emailPosSale(
+                    quotePreview,
+                    'THERMAL_RECEIPT',
+                    quotePreviewMeta ?? undefined,
+                    posEmailTo.trim()
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-emerald-600 text-emerald-700 dark:text-emerald-300 disabled:opacity-40"
               >
-                <Download className="h-3.5 w-3.5" /> Download PDF
+                <Receipt className="h-3.5 w-3.5" /> Email Receipt
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() => void downloadPosA4Pdf(quotePreview, quotePreviewMeta ?? undefined)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 text-white"
+              >
+                <Download className="h-3.5 w-3.5" /> Save A4 PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (quotePreviewMeta?.posSaleId || quotePreviewMeta?.salesDocumentId) {
+                    void logDocumentGeneration({
+                      posSaleId: quotePreviewMeta.posSaleId,
+                      salesDocumentId: quotePreviewMeta.salesDocumentId,
+                      format: 'A4_PRINT',
+                      isReprint: true,
+                    });
+                  }
+                  window.print();
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white"
               >
                 <Printer className="h-3.5 w-3.5" /> Print A4
               </button>
               <button
                 type="button"
-                onClick={() => setQuotePreview(null)}
+                onClick={() => {
+                  setQuotePreview(null);
+                  setQuotePreviewMeta(null);
+                }}
                 className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700"
               >
                 <X className="h-4 w-4" />
@@ -3194,20 +3548,89 @@ export default function PosPage() {
             )}
           </div>
 
-          {/* Last Completed Sale Quick Receipt Strip */}
+          {/* Last Completed Sale Quick Receipt & A4 / PDF Action Strip */}
           {lastReceipt && cart.length === 0 && (
-            <div className="rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-900 px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
+            <div className="rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-900 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-emerald-700 dark:text-emerald-300">
-                Last Sale: <strong>{lastReceipt.receiptNumber}</strong> ·{' '}
+                Completed: <strong className="font-mono-num">{lastReceipt.receiptNumber}</strong> ·{' '}
                 {formatMoney(lastReceipt.totalForeign, lastReceipt.currencyCode)}
               </span>
-              <button
-                type="button"
-                onClick={() => printThermalReceipt(lastReceipt)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 font-bold"
-              >
-                <Printer className="h-3.5 w-3.5" /> Reprint
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => printThermalReceipt(lastReceipt, '80mm', true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 font-bold"
+                >
+                  <Receipt className="h-3.5 w-3.5" /> 80mm
+                </button>
+                <button
+                  type="button"
+                  onClick={() => printThermalReceipt(lastReceipt, '58mm', true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 font-bold"
+                >
+                  <Receipt className="h-3.5 w-3.5" /> 58mm
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openPosA4Preview(
+                      posSaleToPrintableDoc(lastReceipt),
+                      { posSaleId: lastReceipt.id },
+                      { autoPrint: true, isReprint: true }
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 font-bold"
+                >
+                  <Printer className="h-3.5 w-3.5" /> Print A4
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void downloadPosA4Pdf(
+                      posSaleToPrintableDoc(lastReceipt),
+                      { posSaleId: lastReceipt.id },
+                      true
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold"
+                >
+                  <Download className="h-3.5 w-3.5" /> A4 PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openPosA4Preview(
+                      posSaleToPrintableDoc(lastReceipt),
+                      { posSaleId: lastReceipt.id },
+                      { autoPrint: false, isReprint: false }
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 font-bold"
+                >
+                  <FileText className="h-3.5 w-3.5" /> Preview
+                </button>
+                <button
+                  type="button"
+                  disabled={sendingDocEmail}
+                  onClick={() =>
+                    void emailPosSale(
+                      posSaleToPrintableDoc(lastReceipt),
+                      'A4_PDF',
+                      { posSaleId: lastReceipt.id }
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold disabled:opacity-50"
+                >
+                  <Mail className="h-3.5 w-3.5" /> Email PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenReprintModal('ALL')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 font-bold"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Reprint
+                </button>
+              </div>
             </div>
           )}
 
@@ -4232,7 +4655,7 @@ export default function PosPage() {
                   Delete Line &lt;Ctrl D&gt;
                 </button>
                 {lastReceipt && (
-                  <span className="inline-flex items-center gap-2 px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-black dark:text-white font-semibold">
+                  <span className="inline-flex flex-wrap items-center gap-1.5 px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-black dark:text-white font-semibold">
                     <span>
                       Last {lastReceipt.saleType === 'REFUND' ? 'Credit Note' : 'Tax Invoice'}:{' '}
                       <strong className="font-mono-num">{lastReceipt.receiptNumber}</strong> (
@@ -4240,67 +4663,70 @@ export default function PosPage() {
                     </span>
                     <button
                       type="button"
-                      onClick={() => printThermalReceipt(lastReceipt)}
+                      onClick={() => printThermalReceipt(lastReceipt, '80mm', true)}
                       className="text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-0.5 font-semibold"
                     >
-                      <Receipt className="h-3 w-3" /> 80mm Slip
+                      <Receipt className="h-3 w-3" /> 80mm
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        const docTypeMapped =
-                          lastReceipt.saleType === 'REFUND' ? 'CREDIT_NOTE' : 'TAX_INVOICE';
-                        const isCredit = lastReceipt.payments.some(
-                          (p) => p.paymentMethod === 'CREDIT_ACCOUNT'
-                        );
-                        setQuotePreview({
-                          docNumber: lastReceipt.receiptNumber,
-                          docType: docTypeMapped,
-                          docDate: lastReceipt.saleDate,
-                          currencyCode: lastReceipt.currencyCode,
-                          pricingMode: 'INCLUSIVE',
-                          subtotalForeign: lastReceipt.subtotalForeign,
-                          taxForeign: lastReceipt.taxForeign,
-                          totalForeign: lastReceipt.totalForeign,
-                          amountPaidForeign: isCredit ? 0 : lastReceipt.totalForeign,
-                          balanceForeign: isCredit ? lastReceipt.totalForeign : 0,
-                          notes: lastReceipt.notes,
-                          reference:
-                            lastReceipt.payments.map((p) => p.paymentMethod).join(' + ') || 'POS',
-                          salesCode: lastReceipt.salesmanCode ?? null,
-                          customerSnapshotJson: lastReceipt.salesmanName
-                            ? {
-                                salesRep: `${lastReceipt.salesmanCode ?? ''} ${lastReceipt.salesmanName}`.trim(),
-                              }
-                            : null,
-                          customer: lastReceipt.customer ?? {
-                            code: 'CASHUS',
-                            name: 'Walk-In POS Customer',
-                          },
-                          lines: lastReceipt.lines.map((l) => {
-                            const rate = l.taxRate ?? 0;
-                            const excl =
-                              rate > 0
-                                ? Number((l.lineTotalForeign / (1 + rate / 100)).toFixed(2))
-                                : l.lineTotalForeign;
-                            return {
-                              itemCode: l.itemCode,
-                              description: l.description,
-                              unit: 'Each',
-                              qty: l.qty,
-                              unitPriceForeign: l.unitPriceForeign,
-                              discountPct: l.discountPct ?? 0,
-                              taxRate: rate,
-                              lineSubtotalForeign: excl,
-                              lineTaxForeign: Number((l.lineTotalForeign - excl).toFixed(2)),
-                              lineTotalForeign: l.lineTotalForeign,
-                            };
-                          }),
-                        });
-                      }}
-                      className="text-blue-600 hover:underline inline-flex items-center gap-0.5"
+                      onClick={() => printThermalReceipt(lastReceipt, '58mm', true)}
+                      className="text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-0.5 font-semibold"
                     >
-                      <Printer className="h-3 w-3" /> A4 / PDF
+                      58mm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openPosA4Preview(
+                          posSaleToPrintableDoc(lastReceipt),
+                          { posSaleId: lastReceipt.id },
+                          { autoPrint: true, isReprint: true }
+                        )
+                      }
+                      className="text-blue-700 dark:text-blue-400 hover:underline inline-flex items-center gap-0.5"
+                    >
+                      <Printer className="h-3 w-3" /> Print A4
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void downloadPosA4Pdf(
+                          posSaleToPrintableDoc(lastReceipt),
+                          { posSaleId: lastReceipt.id },
+                          true
+                        )
+                      }
+                      className="text-blue-700 dark:text-blue-400 hover:underline inline-flex items-center gap-0.5"
+                    >
+                      <Download className="h-3 w-3" /> Save PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openPosA4Preview(
+                          posSaleToPrintableDoc(lastReceipt),
+                          { posSaleId: lastReceipt.id },
+                          { autoPrint: false, isReprint: false }
+                        )
+                      }
+                      className="text-slate-700 dark:text-slate-300 hover:underline inline-flex items-center gap-0.5"
+                    >
+                      Preview
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sendingDocEmail}
+                      onClick={() =>
+                        void emailPosSale(
+                          posSaleToPrintableDoc(lastReceipt),
+                          'A4_PDF',
+                          { posSaleId: lastReceipt.id }
+                        )
+                      }
+                      className="text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-0.5 disabled:opacity-50"
+                    >
+                      <Mail className="h-3 w-3" /> Email PDF
                     </button>
                   </span>
                 )}

@@ -246,6 +246,12 @@ export default function SettingsPage() {
   const [productSearch, setProductSearch] = useState('');
   const [savingRestrictions, setSavingRestrictions] = useState(false);
 
+  // Company Terms & Conditions (Neon DB isolated per company)
+  const [companyTerms, setCompanyTerms] = useState<
+    { id?: string; sortOrder: number; title: string; body: string; isSystemDefault?: boolean }[]
+  >([]);
+  const [savingTerms, setSavingTerms] = useState(false);
+
   // Wireless Printer Scanner state
   const [showWirelessScanner, setShowWirelessScanner] = useState(false);
   const [scanSubnet, setScanSubnet] = useState('192.168.1');
@@ -505,6 +511,17 @@ export default function SettingsPage() {
     setBranches(d.branches ?? []);
     setWarehouses(d.warehouses ?? []);
     setSequences(d.sequences ?? []);
+    if (Array.isArray(d.companyTerms)) {
+      setCompanyTerms(
+        d.companyTerms.map((t: { id?: string; sortOrder: number; title: string; body: string; isSystemDefault?: boolean }, idx: number) => ({
+          id: t.id,
+          sortOrder: Number(t.sortOrder ?? idx + 1),
+          title: t.title ?? '',
+          body: t.body ?? '',
+          isSystemDefault: Boolean(t.isSystemDefault),
+        }))
+      );
+    }
   }, []);
 
   const loadUsersAndSalesmen = useCallback(async () => {
@@ -891,6 +908,69 @@ export default function SettingsPage() {
   const handleSaveCompany = async (e: React.FormEvent) => {
     e.preventDefault();
     await persistCompanySettings();
+  };
+
+  const handleSaveTerms = async () => {
+    const cleaned = companyTerms
+      .map((t, idx) => ({
+        sortOrder: idx + 1,
+        title: t.title.trim(),
+        body: t.body.trim(),
+      }))
+      .filter((t) => t.title && t.body);
+    if (cleaned.length === 0) {
+      notify('Add at least one Terms & Conditions entry before saving.', 'error');
+      return;
+    }
+    setSavingTerms(true);
+    try {
+      const res = await fetch('/api/settings/terms', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'SAVE_TERMS', items: cleaned }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(d.error ?? 'Failed to save Terms & Conditions', 'error');
+        return;
+      }
+      if (Array.isArray(d.terms)) {
+        setCompanyTerms(d.terms);
+      }
+      if (typeof d.formattedText === 'string') {
+        setCompany((prev) => ({ ...prev, footerNote: d.formattedText }));
+      }
+      notify('Company Terms & Conditions saved to database.');
+      await refreshSession();
+    } finally {
+      setSavingTerms(false);
+    }
+  };
+
+  const handleRestoreDefaultTerms = async () => {
+    setSavingTerms(true);
+    try {
+      const res = await fetch('/api/settings/terms', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'RESTORE_DEFAULTS' }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(d.error ?? 'Failed to restore default Terms & Conditions', 'error');
+        return;
+      }
+      if (Array.isArray(d.terms)) {
+        setCompanyTerms(d.terms);
+      }
+      if (typeof d.formattedText === 'string') {
+        setCompany((prev) => ({ ...prev, footerNote: d.formattedText }));
+      }
+      notify('Restored 263 Smart Books system default Terms & Conditions.');
+      await refreshSession();
+    } finally {
+      setSavingTerms(false);
+    }
   };
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2385,13 +2465,110 @@ export default function SettingsPage() {
                   </div>
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block font-semibold mb-1">Terms &amp; Conditions Bullets (One per line)</label>
+                  <label className="block font-semibold mb-1">Document Footer Override (Optional Quick Summary)</label>
                   <textarea
                     rows={2}
                     value={company.footerNote}
                     onChange={(e) => setCompany({ ...company, footerNote: e.target.value })}
                     className="w-full px-3 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
                   />
+                </div>
+              </div>
+
+              {/* Universal & Company-Isolated Terms & Conditions Manager */}
+              <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold text-blue-800 dark:text-blue-300">
+                      Terms &amp; Conditions (Quotations, Tax Invoices, Credit Notes &amp; Receipts)
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Saved per company in Neon PostgreSQL. Existing finalised documents keep their own snapshotted terms.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCompanyTerms((prev) => [
+                          ...prev,
+                          {
+                            sortOrder: prev.length + 1,
+                            title: `Condition ${prev.length + 1}`,
+                            body: '',
+                            isSystemDefault: false,
+                          },
+                        ])
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 font-semibold hover:bg-blue-50 dark:hover:bg-blue-950/30"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Add Condition
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingTerms}
+                      onClick={handleRestoreDefaultTerms}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" /> Restore System Defaults
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingTerms}
+                      onClick={handleSaveTerms}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold disabled:opacity-50"
+                    >
+                      <Save className="h-3.5 w-3.5" /> {savingTerms ? 'Saving...' : 'Save Terms'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  {companyTerms.map((term, idx) => (
+                    <div
+                      key={term.id ?? `term-${idx}`}
+                      className="p-3 rounded-lg border border-blue-100 dark:border-slate-700 bg-blue-50/40 dark:bg-slate-800/40 space-y-2"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-blue-700 text-white text-[11px] font-bold shrink-0">
+                          {idx + 1}
+                        </span>
+                        <input
+                          value={term.title}
+                          onChange={(e) =>
+                            setCompanyTerms((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, title: e.target.value } : item))
+                            )
+                          }
+                          placeholder="Condition Heading (e.g. Payment Terms)"
+                          className="flex-1 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                        />
+                        {companyTerms.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCompanyTerms((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            aria-label={`Remove term ${idx + 1}`}
+                            className="p-1.5 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={term.body}
+                        onChange={(e) =>
+                          setCompanyTerms((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, body: e.target.value } : item))
+                          )
+                        }
+                        placeholder="Condition wording..."
+                        className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                      />
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>

@@ -27,8 +27,8 @@ export function A4DocumentPrintout({
   preparedBy?: string;
 }) {
   const tpl = company.invoiceTemplateJson ?? {};
-  const accentColor = tpl.accentColor || '#EC008C';
-  const secondaryColor = tpl.secondaryColor || '#D8E4F0';
+  const accentColor = tpl.accentColor || '#1E40AF';
+  const secondaryColor = tpl.secondaryColor || '#DBEAFE';
   const pageSizeCss =
     tpl.a4PaperSize === 'A4_LANDSCAPE'
       ? 'A4 landscape'
@@ -36,7 +36,7 @@ export function A4DocumentPrintout({
         ? 'letter portrait'
         : 'A4 portrait';
   const pageMarginMm = Math.max(2, Math.min(18, Number(tpl.printMarginMm ?? 10)));
-  const logoSrc = company.logoUrl || '/printcircuit-logo.png';
+  const logoSrc = company.logoUrl || '/smartbooks-logo.png';
   const brandTitle = resolveDocumentBrandTitle(company);
   const docLabel = DOC_TITLE_MAP[doc.docType] ?? doc.docType.replace(/_/g, ' ');
 
@@ -49,13 +49,10 @@ export function A4DocumentPrintout({
     const rawUnit = netFactor > 0 ? l.lineSubtotalForeign / netFactor : l.lineSubtotalForeign;
     return sum + rawUnit;
   }, 0);
-  const discountAmount = Math.max(0, Number((grossExclBeforeDiscount - doc.subtotalForeign).toFixed(2)));
+  const computedDiscount = Math.max(0, Number((grossExclBeforeDiscount - doc.subtotalForeign).toFixed(2)));
+  const discountAmount = Math.max(computedDiscount, Number(doc.discountForeign ?? 0));
 
-  const termsSource =
-    doc.terms ||
-    doc.notes ||
-    tpl.footerNote ||
-    'A 50% partial payment is required upon the delivery of the billing statement.\nThis quote is valid for 30 days from the date of acceptance.';
+  const termsSource = doc.terms || company.termsText || tpl.footerNote || '';
   const termBullets = termsSource
     .split(/\r?\n/)
     .map((line) => line.replace(/^[•\-*]\s*/, '').trim())
@@ -290,18 +287,51 @@ export function A4DocumentPrintout({
           </table>
         </div>
 
-        {/* Terms & Conditions */}
-        <div className="px-10 pt-4 pb-8">
-          <h2 className="text-base font-bold text-center text-black pb-2 border-b-2 border-slate-400">
-            Terms &amp; Conditions
-          </h2>
-          <ul className="mt-4 list-disc pl-6 space-y-1.5 text-xs text-slate-900">
-            {termBullets.map((line, idx) => (
-              <li key={idx}>{line}</li>
-            ))}
-          </ul>
+        {/* Payment Summary & Terms & Conditions */}
+        <div className="px-10 pt-3 pb-8 space-y-4">
+          {((doc.payments && doc.payments.length > 0) || doc.amountPaidForeign > 0) && (
+            <div className="p-3 rounded border border-blue-200 bg-blue-50/50 text-xs text-slate-800 space-y-1">
+              <div className="font-bold text-blue-900">Payment Information</div>
+              {doc.payments && doc.payments.length > 0 && (
+                <div>
+                  Methods:{' '}
+                  {doc.payments
+                    .map((p) => `${p.paymentMethod.replace(/_/g, ' ')}: ${formatMoney(p.amountForeign, doc.currencyCode)}`)
+                    .join(' | ')}
+                </div>
+              )}
+              <div>
+                Paid: <span className="font-mono-num font-semibold">{formatMoney(doc.amountPaidForeign, doc.currencyCode)}</span>
+                {' '}|{' '}
+                Balance Due: <span className="font-mono-num font-semibold">{formatMoney(doc.balanceForeign, doc.currencyCode)}</span>
+              </div>
+            </div>
+          )}
+
+          {termBullets.length > 0 && (
+            <div>
+              <h2
+                className="text-sm font-bold text-center py-1.5 border-b-2"
+                style={{
+                  backgroundColor: secondaryColor,
+                  color: accentColor,
+                  borderColor: accentColor,
+                }}
+              >
+                Terms &amp; Conditions
+              </h2>
+              <div className="mt-3 space-y-1.5 text-xs text-slate-900">
+                {termBullets.map((line, idx) => (
+                  <div key={idx} className="leading-relaxed">
+                    {/^\d+\.\s/.test(line) ? line : `${idx + 1}. ${line}`}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {tpl.showBankDetails && tpl.bankDetailsText && (
-            <div className="mt-4 p-2.5 rounded bg-slate-50 border border-slate-200 text-[11px] text-slate-700">
+            <div className="p-2.5 rounded bg-slate-50 border border-slate-200 text-[11px] text-slate-700">
               <span className="font-bold">Banking Details: </span>
               {tpl.bankDetailsText}
             </div>
@@ -309,9 +339,13 @@ export function A4DocumentPrintout({
         </div>
       </div>
 
-      {/* Footer Website */}
-      <div className="px-10 py-5 text-center text-xs text-slate-800">
-        {company.website || 'www.printcircuit.co.zw'}
+      {/* Footer Branding */}
+      <div className="px-10 py-4 border-t border-slate-200 text-center text-[11px] text-slate-700">
+        <div className="font-bold text-blue-800">Powered by 263 Smart Books</div>
+        <div>
+          263smartbooks.co.zw | 0717761048
+          {company.website && !/263smartbooks\.co\.zw/i.test(company.website) ? ` | ${company.website}` : ''}
+        </div>
       </div>
     </div>
   );

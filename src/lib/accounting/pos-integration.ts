@@ -9,6 +9,7 @@ import { getSystemAccount, postJournalEntry } from '@/lib/accounting/ledger';
 import { createNotification, getNotificationSetting, logSecurityEvent, notifyDailySalesUpdate } from '@/lib/security';
 import { recordAudit } from '@/lib/audit';
 import { calculateDocumentLine, round2, toNum } from '@/lib/money';
+import { getActiveTermsSnapshotText } from '@/lib/services/terms-service';
 
 export const posSalePayloadSchema = z.object({
   clientTxId: z.string().optional().nullable(),
@@ -508,6 +509,8 @@ export async function executePosSaleWithIntegration(params: {
         saleReq.tenderedForeign > 0 ? saleReq.tenderedForeign : totalPaidForeign;
       const changeForeign = round2(Math.max(0, tenderedForeign - totalForeign));
 
+      const termsSnapshot = await getActiveTermsSnapshotText(ctx.company.id, tx);
+
       const createdSale = await tx.posSale.create({
         data: {
           companyId: ctx.company.id,
@@ -533,6 +536,7 @@ export async function executePosSaleWithIntegration(params: {
           changeForeign,
           journalEntryId: je.id,
           notes: saleReq.notes ?? null,
+          termsSnapshot,
           lines: { create: lineRecords },
           payments: { create: paymentLines },
         },

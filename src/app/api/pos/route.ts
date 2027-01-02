@@ -19,6 +19,7 @@ import { createNotification } from '@/lib/security';
 import { recordAudit } from '@/lib/audit';
 import { calculateDocumentLine, round2, toNum } from '@/lib/money';
 import { handleApiError } from '@/lib/api-utils';
+import { getActiveTermsSnapshotText } from '@/lib/services/terms-service';
 
 export async function GET() {
   try {
@@ -169,6 +170,7 @@ export async function GET() {
         balanceForeign: Number(d.balanceForeign),
         reference: d.reference,
         reason: d.reason,
+        terms: d.terms,
         notes: d.notes,
         salesCode: d.salesCode,
         customerId: d.customerId,
@@ -875,6 +877,8 @@ export async function POST(req: NextRequest) {
           },
         });
 
+        const termsSnapshot = await getActiveTermsSnapshotText(ctx.company.id, tx);
+
         const createdRef = await tx.posSale.create({
           data: {
             companyId: ctx.company.id,
@@ -898,6 +902,7 @@ export async function POST(req: NextRequest) {
             cogsBase: restockCostBase,
             journalEntryId: je.id,
             notes: body.reason,
+            termsSnapshot,
             lines: { create: refundLineRecords },
             payments: {
               create: [
@@ -1183,6 +1188,8 @@ export async function POST(req: NextRequest) {
           },
         });
 
+        const returnTermsSnapshot = await getActiveTermsSnapshotText(ctx.company.id, tx);
+
         const createdReturn = await tx.posSale.create({
           data: {
             companyId: ctx.company.id,
@@ -1204,6 +1211,7 @@ export async function POST(req: NextRequest) {
             totalBase,
             cogsBase: restockCostBase,
             journalEntryId: je.id,
+            termsSnapshot: returnTermsSnapshot,
             notes: body.reason,
             lines: { create: lineRecords },
             payments: {

@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { hasModulePermission, requireModuleAuth, setSessionCookie } from '@/lib/auth';
 import { getAccountBalances, postJournalEntry } from '@/lib/accounting/ledger';
 import { receiveStock } from '@/lib/accounting/inventory';
+import { seedDefaultTermsForCompany } from '@/lib/services/terms-service';
 import { recordAudit } from '@/lib/audit';
 import { round2, toNum } from '@/lib/money';
 import { handleApiError } from '@/lib/api-utils';
@@ -301,6 +302,25 @@ export async function POST(req: NextRequest) {
           backupScheduleJson: (sourceCompany.backupScheduleJson as object) ?? undefined,
         },
       });
+
+      const sourceTerms = await tx.companyTerm.findMany({
+        where: { companyId: sourceCompany.id },
+        orderBy: { sortOrder: 'asc' },
+      });
+      if (sourceTerms.length > 0) {
+        await tx.companyTerm.createMany({
+          data: sourceTerms.map((t) => ({
+            companyId: created.id,
+            sortOrder: t.sortOrder,
+            title: t.title,
+            body: t.body,
+            isSystemDefault: t.isSystemDefault,
+            updatedByUserId: ctx.user.id,
+          })),
+        });
+      } else {
+        await seedDefaultTermsForCompany(tx, created.id, ctx.user.id);
+      }
 
       const branchMap = new Map<string, string>();
       for (const b of branches) {
