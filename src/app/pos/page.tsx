@@ -36,6 +36,11 @@ import { A4DocumentPrintout } from '@/components/A4DocumentPrintout';
 import { SystematicSearchModal } from '@/components/SystematicSearchModal';
 import { WirelessPrinterModal } from '@/components/WirelessPrinterModal';
 import { FirstTimeGuidePointer, markGuideSeen } from '@/components/FirstTimeGuidePointer';
+import {
+  SalesModuleSwitcher,
+  readLastSalesModulePreference,
+  saveLastSalesModulePreference,
+} from '@/components/SalesModuleSwitcher';
 import { useApp } from '@/components/AppContext';
 import { calculateDocumentLine, formatMoney } from '@/lib/money';
 import { sendEscPosOverBluetooth } from '@/lib/printer-wireless';
@@ -458,6 +463,22 @@ export default function PosPage() {
       if (typeof window !== 'undefined') {
         setIsOnline(navigator.onLine);
         try {
+          const sp = new URLSearchParams(window.location.search);
+          const requestedMod = sp.get('module');
+          if (requestedMod === 'pos') {
+            setPosLayout('TILL');
+            saveLastSalesModulePreference('POS_TILL', session?.user.id, session?.company.id);
+          } else if (requestedMod === 'quick') {
+            setPosLayout('QUICK');
+            saveLastSalesModulePreference('QUICK_SALE', session?.user.id, session?.company.id);
+          } else if (session?.user.id) {
+            const remembered = readLastSalesModulePreference(session.user.id, session.company.id);
+            if (remembered === 'POS_TILL') {
+              setPosLayout('TILL');
+            }
+          }
+        } catch {}
+        try {
           const raw = localStorage.getItem('sb263_pos_offline_queue');
           if (raw) setOfflineQueue(JSON.parse(raw));
         } catch {}
@@ -469,7 +490,7 @@ export default function PosPage() {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [loadPos, syncOfflineTransactions]);
+  }, [loadPos, syncOfflineTransactions, session?.user.id, session?.company.id]);
 
   const canConfigureRestrictions = Boolean(
     session?.permissions.canManageSettings ||
@@ -2367,38 +2388,24 @@ export default function PosPage() {
 
   return (
     <AppShell
-      title={posLayout === 'QUICK' && (mode === 'SALES' || mode === 'QUOTATION') ? 'Quick Sale' : '263 POS'}
+      title={posLayout === 'QUICK' && (mode === 'SALES' || mode === 'QUOTATION') ? 'Sale — Quick Sale' : 'Sale — 263 POS'}
       actions={
         <div className="flex flex-wrap items-center gap-2 no-print relative">
-          <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-xs font-bold">
-            <button
-              type="button"
-              onClick={() => {
+          <SalesModuleSwitcher
+            currentModule={posLayout === 'TILL' ? 'POS_TILL' : 'QUICK_SALE'}
+            hasUnsavedData={cart.length > 0}
+            unsavedSummary={`You currently have ${cart.length} item(s) in your active sale cart (${formatMoney(cartTotals.total, baseCurr)}).`}
+            onSelectLocalModule={(next) => {
+              if (next === 'QUICK_SALE') {
                 setPosLayout('QUICK');
                 if (mode !== 'SALES' && mode !== 'QUOTATION') {
                   setMode('SALES');
                 }
-              }}
-              className={`px-2.5 py-1 rounded-md transition-colors ${
-                posLayout === 'QUICK' && (mode === 'SALES' || mode === 'QUOTATION')
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-              }`}
-            >
-              Quick Sale
-            </button>
-            <button
-              type="button"
-              onClick={() => setPosLayout('TILL')}
-              className={`px-2.5 py-1 rounded-md transition-colors ${
-                posLayout === 'TILL' || (mode !== 'SALES' && mode !== 'QUOTATION')
-                  ? 'bg-[#0f172a] text-white dark:bg-blue-600 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-              }`}
-            >
-              Full Till
-            </button>
-          </div>
+              } else {
+                setPosLayout('TILL');
+              }
+            }}
+          />
           <span
             className={`px-2 py-1 rounded text-[11px] font-bold ${
               isOnline
@@ -3898,12 +3905,13 @@ export default function PosPage() {
                     <button
                       type="button"
                       onClick={() => {
+                        saveLastSalesModulePreference('POS_TILL', session?.user.id, session?.company.id);
                         setQuickPayOpen(false);
                         setPosLayout('TILL');
                       }}
                       className="text-slate-600 dark:text-slate-300 font-semibold hover:underline"
                     >
-                      Full Till
+                      263 POS
                     </button>
                   </div>
                 </div>

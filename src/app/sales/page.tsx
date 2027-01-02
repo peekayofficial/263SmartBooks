@@ -20,6 +20,7 @@ import { useApp } from '@/components/AppContext';
 import { A4DocumentPrintout } from '@/components/A4DocumentPrintout';
 import { SystematicSearchModal } from '@/components/SystematicSearchModal';
 import { FirstTimeGuidePointer, markGuideSeen } from '@/components/FirstTimeGuidePointer';
+import { SalesModuleSwitcher } from '@/components/SalesModuleSwitcher';
 import { calculateDocumentLine, formatMoney } from '@/lib/money';
 import { generateSalesDocumentPdf } from '@/lib/export-utils';
 import {
@@ -179,6 +180,20 @@ export default function SalesPage() {
   const gridBodyRef = React.useRef<HTMLTableSectionElement | null>(null);
 
   const [docType, setDocType] = useState('TAX_INVOICE');
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const dt = sp.get('docType')?.toUpperCase();
+    if (dt && DOC_TABS.some((t) => t.id === dt)) {
+      Promise.resolve().then(() => {
+        setTab(dt);
+        if (dt !== 'ALL') {
+          setDocType(dt);
+        }
+      });
+    }
+  }, []);
   const [nextNumbers, setNextNumbers] = useState<Record<string, string>>({});
   const [customerId, setCustomerId] = useState('');
   const [branchId, setBranchId] = useState('');
@@ -803,6 +818,14 @@ export default function SalesPage() {
       subtitle="Color-coded customer documents • Shared sequential numbering with 263 POS"
       actions={
         <div className="flex flex-wrap items-center gap-1.5 no-print">
+          <SalesModuleSwitcher
+            currentModule="ACCOUNTS_SALES"
+            hasUnsavedData={
+              showBuilder &&
+              (lines.length > 0 || Boolean(notes.trim()) || Boolean(reference.trim()))
+            }
+            unsavedSummary={`You have an active ${docType.replace(/_/g, ' ').toLowerCase()} draft with ${lines.length} line item(s).`}
+          />
           <button
             type="button"
             onClick={() => openNewDoc('QUOTATION')}

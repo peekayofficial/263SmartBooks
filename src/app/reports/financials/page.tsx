@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Download, EyeOff, Printer, Search, ShieldAlert } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
 import { useApp } from '@/components/AppContext';
@@ -58,6 +58,14 @@ export default function FinancialStatementsPage() {
   const [to, setTo] = useState('2026-12-31');
   const [data, setData] = useState<FinData | null>(null);
   const [querying, setQuerying] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t === 'tb' || t === 'pnl' || t === 'bs' || t === 'cf' || t === 'vat') {
+      Promise.resolve().then(() => setTab(t));
+    }
+  }, []);
 
   const loadReports = useCallback(async () => {
     setQuerying(true);

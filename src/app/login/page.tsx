@@ -22,6 +22,7 @@ import {
 import { useApp } from '@/components/AppContext';
 import { BrandLogo } from '@/components/BrandLogo';
 import { PwaInstallControl } from '@/components/PwaInstallControl';
+import { clearLastSalesModulePreference } from '@/components/SalesModuleSwitcher';
 import {
   getOrCreateDeviceIdentitySync,
   pullOfflineSnapshot,
@@ -166,7 +167,8 @@ export default function LoginPage() {
           );
           return;
         }
-        await refreshSession();
+        clearLastSalesModulePreference();
+      await refreshSession();
         notify('Opened your shop workspace in Offline Mode.', 'info');
         router.push('/');
         return;
@@ -196,7 +198,8 @@ export default function LoginPage() {
           password,
         });
         if (offlineUser) {
-          await refreshSession();
+          clearLastSalesModulePreference();
+      await refreshSession();
           notify('Server unreachable — unlocked workspace in Offline Mode.', 'info');
           router.push('/');
           return;
@@ -237,6 +240,7 @@ export default function LoginPage() {
         });
         void pullOfflineSnapshot(data.companyId);
       }
+      clearLastSalesModulePreference();
       await refreshSession();
       const isPlatformAdminUser =
         data.user?.username?.toLowerCase() === 'admin' ||
@@ -250,7 +254,8 @@ export default function LoginPage() {
     } catch {
       const offlineUser = await verifyOfflineLogin({ password });
       if (offlineUser) {
-        await refreshSession();
+        clearLastSalesModulePreference();
+      await refreshSession();
         notify('Offline Login: Opened cached shop locally.', 'info');
         router.push('/');
         return;
@@ -431,6 +436,7 @@ export default function LoginPage() {
         }
         if (c?.id) void pullOfflineSnapshot(c.id);
       }
+      clearLastSalesModulePreference();
       await refreshSession();
       notify(`Email confirmed for ${email}! Opening your shop...`);
       router.push('/');
@@ -468,6 +474,7 @@ export default function LoginPage() {
         provider: prev?.provider,
         verified: true,
       }));
+      clearLastSalesModulePreference();
       await refreshSession();
       notify(`Email confirmed for ${email}! Opening your shop...`);
       router.push('/');
@@ -574,7 +581,8 @@ export default function LoginPage() {
                   type="button"
                   onClick={async () => {
                     await fetch('/api/auth/logout', { method: 'POST' });
-                    await refreshSession();
+                    clearLastSalesModulePreference();
+      await refreshSession();
                     notify('Signed out.');
                   }}
                   className="px-2.5 py-1 rounded-lg border border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-300 font-semibold"

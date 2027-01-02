@@ -115,7 +115,14 @@ export default function AccountingPage() {
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
-      if (active) void loadAccountOptions();
+      if (!active) return;
+      if (typeof window !== 'undefined') {
+        const t = new URLSearchParams(window.location.search).get('tab');
+        if (t === 'journals' || t === 'periods' || t === 'coa') {
+          setTab(t);
+        }
+      }
+      void loadAccountOptions();
     });
     return () => {
       active = false;

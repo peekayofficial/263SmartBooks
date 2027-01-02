@@ -346,26 +346,20 @@ export default function WorkspacePage() {
 
   const quickActions = [
     {
-      label: '263 POS',
-      desc: 'Quick Sale & Till',
+      label: 'Sale',
+      desc: 'Quick Sale, 263 POS & 263 Accounts',
       href: '/pos',
       icon: ShoppingCart,
       badgeCls: blueTileCls,
       primary: true,
-      show: Boolean(perms?.canAccessPos) && canViewMod('POS', Boolean(perms?.canAccessPos)),
+      show:
+        (Boolean(perms?.canAccessPos) && canViewMod('POS', Boolean(perms?.canAccessPos))) ||
+        canViewMod('TAX_INVOICES') ||
+        canViewMod('QUOTATIONS'),
     },
     {
-      label: '263 Accounts',
-      desc: 'Quotes & Invoices',
-      href: '/sales',
-      icon: FileText,
-      badgeCls: blueTileCls,
-      primary: true,
-      show: canViewMod('TAX_INVOICES') || canViewMod('QUOTATIONS'),
-    },
-    {
-      label: 'Inventory',
-      desc: 'Stock & Prices',
+      label: 'Stock',
+      desc: 'Items, Prices & Transfers',
       href: '/inventory',
       icon: Package,
       badgeCls: blueTileCls,
@@ -373,13 +367,39 @@ export default function WorkspacePage() {
       show: canViewMod('INVENTORY'),
     },
     {
-      label: 'Shop & Plans',
-      desc: 'Settings & Printers',
+      label: 'Bookkeeping',
+      desc: 'Invoices, Ledger, Banking & Reports',
+      href: '/bookkeeping',
+      icon: BookOpen,
+      badgeCls: blueTileCls,
+      primary: true,
+      show:
+        isAdminOwner ||
+        Boolean(perms?.canViewFinancialReports) ||
+        Boolean(perms?.canAccessPayroll) ||
+        canViewMod('GENERAL_LEDGER', false) ||
+        canViewMod('JOURNALS', false) ||
+        canViewMod('CUSTOMER_ACCOUNTS', false) ||
+        canViewMod('PURCHASES', false) ||
+        canViewMod('BANKING', false),
+    },
+    {
+      label: 'Shop',
+      desc: 'Settings, Team, Printers & Plans',
       href: '/shop',
       icon: Store,
       badgeCls: blueTileCls,
       primary: true,
       show: true,
+    },
+    {
+      label: '263 Accounts',
+      desc: 'Color-coded Quotes, Invoices & Credit Notes',
+      href: '/sales',
+      icon: FileText,
+      badgeCls: blueTileCls,
+      primary: false,
+      show: canViewMod('TAX_INVOICES') || canViewMod('QUOTATIONS'),
     },
     {
       label: 'Customer Receipts',
@@ -729,7 +749,7 @@ export default function WorkspacePage() {
           <div className="mt-1 flex items-center justify-between text-[10px]">
             <span className="text-slate-500 truncate">{pulse ? `${pulse.openShiftsCount} shift` : 'Live'}</span>
             <Link href="/pos" className="inline-flex items-center gap-0.5 font-bold text-blue-600 hover:underline shrink-0">
-              POS <ArrowUpRight className="h-2.5 w-2.5" />
+              Sale <ArrowUpRight className="h-2.5 w-2.5" />
             </Link>
           </div>
         </div>
