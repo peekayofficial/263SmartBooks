@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { SignJWT, jwtVerify } from 'jose';
 import bcrypt from 'bcryptjs';
 import { cookies, headers } from 'next/headers';
@@ -30,6 +31,7 @@ export interface SessionPayload {
   name: string;
   username?: string | null;
   tokenId?: string;
+  iat?: number;
 }
 
 export interface AuthContext {
@@ -96,7 +98,9 @@ export interface AuthContext {
 export function checkIsPlatformAdmin(params: {
   username?: string | null;
   email?: string | null;
+  platformAdminActive?: boolean | null;
 }): boolean {
+  if (params.platformAdminActive) return true;
   const u = (params.username || '').toLowerCase().trim();
   const e = (params.email || '').toLowerCase().trim();
   return (
@@ -106,12 +110,86 @@ export function checkIsPlatformAdmin(params: {
   );
 }
 
+const ARGON2_PARAMS = { memory: 16384, passes: 2, parallelism: 1, tagLength: 32 };
+
+/**
+ * Hashes a password with Argon2id (native Node 24 OpenSSL) so no plaintext passwords
+ * or weak hashes are stored. Falls back to scrypt only if runtime lacks argon2Sync.
+ */
 export async function hashPassword(password: string): Promise<string> {
-  return bcrypt.hash(password, 12);
+  const salt = crypto.randomBytes(16);
+  const argonFn = (crypto as unknown as {
+    argon2Sync?: (
+      alg: 'argon2id' | 'argon2i' | 'argon2d',
+      opts: { message: string; nonce: Buffer; parallelism: number; tagLength: number; memory: number; passes: number }
+    ) => Buffer;
+  }).argon2Sync;
+
+  if (typeof argonFn === 'function') {
+    const dk = argonFn('argon2id', {
+      message: password,
+      nonce: salt,
+      ...ARGON2_PARAMS,
+    });
+    return `$argon2id$v=19$m=${ARGON2_PARAMS.memory},t=${ARGON2_PARAMS.passes},p=${ARGON2_PARAMS.parallelism}$${salt.toString('base64')}$${dk.toString('base64')}`;
+  }
+
+  const scryptKey = crypto.scryptSync(password, salt, 32, { N: 16384, r: 8, p: 1 });
+  return `$scrypt$n=16384,r=8,p=1$${salt.toString('base64')}$${scryptKey.toString('base64')}`;
 }
 
+/**
+ * Verifies a plaintext password against Argon2id, scrypt, or legacy bcrypt hashes safely.
+ */
 export async function verifyPassword(password: string, hash: string): Promise<boolean> {
+  if (!hash || typeof hash !== 'string') return false;
+
+  if (hash.startsWith('$argon2id$')) {
+    const parts = hash.split('$');
+    // ["", "argon2id", "v=19", "m=...,t=...,p=...", "<saltB64>", "<digestB64>"]
+    if (parts.length !== 6) return false;
+    const paramEntries = Object.fromEntries(
+      parts[3].split(',').map((kv) => {
+        const [k, v] = kv.split('=');
+        return [k, Number(v)];
+      })
+    );
+    const salt = Buffer.from(parts[4], 'base64');
+    const expected = Buffer.from(parts[5], 'base64');
+    const argonFn = (crypto as unknown as {
+      argon2Sync?: (
+        alg: 'argon2id',
+        opts: { message: string; nonce: Buffer; parallelism: number; tagLength: number; memory: number; passes: number }
+      ) => Buffer;
+    }).argon2Sync;
+    if (typeof argonFn !== 'function') return false;
+    const derived = argonFn('argon2id', {
+      message: password,
+      nonce: salt,
+      memory: paramEntries.m || ARGON2_PARAMS.memory,
+      passes: paramEntries.t || ARGON2_PARAMS.passes,
+      parallelism: paramEntries.p || ARGON2_PARAMS.parallelism,
+      tagLength: expected.length || 32,
+    });
+    return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+  }
+
+  if (hash.startsWith('$scrypt$')) {
+    const parts = hash.split('$');
+    if (parts.length !== 5) return false;
+    const salt = Buffer.from(parts[3], 'base64');
+    const expected = Buffer.from(parts[4], 'base64');
+    const derived = crypto.scryptSync(password, salt, expected.length || 32, { N: 16384, r: 8, p: 1 });
+    return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+  }
+
   return bcrypt.compare(password, hash);
+}
+
+export function detectHashAlgorithm(hash: string): string {
+  if (hash.startsWith('$argon2id$')) return 'argon2id';
+  if (hash.startsWith('$scrypt$')) return 'scrypt';
+  return 'bcrypt';
 }
 
 export async function signSessionToken(payload: SessionPayload): Promise<string> {
@@ -135,6 +213,7 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
       name: String(payload.name ?? ''),
       username: typeof payload.username === 'string' ? payload.username : null,
       tokenId: typeof payload.tokenId === 'string' ? payload.tokenId : undefined,
+      iat: typeof payload.iat === 'number' ? payload.iat : undefined,
     };
   } catch {
     return null;
@@ -160,7 +239,7 @@ export async function setSessionCookie(
   options?: { createSessionRecord?: boolean; enforceSingleSession?: boolean }
 ): Promise<string> {
   const tokenId = payload.tokenId || generateSecureToken(16);
-  const { ipAddress, userAgent, proto } = await getRequestMetadata();
+  const { ipAddress, userAgent, proto, deviceUid } = await getRequestMetadata();
 
   if (options?.createSessionRecord !== false) {
     if (options?.enforceSingleSession) {
@@ -174,6 +253,7 @@ export async function setSessionCookie(
         companyId: payload.companyId,
         userId: payload.userId,
         tokenId,
+        deviceUid,
         ipAddress,
         userAgent: userAgent?.slice(0, 250) ?? null,
         expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 7),
@@ -228,23 +308,36 @@ export async function getAuthContext(): Promise<AuthContext | null> {
       },
     },
     include: {
-      user: true,
+      user: {
+        include: {
+          platformAdmin: { select: { isActive: true, role: true } },
+        },
+      },
       company: true,
       customRole: true,
     },
   });
 
-  let virtualPlatformUser: Awaited<ReturnType<typeof prisma.user.findUnique>> = null;
+  let virtualPlatformUser:
+    | (Awaited<ReturnType<typeof prisma.user.findUnique>> & {
+        platformAdmin?: { isActive: boolean; role: string } | null;
+      })
+    | null = null;
   let virtualTargetCompany: Awaited<ReturnType<typeof prisma.company.findUnique>> = null;
 
   if (!membership) {
-    virtualPlatformUser = await prisma.user.findUnique({ where: { id: session.userId } });
+    virtualPlatformUser = await prisma.user.findUnique({
+      where: { id: session.userId },
+      include: { platformAdmin: { select: { isActive: true, role: true } } },
+    });
     if (
       virtualPlatformUser &&
       virtualPlatformUser.isActive &&
+      virtualPlatformUser.loginEnabled &&
       checkIsPlatformAdmin({
         username: virtualPlatformUser.username,
         email: virtualPlatformUser.email,
+        platformAdminActive: Boolean(virtualPlatformUser.platformAdmin?.isActive),
       })
     ) {
       virtualTargetCompany = await prisma.company.findUnique({
@@ -273,11 +366,21 @@ export async function getAuthContext(): Promise<AuthContext | null> {
     }
   }
 
-  if (!membership || !membership.user.isActive) return null;
+  if (!membership || !membership.user.isActive || !membership.user.loginEnabled) return null;
+
+  // Reject tokens issued strictly before the user's most recent password reset/change
+  if (
+    membership.user.passwordChangedAt &&
+    typeof session.iat === 'number' &&
+    (session.iat + 1) * 1000 < membership.user.passwordChangedAt.getTime()
+  ) {
+    return null;
+  }
 
   const isPlatAdmin = checkIsPlatformAdmin({
     username: membership.user.username,
     email: membership.user.email,
+    platformAdminActive: Boolean(membership.user.platformAdmin?.isActive),
   });
 
   if (!isPlatAdmin && membership.user.emailVerifyTokenHash && !membership.user.emailVerifiedAt) {
@@ -419,10 +522,7 @@ export async function getAuthContext(): Promise<AuthContext | null> {
     branchAccessMode: membership.branchAccessMode ?? 'ALL',
     allowedBranchIds,
     maxDiscountPct: Number(membership.maxDiscountPct ?? 100),
-    isPlatformAdmin: checkIsPlatformAdmin({
-      username: membership.user.username,
-      email: membership.user.email,
-    }),
+    isPlatformAdmin: isPlatAdmin,
   };
 }
 
@@ -441,6 +541,9 @@ export async function requireAuth(requiredPermission?: keyof PermissionSet): Pro
   const ctx = await getAuthContext();
   if (!ctx) {
     throw new AuthError('Authentication required or session expired', 401);
+  }
+  if (ctx.user.mustChangePassword) {
+    throw new AuthError('Password change required before accessing company resources.', 403);
   }
   if (requiredPermission && !ctx.permissions[requiredPermission]) {
     await recordAudit({
@@ -477,6 +580,9 @@ export async function requireModuleAuth(
   const ctx = await getAuthContext();
   if (!ctx) {
     throw new AuthError('Authentication required or session expired', 401);
+  }
+  if (ctx.user.mustChangePassword) {
+    throw new AuthError('Password change required before accessing company resources.', 403);
   }
 
   const allowed = hasModulePermission(ctx, mod, op);

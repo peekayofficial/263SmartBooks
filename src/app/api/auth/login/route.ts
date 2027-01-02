@@ -4,6 +4,7 @@ import { DevicePlatform } from '@prisma/client';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import { getRequestMetadata, setSessionCookie, verifyPassword, checkIsPlatformAdmin } from '@/lib/auth';
+import { recordLoginAttempt } from '@/lib/services/admin-security-service';
 import { encryptPayload } from '@/lib/crypto';
 import { normalizeSecuritySettings, logSecurityEvent, createNotification, evaluateOperationalAlerts } from '@/lib/security';
 import { sendAppEmail } from '@/lib/mailer';
@@ -46,7 +47,8 @@ export async function POST(req: NextRequest) {
   try {
     const body = loginSchema.parse(await req.json());
     const lookup = (body.identifier || body.email || '').toLowerCase().trim();
-    const { ipAddress } = await getRequestMetadata();
+    const { ipAddress, userAgent, deviceUid: headerDeviceUid } = await getRequestMetadata();
+    const attemptDeviceUid = body.deviceUid || headerDeviceUid || null;
     const now = new Date();
 
     if (checkIpRateLimited(ipAddress)) {
@@ -68,6 +70,7 @@ export async function POST(req: NextRequest) {
             OR: [{ email: lookup }, { username: lookup }],
           },
           include: {
+            platformAdmin: { select: { isActive: true } },
             companyUsers: {
               include: { company: true },
               orderBy: { isDefault: 'desc' },
@@ -81,9 +84,11 @@ export async function POST(req: NextRequest) {
       const candidates = await prisma.user.findMany({
         where: {
           isActive: true,
+          loginEnabled: true,
           companyUsers: { some: {} },
         },
         include: {
+          platformAdmin: { select: { isActive: true } },
           companyUsers: {
             include: { company: true },
             orderBy: { isDefault: 'desc' },
@@ -111,6 +116,14 @@ export async function POST(req: NextRequest) {
 
       if (!user) {
         recordIpFailure(ipAddress);
+        void recordLoginAttempt({
+          identifier: 'password-only',
+          ipAddress,
+          userAgent,
+          deviceUid: attemptDeviceUid,
+          success: false,
+          failureReason: 'Invalid password or inactive/locked account',
+        });
         await logSecurityEvent({
           route: '/api/auth/login',
           message: 'Failed password-only login attempt',
@@ -125,6 +138,14 @@ export async function POST(req: NextRequest) {
 
     if (!user) {
       recordIpFailure(ipAddress);
+      void recordLoginAttempt({
+        identifier: lookup,
+        ipAddress,
+        userAgent,
+        deviceUid: attemptDeviceUid,
+        success: false,
+        failureReason: 'Unknown account',
+      });
       await logSecurityEvent({
         route: '/api/auth/login',
         message: `Failed login for unknown account "${lookup}"`,
@@ -156,7 +177,17 @@ export async function POST(req: NextRequest) {
           ) ?? sortedMemberships[0]
         : sortedMemberships[0];
 
-    if (!user.isActive) {
+    if (!user.isActive || !user.loginEnabled) {
+      void recordLoginAttempt({
+        userId: user.id,
+        companyId: membership?.companyId,
+        identifier: user.username ?? user.email,
+        ipAddress,
+        userAgent,
+        deviceUid: attemptDeviceUid,
+        success: false,
+        failureReason: !user.isActive ? 'Account deactivated' : 'Login disabled by administrator',
+      });
       if (membership) {
         await recordAudit({
           companyId: membership.companyId,
@@ -171,10 +202,23 @@ export async function POST(req: NextRequest) {
           reference: user.username ?? user.email,
         });
       }
-      return NextResponse.json({ error: 'Account is deactivated. Contact your administrator.' }, { status: 403 });
+      return NextResponse.json(
+        { error: !user.isActive ? 'Account is deactivated. Contact your administrator.' : 'Login access is disabled by your administrator.' },
+        { status: 403 }
+      );
     }
 
     if (user.suspendedUntil && user.suspendedUntil > now) {
+      void recordLoginAttempt({
+        userId: user.id,
+        companyId: membership?.companyId,
+        identifier: user.username ?? user.email,
+        ipAddress,
+        userAgent,
+        deviceUid: attemptDeviceUid,
+        success: false,
+        failureReason: user.suspensionReason || 'Account suspended',
+      });
       return NextResponse.json(
         {
           error: `Account suspended until ${user.suspendedUntil.toLocaleString()}${user.suspensionReason ? ` (${user.suspensionReason})` : ''}.`,
@@ -185,6 +229,16 @@ export async function POST(req: NextRequest) {
 
     if (user.lockedUntil && user.lockedUntil > now) {
       const minsLeft = Math.max(1, Math.ceil((user.lockedUntil.getTime() - now.getTime()) / 60_000));
+      void recordLoginAttempt({
+        userId: user.id,
+        companyId: membership?.companyId,
+        identifier: user.username ?? user.email,
+        ipAddress,
+        userAgent,
+        deviceUid: attemptDeviceUid,
+        success: false,
+        failureReason: 'Account temporarily locked',
+      });
       if (membership) {
         await recordAudit({
           companyId: membership.companyId,
@@ -213,6 +267,7 @@ export async function POST(req: NextRequest) {
     const isPlatAdmin = checkIsPlatformAdmin({
       username: user.username,
       email: user.email,
+      platformAdminActive: Boolean((user as { platformAdmin?: { isActive: boolean } | null }).platformAdmin?.isActive),
     });
     if (membership.company.isSuspended && !isPlatAdmin) {
       return NextResponse.json(
@@ -230,6 +285,17 @@ export async function POST(req: NextRequest) {
       const nextAttempts = user.failedLoginAttempts + 1;
       const shouldLock = nextAttempts >= sec.maxLoginAttempts;
       const lockedUntil = shouldLock ? new Date(now.getTime() + sec.lockoutMinutes * 60_000) : null;
+
+      void recordLoginAttempt({
+        userId: user.id,
+        companyId: membership.companyId,
+        identifier: user.username ?? user.email,
+        ipAddress,
+        userAgent,
+        deviceUid: attemptDeviceUid,
+        success: false,
+        failureReason: shouldLock ? 'Invalid password (locked)' : 'Invalid password',
+      });
 
       await prisma.user.update({
         where: { id: user.id },
@@ -296,8 +362,8 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    const { ipAddress: reqIp, userAgent: reqUa, deviceUid: headerDeviceUid, proto } = await getRequestMetadata();
-    const effectiveDeviceUid = body.deviceUid || headerDeviceUid || null;
+    const { ipAddress: reqIp, userAgent: reqUa, deviceUid: devUidHdr, proto } = await getRequestMetadata();
+    const effectiveDeviceUid = body.deviceUid || devUidHdr || null;
 
     if (effectiveDeviceUid) {
       const existingDev = await prisma.registeredDevice.findUnique({
@@ -382,6 +448,16 @@ export async function POST(req: NextRequest) {
         enforceSingleSession: sec.enforceSingleSession && !user.allowConcurrentSessions,
       }
     );
+
+    void recordLoginAttempt({
+      userId: user.id,
+      companyId: membership.companyId,
+      identifier: user.username ?? user.email,
+      ipAddress,
+      userAgent,
+      deviceUid: attemptDeviceUid,
+      success: true,
+    });
 
     await recordAudit({
       companyId: membership.companyId,

@@ -13,6 +13,11 @@ import {
 } from '@/lib/permissions';
 import { validateStrongPassword } from '@/lib/security';
 import { recordAudit } from '@/lib/audit';
+import {
+  ensurePasswordNotReused,
+  recordPasswordHistoryEntry,
+  recordSecurityAudit,
+} from '@/lib/services/admin-security-service';
 import { handleApiError } from '@/lib/api-utils';
 import { resolveEffectivePlanState } from '@/lib/plans';
 
@@ -176,16 +181,25 @@ export async function POST(req: NextRequest) {
 
     const user =
       existingUser ??
-      (await prisma.user.create({
-        data: {
-          username,
-          email,
-          name: body.name.trim(),
+      (await prisma.$transaction(async (tx) => {
+        const u = await tx.user.create({
+          data: {
+            username,
+            email,
+            name: body.name.trim(),
+            passwordHash,
+            credentialVaultEncrypted,
+            salesCode: body.salesCode || null,
+            passwordChangedAt: new Date(),
+          },
+        });
+        await recordPasswordHistoryEntry(tx, {
+          userId: u.id,
           passwordHash,
-          credentialVaultEncrypted,
-          salesCode: body.salesCode || null,
-          passwordChangedAt: new Date(),
-        },
+          changedByUserId: ctx.user.id,
+          changeReason: 'USER_CREATED',
+        });
+        return u;
       }));
 
     const existingMembership = await prisma.companyUser.findUnique({
@@ -332,11 +346,25 @@ export async function PATCH(req: NextRequest) {
           );
         }
       }
-      userUpdate.passwordHash = await hashPassword(body.newPassword);
+      await ensurePasswordNotReused({
+        userId: body.userId,
+        candidatePassword: body.newPassword,
+        currentPasswordHash: existing.user.passwordHash,
+      });
+      const nextHash = await hashPassword(body.newPassword);
+      userUpdate.passwordHash = nextHash;
       userUpdate.credentialVaultEncrypted = encryptPayload(body.newPassword);
       userUpdate.passwordChangedAt = new Date();
       userUpdate.failedLoginAttempts = 0;
       userUpdate.lockedUntil = null;
+      await prisma.passwordHistory.create({
+        data: {
+          userId: body.userId,
+          passwordHash: nextHash,
+          changedByUserId: ctx.user.id,
+          changeReason: 'ADMIN_USERS_PATCH_RESET',
+        },
+      });
       // Revoke active sessions on admin password reset
       await prisma.userSession.updateMany({
         where: { userId: body.userId, revokedAt: null },
@@ -414,6 +442,18 @@ export async function PATCH(req: NextRequest) {
         unlocked: Boolean(body.unlockAccount),
       },
     });
+    if (body.newPassword) {
+      await recordSecurityAudit({
+        actorUserId: ctx.user.id,
+        actorName: ctx.user.name,
+        actorRole: ctx.role,
+        targetUserId: body.userId,
+        targetUsername: existing.user.username ?? existing.user.email,
+        companyId: ctx.company.id,
+        action: 'COMPANY_ADMIN_RESET_PASSWORD',
+        ipAddress: ctx.ipAddress,
+      });
+    }
 
     return NextResponse.json({ ok: true });
   } catch (err) {

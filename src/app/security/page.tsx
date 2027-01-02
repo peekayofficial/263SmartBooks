@@ -12,6 +12,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { CentralAdminUserDirectory } from '@/components/CentralAdminUserDirectory';
 import { useApp } from '@/components/AppContext';
 import { formatMoney } from '@/lib/money';
 
@@ -542,6 +543,8 @@ export default function SecurityCenterPage() {
 
       {tab === 'users' && (
         <div className="space-y-5 text-xs">
+          <CentralAdminUserDirectory onMutated={() => void loadAll()} />
+
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
             <div className="px-4 py-2.5 bg-[#0f172a] text-white font-bold">User Security &amp; Branch Controls</div>
             <div className="overflow-x-auto">

@@ -152,6 +152,10 @@ export async function idbPutOfflineUser(record: OfflineUserRecord): Promise<void
   await withStore('offlineUsers', 'readwrite', (s) => s.put(record));
 }
 
+export async function idbDeleteOfflineUser(id: string): Promise<void> {
+  await withStore('offlineUsers', 'readwrite', (s) => s.delete(id));
+}
+
 export async function idbListOfflineUsers(): Promise<OfflineUserRecord[]> {
   return (await withStore<OfflineUserRecord[]>('offlineUsers', 'readonly', (s) => s.getAll())) ?? [];
 }

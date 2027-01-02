@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  idbDeleteOfflineUser,
   idbGetMeta,
   idbGetSnapshot,
   idbListNumberReservations,
@@ -246,6 +247,17 @@ export async function pullOfflineSnapshot(companyId?: string): Promise<Record<st
               cid,
               data.numberReservations as OfflineNumberReservation[]
             );
+          }
+          // Synchronise security invalidations: remove locally cached offline credentials for
+          // users who are deactivated, suspended, login-disabled, or forced to change password.
+          if (Array.isArray(data.revokedOfflineUserIds) && data.revokedOfflineUserIds.length > 0) {
+            const revokedSet = new Set(data.revokedOfflineUserIds as string[]);
+            const cachedUsers = await idbListOfflineUsers();
+            for (const cu of cachedUsers) {
+              if (cu.companyId === cid && revokedSet.has(cu.userId)) {
+                await idbDeleteOfflineUser(cu.id);
+              }
+            }
           }
           notifySyncListeners();
         }

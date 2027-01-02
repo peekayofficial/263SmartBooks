@@ -323,6 +323,8 @@ model Company {
   syncRecords            SyncRecord[]
   numberReservations     DocumentNumberReservation[]
   emailDeliveryLogs      EmailDeliveryLog[]
+  loginAttempts          LoginAttempt[]
+  securityAuditLogs      SecurityAuditLog[]
 
   @@index([companyGroupKey, fiscalYear])
 }
@@ -401,11 +403,13 @@ model User {
   id                      String    @id @default(cuid())
   username                String?   @unique
   email                   String    @unique
+  phone                   String?
   name                    String
   passwordHash            String
   credentialVaultEncrypted String?
   salesCode               String?
   isActive                Boolean   @default(true)
+  loginEnabled            Boolean   @default(true)
   failedLoginAttempts     Int       @default(0)
   lockedUntil             DateTime?
   suspendedUntil          DateTime?
@@ -420,25 +424,33 @@ model User {
   createdAt               DateTime  @default(now())
   updatedAt               DateTime  @updatedAt
 
-  companyUsers        CompanyUser[]
-  sessions            UserSession[]
-  passwordResetTokens PasswordResetToken[]
-  auditLogs           AuditLog[]
-  journalCreated      JournalEntry[]       @relation("JournalCreatedBy")
-  journalApproved     JournalEntry[]       @relation("JournalApprovedBy")
-  salesCreated        SalesDocument[]      @relation("SalesDocCreatedBy")
-  salesAssigned       SalesDocument[]      @relation("SalesDocSalesperson")
-  posShifts           PosShift[]           @relation("PosShiftCashier")
-  posSales            PosSale[]            @relation("PosSaleCashier")
-  stockMovements      StockMovement[]
-  stockOperations     StockOperation[]
-  expenses            Expense[]
-  payrollRuns         PayrollRun[]
-  attachments         DocumentAttachment[]
-  customerPayments    CustomerPayment[]
-  supplierPayments    SupplierPayment[]
-  purchaseDocs        PurchaseDocument[]
-  assignedDevices     RegisteredDevice[]
+  platformAdmin          PlatformAdmin?
+  companyUsers           CompanyUser[]
+  sessions               UserSession[]
+  passwordResetTokens    PasswordResetToken[]
+  passwordHistories      PasswordHistory[]
+  loginAttempts          LoginAttempt[]
+  securityAuditActorLogs SecurityAuditLog[]   @relation("SecAuditActorUser")
+  securityAuditTargetLogs SecurityAuditLog[]  @relation("SecAuditTargetUser")
+  auditLogs              AuditLog[]
+  journalCreated         JournalEntry[]       @relation("JournalCreatedBy")
+  journalApproved        JournalEntry[]       @relation("JournalApprovedBy")
+  salesCreated           SalesDocument[]      @relation("SalesDocCreatedBy")
+  salesAssigned          SalesDocument[]      @relation("SalesDocSalesperson")
+  posShifts              PosShift[]           @relation("PosShiftCashier")
+  posSales               PosSale[]            @relation("PosSaleCashier")
+  stockMovements         StockMovement[]
+  stockOperations        StockOperation[]
+  expenses               Expense[]
+  payrollRuns            PayrollRun[]
+  attachments            DocumentAttachment[]
+  customerPayments       CustomerPayment[]
+  supplierPayments       SupplierPayment[]
+  purchaseDocs           PurchaseDocument[]
+  assignedDevices        RegisteredDevice[]
+
+  @@index([phone])
+  @@index([isActive, loginEnabled])
 }
 
 model CustomRole {
@@ -485,6 +497,7 @@ model UserSession {
   companyId      String
   userId         String
   tokenId        String    @unique
+  deviceUid      String?
   ipAddress      String?
   userAgent      String?
   expiresAt      DateTime
@@ -497,21 +510,26 @@ model UserSession {
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([companyId, userId])
+  @@index([userId, revokedAt])
   @@index([tokenId])
   @@index([expiresAt])
   @@index([revokedAt])
 }
 
 model PasswordResetToken {
-  id            String    @id @default(cuid())
-  userId        String
-  tokenHash     String    @unique
-  expiresAt     DateTime
-  usedAt        DateTime?
-  requestedById String?
-  createdAt     DateTime  @default(now())
+  id              String    @id @default(cuid())
+  userId          String
+  tokenHash       String    @unique
+  expiresAt       DateTime
+  usedAt          DateTime?
+  requestedById   String?
+  issuedByAdminId String?
+  deliveryMethod  String?   @default("SELF_REQUEST") // SELF_REQUEST | ADMIN_LINK | TEMP_PASSWORD
+  createdAt       DateTime  @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
 }
 
 model AuditLog {
@@ -2038,4 +2056,84 @@ model EmailDeliveryLog {
   @@index([companyId, docType, createdAt])
   @@index([companyId, entityId])
   @@index([companyId, status])
+}
+
+// ============================================================================
+// CENTRAL PLATFORM ADMIN, PASSWORD HISTORY, LOGIN ATTEMPTS & SECURITY AUDIT
+// ============================================================================
+
+model PlatformAdmin {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  role        String   @default("SUPER_ADMIN")
+  isActive    Boolean  @default(true)
+  grantedById String?
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([isActive])
+}
+
+model PasswordHistory {
+  id              String   @id @default(cuid())
+  userId          String
+  passwordHash    String
+  algorithm       String   @default("argon2id")
+  changedByUserId String?
+  changeReason    String?
+  createdAt       DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model LoginAttempt {
+  id            String   @id @default(cuid())
+  userId        String?
+  companyId     String?
+  identifier    String?
+  ipAddress     String?
+  userAgent     String?
+  deviceUid     String?
+  success       Boolean  @default(false)
+  failureReason String?
+  createdAt     DateTime @default(now())
+
+  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  company Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([companyId, createdAt])
+  @@index([createdAt])
+}
+
+model SecurityAuditLog {
+  id             String   @id @default(cuid())
+  actorUserId    String?
+  actorName      String
+  actorRole      String
+  targetUserId   String?
+  targetUsername String?
+  companyId      String?
+  companyName    String?
+  action         String
+  result         String   @default("SUCCESS") // SUCCESS | DENIED | FAILED
+  ipAddress      String?
+  userAgent      String?
+  deviceUid      String?
+  detailsJson    Json?
+  createdAt      DateTime @default(now())
+
+  actorUser  User?    @relation("SecAuditActorUser", fields: [actorUserId], references: [id], onDelete: SetNull)
+  targetUser User?    @relation("SecAuditTargetUser", fields: [targetUserId], references: [id], onDelete: SetNull)
+  company    Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+
+  @@index([actorUserId, createdAt])
+  @@index([targetUserId, createdAt])
+  @@index([companyId, createdAt])
+  @@index([action, createdAt])
 }

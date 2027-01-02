@@ -7,6 +7,11 @@ import { generateSecureToken, sha256Hex } from '@/lib/crypto';
 import { recordAudit } from '@/lib/audit';
 import { sendAppEmail } from '@/lib/mailer';
 import { handleApiError } from '@/lib/api-utils';
+import {
+  ensurePasswordNotReused,
+  recordPasswordHistoryEntry,
+  recordSecurityAudit,
+} from '@/lib/services/admin-security-service';
 
 const passwordActionSchema = z.discriminatedUnion('action', [
   z.object({
@@ -49,24 +54,58 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Current password is incorrect.' }, { status: 401 });
       }
 
-      const passwordHash = await hashPassword(body.newPassword);
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { passwordHash, passwordChangedAt: new Date(), mustChangePassword: false },
+      await ensurePasswordNotReused({
+        userId: user.id,
+        candidatePassword: body.newPassword,
+        currentPasswordHash: user.passwordHash,
       });
 
-      await recordAudit({
+      const passwordHash = await hashPassword(body.newPassword);
+      const now = new Date();
+      await prisma.$transaction(async (tx) => {
+        await tx.user.update({
+          where: { id: user.id },
+          data: {
+            passwordHash,
+            credentialVaultEncrypted: null,
+            passwordChangedAt: now,
+            mustChangePassword: false,
+            failedLoginAttempts: 0,
+            lockedUntil: null,
+          },
+        });
+        await recordPasswordHistoryEntry(tx, {
+          userId: user.id,
+          passwordHash,
+          changedByUserId: ctx.user.id,
+          changeReason: user.mustChangePassword ? 'FORCED_CHANGE_COMPLETED' : 'USER_SELF_CHANGE',
+        });
+        // Invalidate all other active sessions on password change
+        await tx.userSession.updateMany({
+          where: {
+            userId: user.id,
+            revokedAt: null,
+            ...(ctx.sessionId ? { id: { not: ctx.sessionId } } : {}),
+          },
+          data: {
+            revokedAt: now,
+            revokedReason: 'Password changed — stale sessions invalidated',
+          },
+        });
+      });
+
+      await recordSecurityAudit({
+        actorUserId: ctx.user.id,
+        actorName: ctx.user.name,
+        actorRole: ctx.role,
+        targetUserId: user.id,
+        targetUsername: user.username ?? user.email,
         companyId: ctx.company.id,
-        userId: ctx.user.id,
-        username: ctx.user.username,
-        userName: ctx.user.name,
-        sessionId: ctx.sessionId,
-        ipAddress: ctx.ipAddress,
-        module: 'SECURITY',
+        companyName: ctx.company.name,
         action: 'PASSWORD_CHANGED',
-        entityType: 'User',
-        entityId: user.id,
-        reference: user.username ?? user.email,
+        ipAddress: ctx.ipAddress,
+        deviceUid: ctx.deviceUid,
+        sessionId: ctx.sessionId,
       });
 
       return NextResponse.json({ ok: true });
@@ -152,41 +191,51 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid or expired password reset token.' }, { status: 400 });
     }
 
+    await ensurePasswordNotReused({
+      userId: resetRec.userId,
+      candidatePassword: body.newPassword,
+      currentPasswordHash: resetRec.user.passwordHash,
+    });
+
     const passwordHash = await hashPassword(body.newPassword);
-    await prisma.$transaction([
-      prisma.user.update({
+    const now = new Date();
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
         where: { id: resetRec.userId },
         data: {
           passwordHash,
+          credentialVaultEncrypted: null,
           failedLoginAttempts: 0,
           lockedUntil: null,
-          passwordChangedAt: new Date(),
+          passwordChangedAt: now,
           mustChangePassword: false,
         },
-      }),
-      prisma.passwordResetToken.update({
-        where: { id: resetRec.id },
-        data: { usedAt: new Date() },
-      }),
-      prisma.userSession.updateMany({
-        where: { userId: resetRec.userId, revokedAt: null },
-        data: { revokedAt: new Date(), revokedReason: 'Password reset' },
-      }),
-    ]);
-
-    if (resetRec.user.companyUsers[0]) {
-      await recordAudit({
-        companyId: resetRec.user.companyUsers[0].companyId,
-        userId: resetRec.userId,
-        username: resetRec.user.username,
-        userName: resetRec.user.name,
-        module: 'SECURITY',
-        action: 'PASSWORD_RESET_COMPLETED',
-        entityType: 'User',
-        entityId: resetRec.userId,
-        reference: resetRec.user.username ?? resetRec.user.email,
       });
-    }
+      await recordPasswordHistoryEntry(tx, {
+        userId: resetRec.userId,
+        passwordHash,
+        changedByUserId: resetRec.issuedByAdminId ?? resetRec.userId,
+        changeReason: 'RESET_TOKEN_CONFIRMATION',
+      });
+      await tx.passwordResetToken.update({
+        where: { id: resetRec.id },
+        data: { usedAt: now },
+      });
+      await tx.userSession.updateMany({
+        where: { userId: resetRec.userId, revokedAt: null },
+        data: { revokedAt: now, revokedReason: 'Password reset' },
+      });
+    });
+
+    await recordSecurityAudit({
+      actorUserId: resetRec.userId,
+      actorName: resetRec.user.name,
+      actorRole: 'SELF',
+      targetUserId: resetRec.userId,
+      targetUsername: resetRec.user.username ?? resetRec.user.email,
+      companyId: resetRec.user.companyUsers[0]?.companyId ?? null,
+      action: 'PASSWORD_RESET_COMPLETED',
+    });
 
     return NextResponse.json({ ok: true });
   } catch (err) {

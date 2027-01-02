@@ -234,8 +234,10 @@ describe('263smartbooks Core Accounting, Inventory, Sales & Payroll Engines', ()
   });
 
   it('Shares sequential QUOTATION, TAX_INVOICE, and CREDIT_NOTE numbering across 263 POS and 263 Accounts', async () => {
-    const company = await prisma.company.findFirst();
-    const user = await prisma.user.findFirst();
+    const company = await prisma.company.findUnique({ where: { slug: 'zambezi-hardware' } });
+    const user = await prisma.user.findFirst({
+      where: { companyUsers: { some: { companyId: company!.id } } },
+    });
     const branch = await prisma.branch.findFirst({ where: { companyId: company!.id } });
     const wh = await prisma.warehouse.findFirst({ where: { companyId: company!.id } });
     const customer = await prisma.customer.findFirst({ where: { companyId: company!.id } });

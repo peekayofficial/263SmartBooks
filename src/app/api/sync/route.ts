@@ -121,6 +121,7 @@ export async function GET(req: NextRequest) {
       syncRecords,
       latestBackup,
       nextDocumentNumbers,
+      revokedUsersRows,
     ] = await Promise.all([
       prisma.company.findUnique({
         where: { id: ctx.company.id },
@@ -290,6 +291,21 @@ export async function GET(req: NextRequest) {
         },
       }),
       peekNextDocumentNumbers(ctx.company.id, ['QUOTATION', 'TAX_INVOICE', 'CREDIT_NOTE', 'SALES_RETURN', 'SALES_ORDER', 'DELIVERY_NOTE']),
+      prisma.companyUser.findMany({
+        where: {
+          companyId: ctx.company.id,
+          user: {
+            OR: [
+              { isActive: false },
+              { loginEnabled: false },
+              { mustChangePassword: true },
+              { suspendedUntil: { gt: new Date() } },
+              { lockedUntil: { gt: new Date() } },
+            ],
+          },
+        },
+        select: { userId: true },
+      }),
     ]);
 
     const balanceMap = new Map(
@@ -482,6 +498,7 @@ export async function GET(req: NextRequest) {
       latestBackup,
       nextDocumentNumbers,
       numberReservations,
+      revokedOfflineUserIds: revokedUsersRows.map((r) => r.userId),
     });
   } catch (err) {
     return handleApiError(err);
